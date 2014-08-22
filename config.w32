@@ -3,7 +3,7 @@
 
 ARG_ENABLE("pasic", "enable pasic support", "no");
 
-if (PHP_BASIC != "no") {
+if (PHP_PASIC != "no") {
 	EXTENSION("pasic", "pasic.c");
 }
 
