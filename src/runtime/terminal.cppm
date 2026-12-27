@@ -1,11 +1,12 @@
-#pragma once
 // POSIX terminal handling for the console capability: raw keyboard input,
 // the alternate screen, and restoring the terminal on exit or Ctrl-C.
 
-#include <string>
-#include <string_view>
+module;
+export module pasic.runtime:terminal;
 
-namespace pasic::runtime::terminal {
+import std;
+
+export namespace pasic::runtime::terminal {
 
 bool is_tty(int fd);
 // Switches stdin to raw mode (no echo, no line buffering; Ctrl-C still

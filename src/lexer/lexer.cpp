@@ -1,7 +1,13 @@
-#include "lexer/lexer.hpp"
+module;
 
-#include <format>
-#include <limits>
+#include "common/macros.hpp"
+
+
+module pasic.lexer;
+
+import std;
+
+import :lexer;
 
 namespace pasic::lexer {
 

@@ -1,4 +1,3 @@
-#pragma once
 // PLAY, SOUND, and BEEP (console capability, DESIGN.md section 14.9).
 //
 // The runtime turns statements into a sequence of square-wave tones, as the
@@ -7,15 +6,12 @@
 // Timing semantics (foreground music waits, MB music plays in the
 // background, PLAY(n)) live in Speaker, so they are the same for every sink.
 
-#include <cstdint>
-#include <deque>
-#include <functional>
-#include <memory>
-#include <string>
-#include <string_view>
-#include <vector>
+module;
+export module pasic.runtime:sound;
 
-namespace pasic::runtime {
+import std;
+
+export namespace pasic::runtime {
 
 // One note: `frequency` Hz for `sound` seconds, then `silence` seconds
 // (articulation). frequency 0 is a rest.

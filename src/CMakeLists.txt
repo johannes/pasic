@@ -17,6 +17,29 @@ add_library(pasic_frontend STATIC
     runtime/terminal.cpp
     runtime/sound.cpp
 )
+# C++20 named modules (DESIGN.md section 21.1): one module per directory,
+# partitions per former header. Macros live in common/macros.hpp and
+# ir/runtime_functions.hpp.
+target_sources(pasic_frontend PUBLIC FILE_SET CXX_MODULES FILES
+    common/diagnostic.cppm
+    lexer/token.cppm
+    lexer/lexer.cppm
+    lexer/module.cppm
+    ast/ast.cppm
+    parser/statement_registry.cppm
+    parser/parser.cppm
+    parser/module.cppm
+    ir/ir.cppm
+    ir/lower.cppm
+    ir/pipeline.cppm
+    ir/module.cppm
+    runtime/runtime.cppm
+    runtime/files.cppm
+    runtime/console.cppm
+    runtime/terminal.cppm
+    runtime/sound.cppm
+    runtime/module.cppm
+)
 target_include_directories(pasic_frontend PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 # Linked into the PHP extension, a shared object.
 set_target_properties(pasic_frontend PROPERTIES POSITION_INDEPENDENT_CODE ON)
@@ -28,6 +51,7 @@ add_library(pasic_audio STATIC
     runtime/audio_device.cpp
     runtime/miniaudio_impl.cpp
 )
+target_sources(pasic_audio PUBLIC FILE_SET CXX_MODULES FILES runtime/audio_device.cppm)
 target_include_directories(pasic_audio PRIVATE ${PROJECT_SOURCE_DIR}/third_party/miniaudio)
 target_link_libraries(pasic_audio PUBLIC pasic_frontend Threads::Threads ${CMAKE_DL_LIBS})
 if(UNIX AND NOT APPLE)
@@ -57,7 +81,10 @@ if(PHP_CONFIG)
         -Wno-c99-designator -Wno-deprecated-enum-enum-conversion)
     target_compile_definitions(pasic_php PRIVATE COMPILE_DL_PASIC HAVE_CONFIG_H)
     target_link_libraries(pasic_php PRIVATE pasic_frontend pasic_audio)
-    set_target_properties(pasic_php PROPERTIES PREFIX "" OUTPUT_NAME pasic)
+    # libc++ is linked statically and its symbols stay private: PHP and other
+    # extensions use the system's libstdc++, and hosts need no libc++ package.
+    target_link_options(pasic_php PRIVATE -static-libstdc++ -Wl,--exclude-libs,ALL)
+    set_target_properties(pasic_php PROPERTIES PREFIX "" OUTPUT_NAME pasic CXX_VISIBILITY_PRESET hidden)
     set(PASIC_PHP_EXTENSION $<TARGET_FILE:pasic_php> PARENT_SCOPE)
     set(PASIC_HAVE_PHP ON PARENT_SCOPE)
 else()

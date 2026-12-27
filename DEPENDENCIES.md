@@ -19,13 +19,27 @@ Updating: download `miniaudio.h` and `LICENSE` from a release tag, replace the
 files, update the version, commit, and hashes in `sbom.cdx.json`,
 `third_party/miniaudio/README.md`, and this file, then run the tests.
 
+## Statically linked (compiled into pasic.so)
+
+| Component | Version | License | Used for |
+|---|---|---|---|
+| [libc++, libc++abi](https://libcxx.llvm.org) (LLVM) | 21.1.8 (as packaged in the build image, `libc++-21-dev`) | Apache-2.0 WITH LLVM-exception | The C++ standard library, used through `import std;` |
+
+The extension links libc++ statically and hides its symbols
+(`-static-libstdc++ -Wl,--exclude-libs,ALL`, `pasic.so` exports only
+`get_module`), so it can share a process with PHP and extensions that use
+libstdc++, and hosts need no libc++ package. The LLVM exception waives the
+Apache-2.0 attribution requirements for these runtime library parts in
+binary form. The `pasic` CLI and the unit tests link libc++ dynamically.
+
 ## Build and host requirements (not distributed)
 
 | Dependency | Version | License | Purpose |
 |---|---|---|---|
 | PHP (`php8.4-dev`, `php8.4-cli`) | 8.4 | PHP-3.01 | Headers for the extension; host that runs it |
-| C++ compiler | clang 17+ (C++23) | — | Build |
-| CMake, Ninja | CMake 3.20+ | — | Build |
+| C++ compiler | clang (tested with 21), C++23 with named modules | — | Build |
+| libc++ with module sources (`libc++-dev`, `libc++abi-dev`) | matching clang | Apache-2.0 WITH LLVM-exception | Standard library and its `std` module |
+| CMake, Ninja | CMake 3.28+ | — | Build (Ninja is required for modules) |
 | pthreads, libdl, libm | system | — | Linked for miniaudio's audio thread and `dlopen()` |
 
 ## Optional at run time

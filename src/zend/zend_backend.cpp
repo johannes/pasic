@@ -22,17 +22,13 @@
 // TODO(compat): opcode-level details are PHP-version specific; this file is
 // the compatibility layer to split when supporting more than PHP 8.4.
 
+
 #include "zend/zend_backend.hpp"
 
-#include <algorithm>
-#include <cstring>
-#include <format>
-#include <functional>
-#include <string>
-#include <vector>
+import std;
 
-#include "common/diagnostic.hpp"
-#include "ir/pipeline.hpp"
+import pasic.common;
+import pasic.ir;
 
 #if PHP_VERSION_ID < 80400 || PHP_VERSION_ID >= 80500
 #error "the PASIC Zend backend currently supports PHP 8.4 only"

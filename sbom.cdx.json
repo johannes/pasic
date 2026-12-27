@@ -21,26 +21,88 @@
       "author": "David Reid",
       "description": "Single-file audio playback library; vendored, compiled into pasic.so for PLAY, SOUND, and BEEP",
       "scope": "required",
-      "licenses": [{ "expression": "Unlicense OR MIT-0" }],
+      "licenses": [
+        {
+          "expression": "Unlicense OR MIT-0"
+        }
+      ],
       "purl": "pkg:github/mackron/miniaudio@0.11.26",
       "hashes": [
-        { "alg": "SHA-256", "content": "6b376c7fbb1352ba1e0e432ab66069b335ea9405e45cb6c30b97ef0f3c9c3e0e" }
+        {
+          "alg": "SHA-256",
+          "content": "6b376c7fbb1352ba1e0e432ab66069b335ea9405e45cb6c30b97ef0f3c9c3e0e"
+        }
       ],
       "externalReferences": [
-        { "type": "vcs", "url": "https://github.com/mackron/miniaudio", "comment": "tag 0.11.26, commit 877ea4a7c2601c7b0f2a44e83dfac42e6470fea6" },
-        { "type": "website", "url": "https://miniaud.io" },
-        { "type": "license", "url": "https://github.com/mackron/miniaudio/blob/0.11.26/LICENSE" }
+        {
+          "type": "vcs",
+          "url": "https://github.com/mackron/miniaudio",
+          "comment": "tag 0.11.26, commit 877ea4a7c2601c7b0f2a44e83dfac42e6470fea6"
+        },
+        {
+          "type": "website",
+          "url": "https://miniaud.io"
+        },
+        {
+          "type": "license",
+          "url": "https://github.com/mackron/miniaudio/blob/0.11.26/LICENSE"
+        }
       ],
       "evidence": {
         "occurrences": [
-          { "location": "third_party/miniaudio/miniaudio.h" },
-          { "location": "third_party/miniaudio/LICENSE" }
+          {
+            "location": "third_party/miniaudio/miniaudio.h"
+          },
+          {
+            "location": "third_party/miniaudio/LICENSE"
+          }
         ]
       },
       "properties": [
-        { "name": "pasic:vendored-file", "value": "third_party/miniaudio/miniaudio.h" },
-        { "name": "pasic:license-file-sha256", "value": "457f1b500e0adf6bc059edddfa78a2f62012e7c3bb43476c20e0bd23b25ba0eb" },
-        { "name": "pasic:modified", "value": "false" }
+        {
+          "name": "pasic:vendored-file",
+          "value": "third_party/miniaudio/miniaudio.h"
+        },
+        {
+          "name": "pasic:license-file-sha256",
+          "value": "457f1b500e0adf6bc059edddfa78a2f62012e7c3bb43476c20e0bd23b25ba0eb"
+        },
+        {
+          "name": "pasic:modified",
+          "value": "false"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "libcxx",
+      "name": "libc++",
+      "group": "llvm",
+      "version": "21.1.8",
+      "description": "LLVM C++ standard library and libc++abi, statically linked into pasic.so with hidden symbols; used through import std",
+      "scope": "required",
+      "licenses": [
+        {
+          "expression": "Apache-2.0 WITH LLVM-exception"
+        }
+      ],
+      "purl": "pkg:github/llvm/llvm-project@llvmorg-21.1.8#libcxx",
+      "externalReferences": [
+        {
+          "type": "website",
+          "url": "https://libcxx.llvm.org"
+        },
+        {
+          "type": "vcs",
+          "url": "https://github.com/llvm/llvm-project",
+          "comment": "tag llvmorg-21.1.8; built by Debian/apt.llvm.org as libc++-21-dev 1:21.1.8~++20251221033036+2078da43e25a-1~exp1~20251221153213.50"
+        }
+      ],
+      "properties": [
+        {
+          "name": "pasic:linkage",
+          "value": "static"
+        }
       ]
     },
     {
@@ -50,9 +112,20 @@
       "version": "8.4",
       "description": "Host runtime; headers used at build time (php8.4-dev), loads pasic.so at run time; not distributed with pasic",
       "scope": "required",
-      "licenses": [{ "license": { "id": "PHP-3.01" } }],
+      "licenses": [
+        {
+          "license": {
+            "id": "PHP-3.01"
+          }
+        }
+      ],
       "purl": "pkg:generic/php@8.4",
-      "externalReferences": [{ "type": "website", "url": "https://www.php.net" }]
+      "externalReferences": [
+        {
+          "type": "website",
+          "url": "https://www.php.net"
+        }
+      ]
     },
     {
       "type": "library",
@@ -63,7 +136,19 @@
     }
   ],
   "dependencies": [
-    { "ref": "pasic", "dependsOn": ["miniaudio", "php"] },
-    { "ref": "miniaudio", "dependsOn": ["system-audio"] }
+    {
+      "ref": "pasic",
+      "dependsOn": [
+        "miniaudio",
+        "libcxx",
+        "php"
+      ]
+    },
+    {
+      "ref": "miniaudio",
+      "dependsOn": [
+        "system-audio"
+      ]
+    }
   ]
 }

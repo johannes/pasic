@@ -1,12 +1,16 @@
-#include "runtime/terminal.hpp"
+module;
+#include <errno.h>
 
 #include <poll.h>
 #include <signal.h>
 #include <termios.h>
 #include <unistd.h>
 
-#include <cerrno>
-#include <cstring>
+module pasic.runtime;
+
+import std;
+
+import :terminal;
 
 namespace pasic::runtime::terminal {
 

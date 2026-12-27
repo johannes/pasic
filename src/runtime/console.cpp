@@ -1,7 +1,9 @@
-#include "runtime/console.hpp"
+module;
+module pasic.runtime;
 
-#include <algorithm>
-#include <format>
+import std;
+
+import :console;
 
 namespace pasic::runtime {
 

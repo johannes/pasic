@@ -1,13 +1,10 @@
-#include "runtime/runtime.hpp"
+module;
+#include <stdint.h>
+module pasic.runtime;
 
-#include <algorithm>
-#include <bit>
-#include <cmath>
-#include <cstdio>
-#include <cstring>
-#include <format>
-#include <limits>
-#include <string>
+import std;
+
+import :core;
 
 namespace pasic::runtime {
 

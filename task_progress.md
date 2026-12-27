@@ -18,6 +18,7 @@ See the roadmap in DESIGN.md (§23) and the open decisions (§24).
 - [x] PLAY, SOUND, PLAY(n), BEEP with audio output through miniaudio (vendored; SBOM in sbom.cdx.json)
 - [x] QBasic's NIBBLES.BAS runs end to end (tests/nibbles)
 - [x] Ninja-only build; ./pasic-run wrapper
+- [x] C++20 modules with `import std;` (libc++, statically linked into pasic.so)
 - [ ] Gaps: MID$ statement, REDIM PRESERVE, ERASE, BINARY files, `INPUT` "Redo from start", integer overflow (error 6) for + - *
 - [ ] Terminal (termios) and the ANSI console on Windows; audio already covers macOS and Windows
 - [ ] PasicArray wrapper for PHP-visible arrays (§12.1)

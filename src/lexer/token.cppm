@@ -1,11 +1,12 @@
-#pragma once
 
-#include <cstdint>
-#include <string_view>
+module;
+export module pasic.lexer:token;
 
-#include "common/diagnostic.hpp"
+import std;
 
-namespace pasic::lexer {
+export import pasic.common;
+
+export namespace pasic::lexer {
 
 enum class TokenKind : std::uint8_t {
     Eof,

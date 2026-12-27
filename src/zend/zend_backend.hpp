@@ -2,12 +2,11 @@
 // Zend backend (DESIGN.md section 3.4): translates IR into a zend_op_array.
 // Part of the PHP extension build only.
 
-#include <string>
-#include <string_view>
 
 #include "zend/php_includes.hpp"
-#include "ir/ir.hpp"
-#include "ir/lower.hpp"
+
+import std;
+import pasic.ir;
 
 namespace pasic::zend_backend {
 

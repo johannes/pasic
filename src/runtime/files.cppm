@@ -1,18 +1,15 @@
-#pragma once
 // File numbers, sequential and random-access files (OPEN, CLOSE, PRINT #,
 // INPUT #, LINE INPUT #, FIELD, GET, PUT, EOF, LOF). The host opens the
 // underlying streams.
 
-#include <cstdint>
-#include <functional>
-#include <map>
-#include <memory>
-#include <string>
-#include <string_view>
+module;
+export module pasic.runtime:files;
 
-#include "runtime/runtime.hpp"
+import std;
 
-namespace pasic::runtime {
+import :core;
+
+export namespace pasic::runtime {
 
 class Stream {
 public:

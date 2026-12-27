@@ -1,11 +1,17 @@
 // V1 core statements (DESIGN.md section 14.1), registered through the
 // statement registry like any extension would be.
 
-#include <array>
-#include <format>
+module;
 
-#include "parser/parser.hpp"
-#include "parser/statement_registry.hpp"
+#include "common/macros.hpp"
+
+
+module pasic.parser;
+
+import std;
+
+import :parser;
+import :registry;
 
 namespace pasic::parser {
 

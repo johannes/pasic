@@ -1,8 +1,9 @@
 // Text dump of the AST, used by `pasic --ast` and the golden tests.
 
-#include <format>
+module;
+module pasic.ast;
 
-#include "ast/ast.hpp"
+import std;
 
 namespace pasic::ast {
 

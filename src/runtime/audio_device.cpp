@@ -1,8 +1,11 @@
-#include "runtime/audio_device.hpp"
+module;
 
-#include <mutex>
 
 #include "miniaudio.h"
+
+module pasic.audio;
+
+import std;
 
 namespace pasic::runtime {
 

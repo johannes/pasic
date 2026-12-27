@@ -1,12 +1,13 @@
-#pragma once
 
-#include <string_view>
-#include <vector>
+module;
+export module pasic.lexer:lexer;
 
-#include "common/diagnostic.hpp"
-#include "lexer/token.hpp"
+import std;
 
-namespace pasic::lexer {
+export import pasic.common;
+import :token;
+
+export namespace pasic::lexer {
 
 // Tokenizes a whole PASIC source buffer. Tokens reference the buffer through
 // string_views, so the buffer must outlive the returned tokens and any AST

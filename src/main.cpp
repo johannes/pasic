@@ -1,3 +1,5 @@
+
+import std;
 // Standalone PASIC front-end tool (DESIGN.md section 21.3).
 //
 //   pasic [--tokens | --ast | --ir] file.bas
@@ -6,18 +8,11 @@
 // --ir the intermediate representation.
 // Diagnostics go to stderr as "file:line:col: error: message"; exit code 1.
 
-#include <format>
-#include <fstream>
-#include <iostream>
-#include <iterator>
-#include <string>
-#include <string_view>
 
-#include "ast/ast.hpp"
-#include "ir/lower.hpp"
-#include "lexer/lexer.hpp"
-#include "parser/parser.hpp"
-#include "parser/statement_registry.hpp"
+import pasic.ast;
+import pasic.ir;
+import pasic.lexer;
+import pasic.parser;
 
 namespace {
 

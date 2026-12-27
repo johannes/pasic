@@ -1,4 +1,3 @@
-#pragma once
 // AST -> IR lowering, including semantic analysis (DESIGN.md roadmap items
 // 9-12): name resolution and scopes, DEFtype and suffix typing, records,
 // arrays, procedures, QuickBASIC conversion rules, and the checks that go
@@ -13,23 +12,16 @@
 // console (CLS, LOCATE, INKEY$, ...), are accepted only when the options say
 // the target provides them.
 
-#include <array>
-#include <expected>
-#include <functional>
-#include <map>
-#include <optional>
-#include <set>
-#include <string>
-#include <string_view>
-#include <typeindex>
-#include <unordered_map>
-#include <vector>
+module;
+export module pasic.ir:lower;
 
-#include "ast/ast.hpp"
-#include "common/diagnostic.hpp"
-#include "ir/ir.hpp"
+import std;
 
-namespace pasic::ir {
+export import pasic.ast;
+export import pasic.common;
+import :ir;
+
+export namespace pasic::ir {
 
 struct LowerOptions {
     // Console capability: screen, cursor, colors, keyboard, printer, and

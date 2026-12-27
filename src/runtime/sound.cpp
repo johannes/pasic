@@ -1,13 +1,10 @@
-#include "runtime/sound.hpp"
+module;
+module pasic.runtime;
 
-#include <algorithm>
-#include <chrono>
-#include <cctype>
-#include <cmath>
-#include <cstring>
-#include <mutex>
+import std;
 
-#include "runtime/runtime.hpp"
+import :sound;
+import :core;
 
 namespace pasic::runtime {
 

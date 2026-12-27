@@ -1,4 +1,9 @@
-#include "parser/statement_registry.hpp"
+module;
+module pasic.parser;
+
+import std;
+
+import :registry;
 
 namespace pasic::parser {
 

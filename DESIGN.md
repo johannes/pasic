@@ -1017,20 +1017,30 @@ The code base is modern C++23. It relies on:
 - `std::variant` for token and AST node alternatives where appropriate
 - RAII for runtime structures
 
+The code is organized in C++20 named modules, and the standard library is used through `import std;`:
+
+- One module per directory (`pasic.common`, `pasic.lexer`, `pasic.ast`, `pasic.parser`, `pasic.ir`, `pasic.runtime`, `pasic.audio`); a directory with several interface files has a primary interface `module.cppm` that re-exports its partitions (`pasic.ir:lower`, `pasic.runtime:console`, ...). Implementation files are module implementation units (`module pasic.ir;`).
+- Interfaces `export import` the modules their declarations use, so importing `pasic.ir` also makes `pasic.ast` and `pasic.common` available.
+- Macros cannot be exported from modules. The few that exist live in plain headers: `common/macros.hpp` (`PASIC_TRY`, `PASIC_CHECK`) and `ir/runtime_functions.hpp` (the runtime function X-macro). C macros such as `errno` and `INT32_MAX` likewise need their C header (`<errno.h>`, `<stdint.h>`) next to `import std;`.
+- Code that includes C headers (POSIX, PHP, miniaudio) does so in the global module fragment or, outside modules, before its `import` declarations. PHP's macros therefore never reach PASIC's modules.
+- The standard library is libc++, whose `std` module is built from the sources it installs (found through `libc++.modules.json`). The PHP extension links libc++ statically with its symbols hidden: PHP and other extensions keep using the system's libstdc++, and hosts need no libc++ package. `pasic.so` exports only `get_module`.
+
+This requires clang (tested with 21) with libc++ and its module sources, CMake 3.28 or newer, and Ninja.
+
 ### 21.2 Code organization
 
 Everything lives under the `pasic` namespace. The PHP-independent front end (lexer, parser, AST, expressions, semantic analysis, IR) and the runtime library are kept apart from the backends and the extension code. Current layout:
 
 | Directory | Namespace | Contents |
 |---|---|---|
-| `src/common/` | `pasic` | Source locations, diagnostics, `Result` and `PASIC_TRY` |
-| `src/lexer/` | `pasic::lexer` | Tokens and lexer |
-| `src/ast/` | `pasic::ast` | AST nodes and the AST printer |
-| `src/parser/` | `pasic::parser` | Parser core, statement registry, core statements |
-| `src/ir/` | `pasic::ir` | IR, AST-to-IR lowering (with the semantic checks implemented so far), front-end pipeline |
-| `src/runtime/` | `pasic::runtime` | Runtime library: number formatting, `CINT`, PRINT state, `OutputSink` host interface |
-| `src/zend/` | `pasic::zend_backend` | PHP extension: compile hook, Zend backend (IR to op_array), PHP host for the runtime library |
-| `tests/` | — | Golden tests (`lexer/`, `parser/`) and unit tests (`unit/`) |
+| `src/common/` | `pasic` (module `pasic.common`) | Source locations, diagnostics, `Result`; `PASIC_TRY` in `macros.hpp` |
+| `src/lexer/` | `pasic::lexer` (`pasic.lexer`) | Tokens and lexer |
+| `src/ast/` | `pasic::ast` (`pasic.ast`) | AST nodes and the AST printer |
+| `src/parser/` | `pasic::parser` (`pasic.parser`) | Parser core, statement registry, core statements |
+| `src/ir/` | `pasic::ir` (`pasic.ir`) | IR, AST-to-IR lowering and semantic checks, front-end pipeline |
+| `src/runtime/` | `pasic::runtime` (`pasic.runtime`; `pasic.audio` for the audio device) | Runtime library: formatting, files, console, terminal, sound, host interfaces |
+| `src/zend/` | `pasic::zend_backend` (no module: includes PHP's C headers, imports the others) | PHP extension: compile hook, Zend backend (IR to op_array), PHP host for the runtime library |
+| `tests/` | — | Golden tests (`lexer/`, `parser/`, `ir/`, `zend/`), unit tests (`unit/`), MONEY and NIBBLES end-to-end tests |
 
 The front end, IR, and runtime library build as the static library `pasic_frontend`. When `php-config` is found, the PHP extension builds as `build/src/pasic.so`. Zend-specific code goes in its own namespace and directory, so that the front end can be built without PHP headers.
 

@@ -33,7 +33,7 @@ make test       # configure, build, and run all tests
 make shell      # interactive shell in the container
 ```
 
-Inside the container (or on a host with clang 17+, CMake, Ninja, and php8.4-dev), `./build.sh` does the same. Ninja is required.
+Inside the container (or on a host with clang 21 and libc++ with its module sources, CMake 3.28+, Ninja, and php8.4-dev), `./build.sh` does the same. The code uses C++20 modules and `import std;` (DESIGN.md §21.1).
 
 Third-party code and other dependencies are listed in [DEPENDENCIES.md](DEPENDENCIES.md), with a CycloneDX SBOM in `sbom.cdx.json`.
 

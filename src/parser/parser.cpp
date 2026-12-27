@@ -1,7 +1,13 @@
-#include "parser/parser.hpp"
+module;
 
-#include <algorithm>
-#include <format>
+#include "common/macros.hpp"
+
+
+module pasic.parser;
+
+import std;
+
+import :parser;
 
 namespace pasic::parser {
 

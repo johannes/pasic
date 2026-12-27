@@ -1,9 +1,12 @@
-#include "ir/pipeline.hpp"
+module;
+module pasic.ir;
 
-#include "ir/lower.hpp"
-#include "lexer/lexer.hpp"
-#include "parser/parser.hpp"
-#include "parser/statement_registry.hpp"
+import std;
+
+import :pipeline;
+import :lower;
+import pasic.lexer;
+import pasic.parser;
 
 namespace pasic {
 

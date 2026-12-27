@@ -1,21 +1,18 @@
-#pragma once
 // PASIC abstract syntax tree. PHP-independent (DESIGN.md section 3.1).
 //
 // Names and literals are std::string_views into the source buffer, which must
 // outlive the tree. Nodes are open for extension: statement types registered
 // by modules can define their own Statement subclasses.
 
-#include <cstdint>
-#include <memory>
-#include <optional>
-#include <string>
-#include <string_view>
-#include <vector>
+module;
+export module pasic.ast;
 
-#include "common/diagnostic.hpp"
-#include "lexer/token.hpp"
+import std;
 
-namespace pasic::ast {
+export import pasic.common;
+export import pasic.lexer;
+
+export namespace pasic::ast {
 
 using lexer::Suffix;
 

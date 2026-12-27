@@ -1,4 +1,9 @@
-#include "runtime/files.hpp"
+module;
+module pasic.runtime;
+
+import std;
+
+import :files;
 
 namespace pasic::runtime {
 

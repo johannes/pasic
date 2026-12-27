@@ -4,10 +4,16 @@
 // operations. Console intrinsics (INKEY$, CSRLIN, POS, PEEK, VARPTR, VARSEG)
 // need the console capability.
 
-#include <format>
-#include <set>
+module;
 
-#include "ir/lower.hpp"
+#include "common/macros.hpp"
+
+
+module pasic.ir;
+
+import std;
+
+import :lower;
 
 namespace pasic::ir {
 

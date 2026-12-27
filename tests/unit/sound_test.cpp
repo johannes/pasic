@@ -1,14 +1,11 @@
+
+#include <stdio.h>
+#include <time.h>
+import std;
 // PLAY macro language, SOUND, and the WAV sink (runtime/sound.hpp).
 
-#include <cmath>
-#include <cstdio>
-#include <ctime>
-#include <string>
-#include <string_view>
-#include <vector>
 
-#include "runtime/runtime.hpp"
-#include "runtime/sound.hpp"
+import pasic.runtime;
 
 namespace {
 

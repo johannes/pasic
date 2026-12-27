@@ -1,21 +1,18 @@
-#pragma once
 // Statement registry (DESIGN.md section 3.2). Every statement, core or
 // extension, is parsed through a registered StatementType; the parser has no
 // hard-coded statement keywords. Only assignment, implicit SUB calls, labels,
 // comments, and PHP call statements are recognized without a keyword.
 
-#include <functional>
-#include <map>
-#include <set>
-#include <string>
-#include <string_view>
-#include <vector>
+module;
+export module pasic.parser:registry;
 
-#include "ast/ast.hpp"
-#include "common/diagnostic.hpp"
-#include "lexer/token.hpp"
+import std;
 
-namespace pasic::parser {
+export import pasic.ast;
+export import pasic.common;
+export import pasic.lexer;
+
+export namespace pasic::parser {
 
 class Parser;
 

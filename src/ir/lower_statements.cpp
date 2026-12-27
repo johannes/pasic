@@ -1,8 +1,15 @@
 // Lowerings of the core statements, registered by AST node type.
 
-#include <format>
+module;
 
-#include "ir/lower.hpp"
+#include "common/macros.hpp"
+
+
+module pasic.ir;
+
+import std;
+
+import :lower;
 
 namespace pasic::ir {
 

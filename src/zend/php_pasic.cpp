@@ -15,32 +15,18 @@
 
 #include <unistd.h>
 
-#include <algorithm>
-#include <chrono>
-#include <cmath>
-#include <cstring>
-#include <ctime>
-#include <map>
-#include <memory>
-#include <optional>
-#include <random>
-#include <string>
-#include <string_view>
-#include <vector>
-
-#include "runtime/audio_device.hpp"
-#include "runtime/console.hpp"
-#include "runtime/files.hpp"
-#include "runtime/runtime.hpp"
-#include "runtime/sound.hpp"
-#include "runtime/terminal.hpp"
 #include "zend/php_includes.hpp"
 #include "zend/zend_backend.hpp"
-
-extern "C" {
 #include "SAPI.h"
 #include "main/php_streams.h"
 #include "main/php_output.h"
+
+import std;
+
+import pasic.audio;
+import pasic.runtime;
+
+extern "C" {
 }
 
 #define PHP_PASIC_VERSION "0.1.0-dev"

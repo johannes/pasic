@@ -1,6 +1,7 @@
-#include "common/diagnostic.hpp"
+module;
+module pasic.common;
 
-#include <format>
+import std;
 
 namespace pasic {
 

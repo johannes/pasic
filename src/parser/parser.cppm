@@ -1,20 +1,19 @@
-#pragma once
 // Recursive-descent parser over the token stream (DESIGN.md section 3.1).
 // Exception-free: errors are returned as Result values. Statement-level
 // errors are collected, the parser skips to the next line, and parsing
 // continues, so one run reports several errors.
 
-#include <expected>
-#include <span>
-#include <string_view>
-#include <vector>
+module;
+export module pasic.parser:parser;
 
-#include "ast/ast.hpp"
-#include "common/diagnostic.hpp"
-#include "lexer/token.hpp"
-#include "parser/statement_registry.hpp"
+import std;
 
-namespace pasic::parser {
+export import pasic.ast;
+export import pasic.common;
+export import pasic.lexer;
+import :registry;
+
+export namespace pasic::parser {
 
 using lexer::Token;
 using lexer::TokenKind;

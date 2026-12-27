@@ -1,4 +1,3 @@
-#pragma once
 // PASIC runtime library (DESIGN.md sections 2 and 20.1): backend-independent
 // implementations of PASIC semantics. It reaches the environment only
 // through host interfaces such as OutputSink; it never uses PHP APIs.
@@ -6,14 +5,12 @@
 // Runtime errors are reported by throwing BasicError; hosts translate it
 // into their own error mechanism (PasicError in PHP).
 
-#include <cstddef>
-#include <cstdint>
-#include <optional>
-#include <string>
-#include <string_view>
-#include <vector>
+module;
+export module pasic.runtime:core;
 
-namespace pasic::runtime {
+import std;
+
+export namespace pasic::runtime {
 
 // A QuickBASIC runtime error (ERR number).
 struct BasicError {

@@ -1,4 +1,3 @@
-#pragma once
 // Console capability (DESIGN.md section 14.9): an 80x25 text screen with
 // colors, a cursor, and a text viewport (VIEW PRINT), the keyboard
 // (INKEY$), and the emulated DOS memory that old programs poke at.
@@ -8,17 +7,14 @@
 // snapshot mode (tests, pipes) nothing is rendered and the host prints the
 // screen text at key presses and at the end.
 
-#include <array>
-#include <cstdint>
-#include <deque>
-#include <map>
-#include <string>
-#include <string_view>
-#include <vector>
+module;
+export module pasic.runtime:console;
 
-#include "runtime/runtime.hpp"
+import std;
 
-namespace pasic::runtime {
+import :core;
+
+export namespace pasic::runtime {
 
 // UTF-8 for a CP437 byte (control range uses the CP437 glyphs too).
 std::string_view cp437_to_utf8(unsigned char c);

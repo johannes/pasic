@@ -1,14 +1,14 @@
 // Statement registry extensibility (DESIGN.md section 3.2): statements can be
 // removed, replaced, and added at runtime without touching the parser.
 
-#include <cstdio>
-#include <cstdlib>
-#include <string>
-#include <string_view>
+#include "common/macros.hpp"
 
-#include "lexer/lexer.hpp"
-#include "parser/parser.hpp"
-#include "parser/statement_registry.hpp"
+#include <stdio.h>
+#include <stdlib.h>
+import std;
+
+import pasic.lexer;
+import pasic.parser;
 
 namespace {
 

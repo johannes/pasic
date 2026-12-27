@@ -1,6 +1,13 @@
-#include <format>
+module;
 
-#include "ir/ir.hpp"
+#include "ir/runtime_functions.hpp"
+
+
+module pasic.ir;
+
+import std;
+
+import :ir;
 
 namespace pasic::ir {
 

@@ -1,9 +1,13 @@
-#include "ir/lower.hpp"
+module;
 
-#include <algorithm>
-#include <cmath>
-#include <format>
-#include <limits>
+#include "common/macros.hpp"
+
+
+module pasic.ir;
+
+import std;
+
+import :lower;
 
 namespace pasic::ir {
 
