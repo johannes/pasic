@@ -1,16 +1,24 @@
 #pragma once
-// AST -> IR lowering, including the semantic checks needed for it.
+// AST -> IR lowering, including semantic analysis (DESIGN.md roadmap items
+// 9-12): name resolution and scopes, DEFtype and suffix typing, records,
+// arrays, procedures, QuickBASIC conversion rules, and the checks that go
+// with them.
 //
-// This is the first, minimal slice of semantic analysis (DESIGN.md roadmap
-// items 9-12): scalar variables typed by suffix, CONST, labels, QuickBASIC
-// conversion rules. Statements are lowered through a registry keyed by AST
-// node type, so modules that add statement types also add their lowering.
-// Anything without a lowering is reported as "not supported by the compiler
-// yet" rather than silently miscompiled.
+// Statements are lowered through a registry keyed by AST node type, so
+// modules that add statement types also add their lowering. Anything
+// without a lowering is reported as "not supported by the compiler yet"
+// rather than silently miscompiled.
+//
+// Capabilities (DESIGN.md section 3.3): features tied to a host, such as the
+// console (CLS, LOCATE, INKEY$, ...), are accepted only when the options say
+// the target provides them.
 
+#include <array>
 #include <expected>
 #include <functional>
 #include <map>
+#include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <typeindex>
@@ -23,26 +31,69 @@
 
 namespace pasic::ir {
 
+struct LowerOptions {
+    // Console capability: screen, cursor, colors, keyboard, printer, and
+    // the emulated DOS memory model. Provided by the PHP CLI host.
+    bool console = false;
+};
+
+// The declared type of a variable, array element, record field, or
+// parameter.
+struct TypeInfo {
+    Type type = Type::Double;  // Integer, Double, String, or Record
+    int record = -1;           // index into record types, for Record
+    std::int64_t length = 0;   // fixed-length string (STRING * n)
+
+    bool operator==(const TypeInfo&) const = default;
+};
+
+struct RecordField {
+    std::string name;  // upper case
+    TypeInfo type;
+};
+
+struct RecordType {
+    std::string name;  // as written
+    std::vector<RecordField> fields;
+    std::string spec;  // runtime layout description (RecordNew)
+};
+
+// A storage location with its declared type.
+struct LValue {
+    Place place;
+    TypeInfo type;
+};
+
 class Lowerer {
 public:
     using StatementFn = std::function<Result<void>(Lowerer&, const ast::Statement&)>;
 
-    Lowerer();
+    explicit Lowerer(LowerOptions options = {});
 
     void register_statement(std::type_index type, StatementFn fn);
     std::expected<Module, std::vector<Diagnostic>> lower(const ast::Program& program);
 
     // ---- API for statement lowerings ---------------------------------------
 
+    const LowerOptions& options() const { return options_; }
+    Result<void> require_console(SourceLocation loc, std::string_view what) const;
+
     Result<void> statements(const ast::StmtList& body);
     Result<Value> expression(const ast::Expression& e);
+    // Evaluates `e` and converts it to `t` (Integer, Double, or String).
+    Result<Value> expression_as(const ast::Expression& e, Type t);
+    Result<LValue> lvalue(const ast::Expression& e);
+    Value load(const LValue& lv, SourceLocation loc);
+    Result<void> store(const LValue& lv, Value v, SourceLocation loc);
     // Converts `v` to `target` following QuickBASIC assignment rules.
     Result<Value> convert(Value v, Type target, SourceLocation loc);
     Result<Value> to_integer(Value v, SourceLocation loc);
     Result<void> branch_if(const ast::Expression& cond, bool when_true, std::uint32_t label);
+    // Comparison of two values of compatible types; result Bool.
+    Result<Value> comparison(ast::BinaryOp op, Value a, Value b, SourceLocation loc);
 
-    // The variable `name` refers to (created on first use).
-    Result<Value> variable(const ast::NameExpr& name);
+    // A copy of `v` in a hidden variable, so it can be used several times.
+    Value keep(Value v, std::string_view purpose);
     Value hidden_variable(Type type, std::string_view purpose);
     std::uint32_t label_ref(std::string_view name, SourceLocation loc);
     Result<void> define_label(std::string_view name, SourceLocation loc);
@@ -51,10 +102,12 @@ public:
     void place(std::uint32_t label);
     Value new_temp(Type type) { return Value::temp(fn_.temp_count++, type); }
     void emit(Instr in);
+    void jump(std::uint32_t label);
     // Emits `result = op a, b` into a new temp of type `type`.
     Value emit_op(Op op, Type type, Value a, Value b, SourceLocation loc);
     Value emit_call(RuntimeFn fn, Type type, std::vector<Value> args, SourceLocation loc);
     void emit_call_void(RuntimeFn fn, std::vector<Value> args, SourceLocation loc);
+    void emit_call_args(RuntimeFn fn, std::vector<Arg> args, SourceLocation loc);
 
     enum class LoopKind { For, Do };
     void push_loop(LoopKind kind, std::uint32_t exit_label) { loops_.push_back({kind, exit_label}); }
@@ -62,14 +115,34 @@ public:
     // Exit label of the innermost loop of `kind`, or nullopt.
     std::optional<std::uint32_t> loop_exit(LoopKind kind) const;
 
-    bool is_constant(std::string_view name) const { return constants_.contains(to_upper(name)); }
+    bool is_constant(std::string_view name) const;
     Result<void> define_constant(std::string_view name, lexer::Suffix suffix, Value value, SourceLocation loc);
 
-private:
-    Result<Value> binary(const ast::BinaryExpr& e);
-    Result<Value> unary(const ast::UnaryExpr& e);
-    Result<Value> comparison(ast::BinaryOp op, Value a, Value b, SourceLocation loc);
+    // ---- procedures, scopes, declarations ----------------------------------
 
+    enum class Mode { Main, Procedure, Handler };
+    Mode mode() const { return mode_; }
+    Function& function() { return fn_; }
+    bool traps_errors() const { return fn_.traps_errors; }
+    // Re-emits the current statement's StmtMark (loop conditions are
+    // evaluated again after the body ran other statements).
+    void remark();
+
+    Result<void> call_procedure(std::string_view name, const ast::ExprList& args, SourceLocation loc);
+    Result<void> exit_procedure(bool function, SourceLocation loc);
+    Result<void> declare(const ast::DimStmt& s);
+    Result<void> declare_shared(const ast::ScopeStmt& s);
+    Result<void> gosub(const ast::LabelRef& target, SourceLocation loc);
+    void gosub_return(SourceLocation loc);
+    Result<void> on_error(const ast::OnErrorStmt& s);
+    Result<void> resume(const ast::ResumeStmt& s);
+    Result<void> end_program(SourceLocation loc);
+    Result<std::int64_t> data_index(const ast::LabelRef& label) const;
+    std::string_view source_name(const ast::Expression& e) const;
+    // A file number argument as integer; `#` already consumed by the parser.
+    Result<Value> channel(const ast::Expression& e);
+
+private:
     struct LabelInfo {
         std::uint32_t id;
         bool defined = false;
@@ -80,14 +153,101 @@ private:
         LoopKind kind;
         std::uint32_t exit;
     };
+    struct ParamInfo {
+        TypeInfo type;
+        bool is_array = false;
+    };
+    struct ProcInfo {
+        std::uint32_t index;
+        bool is_function;
+        std::string name;  // as written in the definition
+        TypeInfo result;
+        std::vector<ParamInfo> params;
+        const ast::ProcedureStmt* def;
+    };
+    struct ArrayInfo {
+        TypeInfo element;
+        int dims = -1;  // -1: unknown (parameter or dynamic)
+    };
 
+    // Pre-pass over the whole program: DEFtype, OPTION BASE, TYPEs,
+    // procedure signatures, DIM SHARED, DATA, ON ERROR use.
+    Result<void> collect(const ast::StmtList& body, bool module_level);
+    Result<TypeInfo> type_ref(const ast::TypeRef& ref);
+    Result<TypeInfo> type_of(std::string_view name, lexer::Suffix suffix, SourceLocation loc) const;
+    std::string record_spec(const RecordType& r) const;
+
+    void begin_function(Function::Kind kind, std::string name, Mode mode);
+    Function finish_function();
+    Result<void> lower_procedure(const ProcInfo& proc);
+    Result<void> lower_handler(const ast::Program& program);
+    void report(Diagnostic d);
+
+    std::string scalar_key(std::string_view name, const TypeInfo& t) const;
+    std::string array_key(std::string_view name, const TypeInfo& t) const;
+    Value variable_by_key(const std::string& key, Type type, Type element = Type::Integer);
+    Result<LValue> scalar_variable(std::string_view name, lexer::Suffix suffix, SourceLocation loc);
+    Result<LValue> array_element(const ast::NameExpr& n);
+    Result<LValue> array_variable(std::string_view name, lexer::Suffix suffix, SourceLocation loc, int dims);
+    std::optional<ArrayInfo> find_array(const std::string& key) const;
+    Result<Value> default_value(const TypeInfo& t, SourceLocation loc);
+    Result<Value> call_user(const ProcInfo& proc, const ast::ExprList& args, SourceLocation loc, bool want_result);
+    const ProcInfo* find_procedure(std::string_view name) const;
+
+    Result<Value> name_expression(const ast::NameExpr& n);
+    std::optional<Result<Value>> intrinsic(const ast::NameExpr& n);
+    bool is_intrinsic(const ast::NameExpr& n) const;
+    Result<Value> varptr(const ast::NameExpr& n, bool segment);
+    Result<Value> binary(const ast::BinaryExpr& e);
+    Result<Value> unary(const ast::UnaryExpr& e);
+
+    LowerOptions options_;
     std::unordered_map<std::type_index, StatementFn> lowerings_;
+
+    // Module-wide information.
+    std::array<Type, 26> deftype_{};
+    int option_base_ = 0;
+    std::vector<RecordType> records_;
+    std::map<std::string, int, std::less<>> record_index_;
+    std::map<std::string, ProcInfo, std::less<>> procedures_;
+    std::vector<const ProcInfo*> procedure_order_;
+    std::map<std::string, ArrayInfo, std::less<>> shared_arrays_;   // DIM SHARED arrays by key
+    std::map<std::string, ArrayInfo, std::less<>> module_arrays_;   // all module-level arrays
+    const std::map<std::string, std::uint32_t, std::less<>>* main_labels_ = nullptr;
+    Function* main_fn_ = nullptr;
+    std::map<std::string, TypeInfo, std::less<>> shared_scalars_;   // DIM SHARED scalars by key
+    std::map<std::string, TypeInfo, std::less<>> module_declared_;  // DIM x AS type (module level), by UPPER(x)
+    std::map<std::string, Value, std::less<>> module_constants_;
+    std::map<std::string, std::uint32_t, std::less<>> handler_entries_;  // label -> entry number
+    std::vector<std::pair<std::string, SourceLocation>> handler_entry_refs_;
+    std::map<std::string, std::int64_t, std::less<>> data_labels_;      // label -> DATA index
+    std::string data_;
+    std::int64_t data_count_ = 0;
+    bool uses_on_error_ = false;
+    std::vector<Diagnostic> diagnostics_;
+    std::set<std::pair<std::uint32_t, std::string>> reported_;
+
+    // Current function.
+    Mode mode_ = Mode::Main;
+    const ProcInfo* proc_ = nullptr;
     Function fn_;
+    std::vector<Instr> prologue_;
+    bool in_prologue_ = false;
+    // STATIC variables: their prologue code runs only on the first call.
+    std::vector<Instr> static_prologue_;
+    bool to_static_prologue_ = false;
+    bool static_procedure_ = false;                     // SUB ... STATIC
+    std::set<std::string, std::less<>> local_static_;  // STATIC statement
     std::map<std::string, std::uint32_t, std::less<>> var_index_;
-    std::map<std::string, Value, std::less<>> constants_;
+    std::map<std::string, ArrayInfo, std::less<>> arrays_;
+    std::map<std::string, TypeInfo, std::less<>> declared_;  // DIM x AS type in this function
+    std::map<std::string, std::int64_t, std::less<>> fixed_length_;  // scalar key -> STRING * n
+    std::set<std::string, std::less<>> local_shared_;  // SHARED statement in a procedure
+    std::map<std::string, Value, std::less<>> constants_;  // procedure-level CONST
     std::map<std::string, LabelInfo, std::less<>> labels_;
     std::vector<Loop> loops_;
-    std::vector<Diagnostic> diagnostics_;
+    std::uint32_t end_label_ = 0;
+    std::optional<std::uint32_t> current_stmt_;
     SourceLocation current_loc_;
 };
 

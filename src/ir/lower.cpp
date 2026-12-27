@@ -10,6 +10,8 @@ namespace pasic::ir {
 using namespace pasic::ast;
 using lexer::Suffix;
 
+void register_core_lowerings(Lowerer& l);  // lower_statements.cpp
+
 namespace {
 
 bool is_numeric(Type t) { return t == Type::Integer || t == Type::Double || t == Type::Bool; }
@@ -33,6 +35,45 @@ std::optional<std::int64_t> fold_cint(double d) {
     return static_cast<std::int64_t>(r);
 }
 
+char type_char(Type t) {
+    switch (t) {
+        case Type::Integer: return '%';
+        case Type::String: return '$';
+        case Type::Double: return '#';
+        default: return 0;
+    }
+}
+
+// Statements that declare rather than execute; they get no error-resume point.
+bool is_declarative(const Statement& s) {
+    return dynamic_cast<const LabelStmt*>(&s) || dynamic_cast<const RemStmt*>(&s) ||
+           dynamic_cast<const DataStmt*>(&s) || dynamic_cast<const DeclareStmt*>(&s) ||
+           dynamic_cast<const DefTypeStmt*>(&s) || dynamic_cast<const ConstStmt*>(&s) ||
+           dynamic_cast<const TypeStmt*>(&s) || dynamic_cast<const ProcedureStmt*>(&s) ||
+           dynamic_cast<const OptionBaseStmt*>(&s) || dynamic_cast<const ScopeStmt*>(&s);
+}
+
+// Calls `fn` for every statement list nested in `s`.
+template <class Fn>
+void for_each_body(const Statement& s, Fn&& fn) {
+    if (auto* i = dynamic_cast<const IfStmt*>(&s)) {
+        for (const auto& b : i->branches) fn(b.body);
+        if (i->else_body) fn(*i->else_body);
+    } else if (auto* sel = dynamic_cast<const SelectStmt*>(&s)) {
+        for (const auto& c : sel->cases) fn(c.body);
+    } else if (auto* f = dynamic_cast<const ForStmt*>(&s)) {
+        fn(f->body);
+    } else if (auto* w = dynamic_cast<const WhileStmt*>(&s)) {
+        fn(w->body);
+    } else if (auto* d = dynamic_cast<const DoStmt*>(&s)) {
+        fn(d->body);
+    }
+}
+
+bool less_loc(const Diagnostic& a, const Diagnostic& b) {
+    return a.loc.line != b.loc.line ? a.loc.line < b.loc.line : a.loc.column < b.loc.column;
+}
+
 }  // namespace
 
 Result<Type> type_of_suffix(Suffix suffix, SourceLocation loc) {
@@ -41,22 +82,53 @@ Result<Type> type_of_suffix(Suffix suffix, SourceLocation loc) {
         case Suffix::Integer:
         case Suffix::Long: return Type::Integer;
         case Suffix::Double:
+        case Suffix::Single:  // SINGLE is stored as double (DESIGN.md section 5)
         case Suffix::None: return Type::Double;
-        case Suffix::Single: return make_error(loc, "single-precision suffix '!' is not supported; use '#'");
         case Suffix::Opaque: return make_error(loc, "opaque '@' values are not supported by the compiler yet");
     }
     return make_error(loc, "invalid type suffix");
+}
+
+Lowerer::Lowerer(LowerOptions options) : options_(options) {
+    deftype_.fill(Type::Double);
+    register_core_lowerings(*this);
+}
+
+void Lowerer::register_statement(std::type_index type, StatementFn fn) { lowerings_[type] = std::move(fn); }
+
+Result<void> Lowerer::require_console(SourceLocation loc, std::string_view what) const {
+    if (options_.console) return {};
+    return make_error(loc, std::format("{} needs the console capability (PHP CLI only, see pasic.console)",
+                                       what));
+}
+
+void Lowerer::report(Diagnostic d) {
+    // The handler pass lowers module-level code a second time; report each
+    // problem once.
+    if (reported_.emplace(d.loc.line * 1000 + d.loc.column, d.message).second) {
+        diagnostics_.push_back(std::move(d));
+    }
 }
 
 // ------------------------------------------------------------- emission
 
 void Lowerer::emit(Instr in) {
     if (in.loc.line == 0) in.loc = current_loc_;
-    fn_.code.push_back(std::move(in));
+    if (in_prologue_) {
+        (to_static_prologue_ ? static_prologue_ : prologue_).push_back(std::move(in));
+    } else {
+        fn_.code.push_back(std::move(in));
+    }
 }
 
 void Lowerer::place(std::uint32_t label) {
     Instr in(Op::Label);
+    in.label = label;
+    emit(std::move(in));
+}
+
+void Lowerer::jump(std::uint32_t label) {
+    Instr in(Op::Jump);
     in.label = label;
     emit(std::move(in));
 }
@@ -76,12 +148,19 @@ Value Lowerer::emit_call(RuntimeFn fn, Type type, std::vector<Value> args, Sourc
     Instr in(Op::Call, loc);
     in.result = result;
     in.fn = fn;
-    in.args = std::move(args);
+    for (auto& a : args) in.args.push_back(Arg{std::move(a), std::nullopt});
     emit(std::move(in));
     return result;
 }
 
 void Lowerer::emit_call_void(RuntimeFn fn, std::vector<Value> args, SourceLocation loc) {
+    Instr in(Op::Call, loc);
+    in.fn = fn;
+    for (auto& a : args) in.args.push_back(Arg{std::move(a), std::nullopt});
+    emit(std::move(in));
+}
+
+void Lowerer::emit_call_args(RuntimeFn fn, std::vector<Arg> args, SourceLocation loc) {
     Instr in(Op::Call, loc);
     in.fn = fn;
     in.args = std::move(args);
@@ -95,29 +174,30 @@ std::optional<std::uint32_t> Lowerer::loop_exit(LoopKind kind) const {
     return std::nullopt;
 }
 
-// ------------------------------------------------------------- names
-
-Result<Value> Lowerer::variable(const NameExpr& name) {
-    if (name.has_parens) {
-        return make_error(name.loc, std::format("arrays and function calls ({}) are not supported by the compiler yet",
-                                                name.name));
-    }
-    PASIC_TRY(Type type, type_of_suffix(name.suffix, name.loc));
-    // A and A# are the same variable (default type double); A% and A& too.
-    std::string key = to_upper(name.name);
-    key += type == Type::String ? '$' : type == Type::Integer ? '%' : '#';
-    auto it = var_index_.find(key);
-    if (it != var_index_.end()) return Value::var(it->second, type);
-    auto index = static_cast<std::uint32_t>(fn_.vars.size());
-    fn_.vars.push_back({key, type, false});
-    var_index_.emplace(std::move(key), index);
-    return Value::var(index, type);
+void Lowerer::remark() {
+    if (!fn_.traps_errors || !current_stmt_) return;
+    Instr in(Op::StmtMark);
+    in.a = Value::of_int(*current_stmt_);
+    emit(std::move(in));
 }
 
-Value Lowerer::hidden_variable(Type type, std::string_view purpose) {
-    auto index = static_cast<std::uint32_t>(fn_.vars.size());
-    fn_.vars.push_back({std::format(".{}{}", purpose, index), type, true});
-    return Value::var(index, type);
+// ------------------------------------------------- constants and labels
+
+bool Lowerer::is_constant(std::string_view name) const {
+    std::string key = to_upper(name);
+    return constants_.contains(key) || module_constants_.contains(key);
+}
+
+Result<void> Lowerer::define_constant(std::string_view name, Suffix suffix, Value value, SourceLocation loc) {
+    std::string key = to_upper(name);
+    auto& table = mode_ == Mode::Procedure ? constants_ : module_constants_;
+    if (table.contains(key)) return make_error(loc, std::format("duplicate constant {}", name));
+    if (suffix != Suffix::None) {
+        PASIC_TRY(Type type, type_of_suffix(suffix, loc));
+        PASIC_TRY(value, convert(std::move(value), type, loc));
+    }
+    table.emplace(std::move(key), std::move(value));
+    return {};
 }
 
 std::uint32_t Lowerer::label_ref(std::string_view name, SourceLocation loc) {
@@ -138,14 +218,366 @@ Result<void> Lowerer::define_label(std::string_view name, SourceLocation loc) {
     return {};
 }
 
-Result<void> Lowerer::define_constant(std::string_view name, Suffix suffix, Value value, SourceLocation loc) {
-    std::string key = to_upper(name);
-    if (constants_.contains(key)) return make_error(loc, std::format("duplicate constant {}", name));
-    if (suffix != Suffix::None) {
-        PASIC_TRY(Type type, type_of_suffix(suffix, loc));
-        PASIC_TRY(value, convert(std::move(value), type, loc));
+Result<std::int64_t> Lowerer::data_index(const LabelRef& label) const {
+    auto it = data_labels_.find(to_upper(label.name));
+    if (it == data_labels_.end()) return make_error(label.loc, std::format("label not defined: {}", label.name));
+    return it->second;
+}
+
+// ----------------------------------------------------------- pre-pass
+
+Result<TypeInfo> Lowerer::type_ref(const TypeRef& ref) {
+    std::string name = to_upper(ref.name);
+    if (name == "INTEGER" || name == "LONG") return TypeInfo{Type::Integer};
+    if (name == "DOUBLE" || name == "SINGLE") return TypeInfo{Type::Double};
+    if (name == "STRING") return TypeInfo{Type::String, -1, ref.string_length};
+    auto it = record_index_.find(name);
+    if (it == record_index_.end()) return make_error(ref.loc, std::format("type not defined: {}", ref.name));
+    return TypeInfo{Type::Record, it->second};
+}
+
+std::string Lowerer::record_spec(const RecordType& r) const {
+    // NAME=s20,NAME=i,NAME=d,NAME=(nested spec)
+    std::string spec;
+    for (const auto& f : r.fields) {
+        if (!spec.empty()) spec += ',';
+        spec += f.name + "=";
+        switch (f.type.type) {
+            case Type::Integer: spec += 'i'; break;
+            case Type::Double: spec += 'd'; break;
+            case Type::String: spec += std::format("s{}", f.type.length); break;
+            case Type::Record: spec += "(" + records_[static_cast<std::size_t>(f.type.record)].spec + ")"; break;
+            default: break;
+        }
     }
-    constants_.emplace(std::move(key), std::move(value));
+    return spec;
+}
+
+Result<TypeInfo> Lowerer::type_of(std::string_view name, Suffix suffix, SourceLocation loc) const {
+    if (suffix != Suffix::None) {
+        PASIC_TRY(Type t, type_of_suffix(suffix, loc));
+        return TypeInfo{t};
+    }
+    std::string key = to_upper(name);
+    if (auto it = declared_.find(key); it != declared_.end()) return it->second;
+    if (auto it = module_declared_.find(key); it != module_declared_.end()) {
+        // In a procedure, a module-level declaration applies to shared names.
+        if (mode_ != Mode::Procedure || shared_scalars_.contains(key) || local_shared_.contains(key)) {
+            return it->second;
+        }
+    }
+    char first = key.empty() ? 'A' : key[0];
+    if (first < 'A' || first > 'Z') first = 'A';
+    return TypeInfo{deftype_[static_cast<std::size_t>(first - 'A')]};
+}
+
+Result<void> Lowerer::collect(const StmtList& body, bool module_level) {
+    std::vector<std::string> pending_labels;
+    std::function<void(const StmtList&, bool)> walk = [&](const StmtList& list, bool top) {
+        for (const auto& s : list) {
+            if (auto* d = dynamic_cast<const DefTypeStmt*>(s.get())) {
+                std::string kw = to_upper(d->keyword);
+                Type t = kw == "DEFINT" || kw == "DEFLNG" ? Type::Integer
+                         : kw == "DEFSTR"                 ? Type::String
+                                                          : Type::Double;
+                for (auto [from, to] : d->ranges) {
+                    for (char c = from; c <= to; ++c) deftype_[static_cast<std::size_t>(c - 'A')] = t;
+                }
+            } else if (auto* o = dynamic_cast<const OptionBaseStmt*>(s.get())) {
+                option_base_ = o->base;
+            } else if (auto* t = dynamic_cast<const TypeStmt*>(s.get())) {
+                std::string name = to_upper(t->name);
+                if (record_index_.contains(name)) {
+                    report(Diagnostic{t->loc, std::format("duplicate type {}", t->name)});
+                    continue;
+                }
+                RecordType rec{std::string(t->name), {}, {}};
+                for (const auto& f : t->fields) {
+                    auto ft = type_ref(f.type);
+                    if (!ft) {
+                        report(ft.error());
+                        continue;
+                    }
+                    if (ft->type == Type::String && ft->length == 0) {
+                        report(Diagnostic{f.loc, "record fields of type STRING need a length: STRING * n"});
+                        continue;
+                    }
+                    rec.fields.push_back(RecordField{to_upper(f.name), *ft});
+                }
+                rec.spec = record_spec(rec);
+                record_index_.emplace(name, static_cast<int>(records_.size()));
+                records_.push_back(std::move(rec));
+            } else if (auto* l = dynamic_cast<const LabelStmt*>(s.get())) {
+                if (module_level) pending_labels.push_back(to_upper(l->name));
+            } else if (auto* d = dynamic_cast<const DataStmt*>(s.get())) {
+                for (const auto& label : pending_labels) data_labels_.emplace(label, data_count_);
+                pending_labels.clear();
+                for (const auto& item : d->items) {
+                    data_ += item.quoted ? 'S' : 'U';
+                    data_ += item.text;
+                    data_ += '\0';
+                    ++data_count_;
+                }
+            } else if (dynamic_cast<const OnErrorStmt*>(s.get())) {
+                uses_on_error_ = true;
+            } else if (auto* p = dynamic_cast<const ProcedureStmt*>(s.get())) {
+                walk(p->body, false);
+            }
+            for_each_body(*s, [&](const StmtList& b) { walk(b, top); });
+        }
+    };
+    walk(body, true);
+    for (const auto& label : pending_labels) data_labels_.emplace(label, data_count_);
+    return {};
+}
+
+// ------------------------------------------------------------- names
+
+std::string Lowerer::scalar_key(std::string_view name, const TypeInfo& t) const {
+    std::string key = to_upper(name);
+    if (char c = type_char(t.type)) key += c;
+    return key;
+}
+
+std::string Lowerer::array_key(std::string_view name, const TypeInfo& t) const { return scalar_key(name, t) + "()"; }
+
+Value Lowerer::variable_by_key(const std::string& key, Type type, Type element) {
+    auto it = var_index_.find(key);
+    if (it != var_index_.end()) return Value::var(it->second, type);
+    bool global = mode_ != Mode::Procedure;
+    if (mode_ == Mode::Procedure) {
+        global = shared_arrays_.contains(key) || shared_scalars_.contains(key) || local_shared_.contains(key);
+    }
+    bool is_static = mode_ == Mode::Procedure && !global && (static_procedure_ || local_static_.contains(key));
+    auto index = static_cast<std::uint32_t>(fn_.vars.size());
+    fn_.vars.push_back(Variable{key, type, false, global, element, is_static});
+    var_index_.emplace(key, index);
+    return Value::var(index, type);
+}
+
+Value Lowerer::hidden_variable(Type type, std::string_view purpose) {
+    auto index = static_cast<std::uint32_t>(fn_.vars.size());
+    fn_.vars.push_back({std::format(".{}{}", purpose, index), type, true, false, Type::Integer});
+    return Value::var(index, type);
+}
+
+Value Lowerer::keep(Value v, std::string_view purpose) {
+    if (v.is_constant() || v.kind == Value::Kind::Var) return v;
+    Value var = hidden_variable(v.type, purpose);
+    Instr in(Op::Assign);
+    in.result = var;
+    in.a = std::move(v);
+    emit(std::move(in));
+    return var;
+}
+
+Result<LValue> Lowerer::scalar_variable(std::string_view name, Suffix suffix, SourceLocation loc) {
+    // `rec.Field` lexes as one dotted name; split it if `rec` is a record.
+    if (std::size_t dot = name.find('.'); dot != std::string_view::npos && dot > 0) {
+        std::string_view base = name.substr(0, dot);
+        auto bt = type_of(base, Suffix::None, loc);
+        if (bt && bt->type == Type::Record) {
+            PASIC_TRY(LValue lv, scalar_variable(base, Suffix::None, loc));
+            std::string_view rest = name.substr(dot + 1);
+            while (!rest.empty()) {
+                std::size_t next = rest.find('.');
+                std::string field = to_upper(rest.substr(0, next));
+                if (lv.type.type != Type::Record) return make_error(loc, std::format("{} is not a record", name));
+                const RecordType& rec = records_[static_cast<std::size_t>(lv.type.record)];
+                auto f = std::ranges::find_if(rec.fields, [&](const RecordField& rf) { return rf.name == field; });
+                if (f == rec.fields.end()) {
+                    return make_error(loc, std::format("{} has no field {}", rec.name, rest.substr(0, next)));
+                }
+                lv.place.path.push_back(Value::of_string(field));
+                lv.type = f->type;
+                rest = next == std::string_view::npos ? std::string_view{} : rest.substr(next + 1);
+            }
+            if (suffix != Suffix::None) {
+                PASIC_TRY(Type st, type_of_suffix(suffix, loc));
+                if (st != lv.type.type) return type_mismatch(loc);
+            }
+            return lv;
+        }
+    }
+    PASIC_TRY(TypeInfo t, type_of(name, suffix, loc));
+    std::string key = scalar_key(name, t);
+    Value var = variable_by_key(key, t.type);
+    if (auto it = fixed_length_.find(key); it != fixed_length_.end()) t.length = it->second;
+    return LValue{Place{var, {}}, t};
+}
+
+std::optional<Lowerer::ArrayInfo> Lowerer::find_array(const std::string& key) const {
+    if (auto it = arrays_.find(key); it != arrays_.end()) return it->second;
+    if (auto it = shared_arrays_.find(key); it != shared_arrays_.end()) return it->second;
+    if (mode_ == Mode::Procedure && local_shared_.contains(key)) {
+        if (auto it = module_arrays_.find(key); it != module_arrays_.end()) return it->second;
+    }
+    return std::nullopt;
+}
+
+Result<LValue> Lowerer::array_variable(std::string_view name, Suffix suffix, SourceLocation loc, int dims) {
+    // An unsuffixed array declared AS type is found by name.
+    TypeInfo elem;
+    bool found = false;
+    {
+        std::string upper = to_upper(name);
+        if (suffix == Suffix::None) {
+            if (auto it = declared_.find(upper + "()"); it != declared_.end()) {
+                elem = it->second;
+                found = true;
+            } else if (auto it2 = module_declared_.find(upper + "()");
+                       it2 != module_declared_.end() && (mode_ != Mode::Procedure || shared_arrays_.contains(array_key(name, it2->second)))) {
+                elem = it2->second;
+                found = true;
+            }
+        }
+        if (!found) {
+            PASIC_TRY(elem, type_of(name, suffix, loc));
+        }
+    }
+    std::string key = array_key(name, elem);
+    auto info = find_array(key);
+    if (!info) {
+        if (dims < 0) return make_error(loc, std::format("array not defined: {}()", name));
+        // Implicit array: QuickBASIC dimensions it with upper bound 10.
+        ArrayInfo implicit{elem, dims};
+        arrays_.emplace(key, implicit);
+        info = implicit;
+        Value var = variable_by_key(key, Type::Array, elem.type);
+        if (mode_ != Mode::Handler) {
+            bool saved = in_prologue_;
+            in_prologue_ = true;
+            to_static_prologue_ = fn_.vars[var.index].is_static;
+            PASIC_TRY(Value def, default_value(elem, loc));
+            std::vector<Value> args{std::move(def)};
+            for (int d = 0; d < dims; ++d) {
+                args.push_back(Value::of_int(option_base_));
+                args.push_back(Value::of_int(10));
+            }
+            Value arr = emit_call(RuntimeFn::Dim, Type::Array, std::move(args), loc);
+            Instr in(Op::Assign, loc);
+            in.result = var;
+            in.a = std::move(arr);
+            emit(std::move(in));
+            in_prologue_ = saved;
+            to_static_prologue_ = false;
+        }
+    }
+    Value var = variable_by_key(key, Type::Array, info->element.type);
+    if (dims >= 0 && info->dims >= 0 && dims != info->dims) {
+        return make_error(loc, std::format("wrong number of dimensions for {}()", name));
+    }
+    return LValue{Place{var, {}}, info->element};
+}
+
+Result<LValue> Lowerer::array_element(const NameExpr& n) {
+    PASIC_TRY(LValue arr, array_variable(n.name, n.suffix, n.loc, static_cast<int>(n.args.size())));
+    std::vector<Value> args{arr.place.base};
+    for (const auto& a : n.args) {
+        PASIC_TRY(Value v, expression(*a));
+        if (v.type == Type::String) return type_mismatch(a->loc);
+        PASIC_TRY(v, to_integer(std::move(v), a->loc));
+        args.push_back(std::move(v));
+    }
+    Value key = emit_call(RuntimeFn::Index, Type::Integer, std::move(args), n.loc);
+    arr.place.path.push_back(std::move(key));
+    return arr;
+}
+
+Result<Value> Lowerer::default_value(const TypeInfo& t, SourceLocation loc) {
+    switch (t.type) {
+        case Type::Integer: return Value::of_int(0);
+        case Type::Double: return Value::of_double(0.0);
+        case Type::String: return Value::of_string(std::string(static_cast<std::size_t>(t.length), '\0'));
+        case Type::Record:
+            return emit_call(RuntimeFn::RecordNew, Type::Record,
+                             {Value::of_string(records_[static_cast<std::size_t>(t.record)].spec)}, loc);
+        default: return make_error(loc, "internal error: no default value");
+    }
+}
+
+const Lowerer::ProcInfo* Lowerer::find_procedure(std::string_view name) const {
+    auto it = procedures_.find(to_upper(name));
+    return it == procedures_.end() ? nullptr : &it->second;
+}
+
+Result<LValue> Lowerer::lvalue(const Expression& e) {
+    if (auto* n = dynamic_cast<const NameExpr*>(&e)) {
+        if (!n->has_parens) {
+            if (is_constant(n->name)) return make_error(n->loc, std::format("cannot assign to constant {}", n->name));
+            // Inside a FUNCTION, its name is the return value.
+            if (mode_ == Mode::Procedure && proc_ && proc_->is_function && iequals(n->name, proc_->name) &&
+                fn_.result_var) {
+                if (n->suffix != Suffix::None) {
+                    PASIC_TRY(Type st, type_of_suffix(n->suffix, n->loc));
+                    if (st != proc_->result.type) return type_mismatch(n->loc);
+                }
+                return LValue{Place{Value::var(*fn_.result_var, proc_->result.type), {}}, proc_->result};
+            }
+            return scalar_variable(n->name, n->suffix, n->loc);
+        }
+        if (n->args.empty()) return make_error(n->loc, std::format("expected subscripts for array {}", n->name));
+        if (const ProcInfo* p = find_procedure(n->name); p && p->is_function) {
+            return make_error(n->loc, std::format("cannot assign to FUNCTION {}", n->name));
+        }
+        return array_element(*n);
+    }
+    if (auto* m = dynamic_cast<const MemberExpr*>(&e)) {
+        PASIC_TRY(LValue lv, lvalue(*m->base));
+        if (lv.type.type != Type::Record) return make_error(m->loc, "'.' requires a record");
+        const RecordType& rec = records_[static_cast<std::size_t>(lv.type.record)];
+        std::string field = to_upper(m->field);
+        auto f = std::ranges::find_if(rec.fields, [&](const RecordField& rf) { return rf.name == field; });
+        if (f == rec.fields.end()) return make_error(m->loc, std::format("{} has no field {}", rec.name, m->field));
+        if (m->suffix != Suffix::None) {
+            PASIC_TRY(Type st, type_of_suffix(m->suffix, m->loc));
+            if (st != f->type.type) return type_mismatch(m->loc);
+        }
+        lv.place.path.push_back(Value::of_string(field));
+        lv.type = f->type;
+        return lv;
+    }
+    if (dynamic_cast<const ParenExpr*>(&e)) return make_error(e.loc, "expected a variable");
+    return make_error(e.loc, "expected a variable");
+}
+
+Value Lowerer::load(const LValue& lv, SourceLocation loc) {
+    if (lv.place.path.empty()) return lv.place.base.kind == Value::Kind::Var
+                                          ? Value::var(lv.place.base.index, lv.type.type)
+                                          : lv.place.base;
+    Value result = new_temp(lv.type.type);
+    Instr in(Op::Load, loc);
+    in.result = result;
+    in.place = lv.place;
+    emit(std::move(in));
+    return result;
+}
+
+Result<void> Lowerer::store(const LValue& lv, Value v, SourceLocation loc) {
+    if (lv.type.type == Type::Record) {
+        if (v.type != Type::Record) return type_mismatch(loc);
+    } else {
+        PASIC_TRY(v, convert(std::move(v), lv.type.type, loc));
+    }
+    if (lv.type.type == Type::String && lv.type.length > 0) {
+        if (v.kind == Value::Kind::String) {
+            v.string_value.resize(static_cast<std::size_t>(lv.type.length), ' ');
+        } else {
+            v = emit_call(RuntimeFn::FixStr, Type::String, {std::move(v), Value::of_int(lv.type.length)}, loc);
+        }
+    }
+    if (lv.place.path.empty()) {
+        Instr in(Op::Assign, loc);
+        in.result = lv.place.base;
+        in.result.type = lv.type.type;
+        in.a = std::move(v);
+        emit(std::move(in));
+    } else {
+        Instr in(Op::Store, loc);
+        in.place = lv.place;
+        in.a = std::move(v);
+        emit(std::move(in));
+    }
     return {};
 }
 
@@ -162,14 +594,14 @@ Result<Value> Lowerer::to_integer(Value v, SourceLocation loc) {
                 return Value::of_int(*folded);
             }
             return emit_call(RuntimeFn::CInt, Type::Integer, {std::move(v)}, loc);
-        case Type::String: return type_mismatch(loc);
+        default: return type_mismatch(loc);
     }
-    return type_mismatch(loc);
 }
 
 Result<Value> Lowerer::convert(Value v, Type target, SourceLocation loc) {
     if (v.type == target) return v;
     if (target == Type::String || v.type == Type::String) return type_mismatch(loc);
+    if (!is_numeric(v.type) || !is_numeric(target)) return type_mismatch(loc);
     if (target == Type::Integer) return to_integer(std::move(v), loc);
     // target is Double
     if (v.type == Type::Bool) {
@@ -179,31 +611,27 @@ Result<Value> Lowerer::convert(Value v, Type target, SourceLocation loc) {
     return emit_op(Op::ToDouble, Type::Double, std::move(v), {}, loc);
 }
 
+Result<Value> Lowerer::expression_as(const Expression& e, Type t) {
+    PASIC_TRY(Value v, expression(e));
+    return convert(std::move(v), t, e.loc);
+}
+
 // --------------------------------------------------------- expressions
 
 Result<Value> Lowerer::expression(const Expression& e) {
     if (auto* n = dynamic_cast<const NumberLiteral*>(&e)) {
-        if (n->suffix == Suffix::Single) {
-            return make_error(n->loc, "single-precision suffix '!' is not supported; use '#'");
-        }
         if (n->is_float) return Value::of_double(n->float_value);
-        if (n->suffix == Suffix::Double) return Value::of_double(static_cast<double>(n->int_value));
+        if (n->suffix == Suffix::Double || n->suffix == Suffix::Single) {
+            return Value::of_double(static_cast<double>(n->int_value));
+        }
         return Value::of_int(n->int_value);
     }
     if (auto* s = dynamic_cast<const StringLiteral*>(&e)) return Value::of_string(std::string(s->value));
     if (auto* p = dynamic_cast<const ParenExpr*>(&e)) return expression(*p->inner);
-    if (auto* n = dynamic_cast<const NameExpr*>(&e)) {
-        if (!n->has_parens) {
-            auto c = constants_.find(to_upper(n->name));
-            if (c != constants_.end()) {
-                if (n->suffix != Suffix::None) {
-                    PASIC_TRY(Type type, type_of_suffix(n->suffix, n->loc));
-                    if (type != c->second.type) return type_mismatch(n->loc);
-                }
-                return c->second;
-            }
-        }
-        return variable(*n);
+    if (auto* n = dynamic_cast<const NameExpr*>(&e)) return name_expression(*n);
+    if (auto* m = dynamic_cast<const MemberExpr*>(&e)) {
+        PASIC_TRY(LValue lv, lvalue(*m));
+        return load(lv, m->loc);
     }
     if (auto* u = dynamic_cast<const UnaryExpr*>(&e)) return unary(*u);
     if (auto* b = dynamic_cast<const BinaryExpr*>(&e)) return binary(*b);
@@ -211,6 +639,39 @@ Result<Value> Lowerer::expression(const Expression& e) {
         return make_error(e.loc, "PHP calls and constants are not supported by the compiler yet");
     }
     return make_error(e.loc, "expression not supported by the compiler yet");
+}
+
+Result<Value> Lowerer::name_expression(const NameExpr& n) {
+    if (!n.has_parens) {
+        std::string key = to_upper(n.name);
+        auto c = constants_.find(key);
+        if (c == constants_.end()) c = module_constants_.find(key);
+        if (c != constants_.end() && c != module_constants_.end()) {
+            if (n.suffix != Suffix::None) {
+                PASIC_TRY(Type type, type_of_suffix(n.suffix, n.loc));
+                if (type != c->second.type) return type_mismatch(n.loc);
+            }
+            return c->second;
+        }
+        bool own_function = mode_ == Mode::Procedure && proc_ && proc_->is_function && iequals(n.name, proc_->name);
+        if (!own_function) {
+            if (const ProcInfo* p = find_procedure(n.name)) {
+                if (!p->is_function) return make_error(n.loc, std::format("SUB {} cannot be used in an expression", n.name));
+                return call_user(*p, {}, n.loc, true);
+            }
+            if (auto r = intrinsic(n)) return std::move(*r);
+        }
+        PASIC_TRY(LValue lv, lvalue(n));
+        return load(lv, n.loc);
+    }
+    if (const ProcInfo* p = find_procedure(n.name)) {
+        if (!p->is_function) return make_error(n.loc, std::format("SUB {} cannot be used in an expression", n.name));
+        return call_user(*p, n.args, n.loc, true);
+    }
+    if (auto r = intrinsic(n)) return std::move(*r);
+    if (n.args.empty()) return make_error(n.loc, std::format("array {}() cannot be used in an expression", n.name));
+    PASIC_TRY(LValue lv, array_element(n));
+    return load(lv, n.loc);
 }
 
 Result<Value> Lowerer::unary(const UnaryExpr& e) {
@@ -239,6 +700,8 @@ Result<Value> Lowerer::unary(const UnaryExpr& e) {
 
 Result<Value> Lowerer::comparison(BinaryOp op, Value a, Value b, SourceLocation loc) {
     if ((a.type == Type::String) != (b.type == Type::String)) return type_mismatch(loc);
+    if (!is_numeric(a.type) && a.type != Type::String) return type_mismatch(loc);
+    if (!is_numeric(b.type) && b.type != Type::String) return type_mismatch(loc);
     if (a.type == Type::String) {
         // Byte-wise comparison; PHP's == would compare numeric strings numerically.
         a = emit_call(RuntimeFn::StrCmp, Type::Integer, {std::move(a), std::move(b)}, loc);
@@ -282,6 +745,9 @@ Result<Value> Lowerer::binary(const BinaryExpr& e) {
 
     if (e.op == BinaryOp::Add && (a.type == Type::String || b.type == Type::String)) {
         if (a.type != b.type) return type_mismatch(loc);
+        if (a.kind == Value::Kind::String && b.kind == Value::Kind::String) {
+            return Value::of_string(a.string_value + b.string_value);
+        }
         return emit_op(Op::Concat, Type::String, std::move(a), std::move(b), loc);
     }
     if (!is_numeric(a.type) || !is_numeric(b.type)) return type_mismatch(loc);
@@ -348,7 +814,7 @@ Result<Value> Lowerer::binary(const BinaryExpr& e) {
 
 Result<void> Lowerer::branch_if(const Expression& cond, bool when_true, std::uint32_t label) {
     PASIC_TRY(Value v, expression(cond));
-    if (v.type == Type::String) return type_mismatch(cond.loc);
+    if (!is_numeric(v.type)) return type_mismatch(cond.loc);
     Instr in(when_true ? Op::JumpIfTrue : Op::JumpIfFalse);
     in.a = std::move(v);
     in.label = label;
@@ -357,303 +823,563 @@ Result<void> Lowerer::branch_if(const Expression& cond, bool when_true, std::uin
     return {};
 }
 
+Result<Value> Lowerer::channel(const Expression& e) {
+    PASIC_TRY(Value v, expression(e));
+    if (!is_numeric(v.type)) return type_mismatch(e.loc);
+    return to_integer(std::move(v), e.loc);
+}
+
+std::string_view Lowerer::source_name(const Expression& e) const {
+    if (auto* n = dynamic_cast<const NameExpr*>(&e)) return n->name;
+    return {};
+}
+
+// ---------------------------------------------------------- procedures
+
+Result<Value> Lowerer::call_user(const ProcInfo& proc, const ExprList& args, SourceLocation loc, bool want_result) {
+    if (args.size() != proc.params.size()) {
+        return make_error(loc, std::format("{} expects {} argument{}, got {}", proc.name, proc.params.size(),
+                                           proc.params.size() == 1 ? "" : "s", args.size()));
+    }
+    // Arguments are evaluated first; values passed "by value" go into hidden
+    // variables, which are assigned only after all arguments are evaluated
+    // (nested calls reuse them).
+    std::vector<Arg> out(args.size());
+    std::vector<std::pair<std::size_t, Value>> copies;
+    for (std::size_t i = 0; i < args.size(); ++i) {
+        const ParamInfo& param = proc.params[i];
+        const Expression& arg = *args[i];
+        if (param.is_array) {
+            auto* n = dynamic_cast<const NameExpr*>(&arg);
+            if (!n || !n->has_parens || !n->args.empty()) {
+                return make_error(arg.loc, std::format("argument {} of {} must be an array, written name()", i + 1, proc.name));
+            }
+            PASIC_TRY(LValue arr, array_variable(n->name, n->suffix, n->loc, -1));
+            if (!(arr.type.type == param.type.type && arr.type.record == param.type.record)) {
+                return make_error(arg.loc, std::format("parameter type mismatch for argument {} of {}", i + 1, proc.name));
+            }
+            out[i].ref = arr.place;
+            continue;
+        }
+        // Variables, array elements, and record fields are passed by
+        // reference if their type matches exactly.
+        bool may_ref = false;
+        if (auto* n = dynamic_cast<const NameExpr*>(&arg)) {
+            const ProcInfo* p = find_procedure(n->name);
+            bool own = mode_ == Mode::Procedure && proc_ && iequals(n->name, proc_->name);
+            if (!n->has_parens) {
+                // Constants, FUNCTION calls, and intrinsics (INKEY$, ERR, ...) are values.
+                may_ref = !is_constant(n->name) && !p && !own && !is_intrinsic(*n);
+            } else if (!n->args.empty() && !p) {
+                may_ref = !is_intrinsic(*n);
+            }
+        } else if (dynamic_cast<const MemberExpr*>(&arg)) {
+            may_ref = true;
+        }
+        if (may_ref) {
+            PASIC_TRY(LValue lv, lvalue(arg));
+            if (lv.type == param.type) {
+                out[i].ref = lv.place;
+                continue;
+            }
+            Value v = load(lv, arg.loc);
+            if (param.type.type == Type::Record) {
+                return make_error(arg.loc, std::format("parameter type mismatch for argument {} of {}", i + 1, proc.name));
+            }
+            PASIC_TRY(v, convert(std::move(v), param.type.type, arg.loc));
+            copies.emplace_back(i, std::move(v));
+            continue;
+        }
+        if (param.type.type == Type::Record) {
+            return make_error(arg.loc, std::format("argument {} of {} must be a record variable", i + 1, proc.name));
+        }
+        PASIC_TRY(Value v, expression(arg));
+        PASIC_TRY(v, convert(std::move(v), param.type.type, arg.loc));
+        copies.emplace_back(i, std::move(v));
+    }
+    for (auto& [i, v] : copies) {
+        Value tmp = hidden_variable(proc.params[i].type.type, "arg");
+        Instr in(Op::Assign, loc);
+        in.result = tmp;
+        in.a = std::move(v);
+        emit(std::move(in));
+        out[i].ref = Place{tmp, {}};
+    }
+    Instr call(Op::CallUser, loc);
+    call.callee = proc.index;
+    call.args = std::move(out);
+    Value result;
+    if (want_result) {
+        result = new_temp(proc.result.type);
+        call.result = result;
+    }
+    emit(std::move(call));
+    return result;
+}
+
+Result<void> Lowerer::call_procedure(std::string_view name, const ExprList& args, SourceLocation loc) {
+    if (const ProcInfo* p = find_procedure(name)) {
+        if (p->is_function) return make_error(loc, std::format("FUNCTION {} cannot be called as a SUB", name));
+        PASIC_CHECK(call_user(*p, args, loc, false));
+        return {};
+    }
+    if (iequals(name, "ABSOLUTE")) {
+        PASIC_CHECK(require_console(loc, "CALL ABSOLUTE"));
+        if (args.empty()) return make_error(loc, "CALL ABSOLUTE needs the code offset as its last argument");
+        for (std::size_t i = 0; i + 1 < args.size(); ++i) {
+            PASIC_CHECK(expression(*args[i]));
+        }
+        PASIC_TRY(Value off, expression(*args.back()));
+        PASIC_TRY(off, to_integer(std::move(off), args.back()->loc));
+        emit_call_void(RuntimeFn::CallAbsolute, {std::move(off)}, loc);
+        return {};
+    }
+    return make_error(loc, std::format("SUB {} is not defined", name));
+}
+
+Result<void> Lowerer::exit_procedure(bool function, SourceLocation loc) {
+    if (mode_ != Mode::Procedure || !proc_ || proc_->is_function != function) {
+        return make_error(loc, function ? "EXIT FUNCTION not within FUNCTION" : "EXIT SUB not within SUB");
+    }
+    jump(end_label_);
+    return {};
+}
+
+Result<void> Lowerer::gosub(const LabelRef& target, SourceLocation loc) {
+    auto site = static_cast<std::int64_t>(fn_.gosub_returns.size());
+    std::uint32_t ret = new_label();
+    fn_.gosub_returns.push_back(ret);
+    Instr in(Op::Gosub, loc);
+    in.a = Value::of_int(site);
+    in.label = label_ref(target.name, target.loc);
+    emit(std::move(in));
+    place(ret);
+    return {};
+}
+
+void Lowerer::gosub_return(SourceLocation loc) { emit(Instr(Op::GosubReturn, loc)); }
+
+Result<void> Lowerer::on_error(const OnErrorStmt& s) {
+    std::int64_t entry = 0;
+    if (s.handler) {
+        if (mode_ == Mode::Procedure) {
+            // The handler is module-level code; the label is checked when
+            // the handler entry is built.
+        }
+        std::string key = to_upper(s.handler->name);
+        auto it = handler_entries_.find(key);
+        if (it == handler_entries_.end()) {
+            it = handler_entries_.emplace(key, static_cast<std::uint32_t>(handler_entries_.size() + 1)).first;
+            handler_entry_refs_.emplace_back(std::string(s.handler->name), s.handler->loc);
+        }
+        entry = it->second;
+    }
+    emit_call_void(RuntimeFn::OnErrorGoto, {Value::of_int(entry)}, s.loc);
+    return {};
+}
+
+Result<void> Lowerer::resume(const ResumeStmt& s) {
+    if (mode_ != Mode::Handler) {
+        // Reached by normal control flow: no error is active.
+        emit_call_void(RuntimeFn::Raise, {Value::of_int(20)}, s.loc);
+        return {};
+    }
+    std::int64_t mode = s.kind == ResumeStmt::Kind::Retry ? 0 : 1;
+    if (s.kind == ResumeStmt::Kind::Label) {
+        // Execution continues at a label of the module-level code.
+        auto it = main_labels_->find(to_upper(s.target->name));
+        if (it == main_labels_->end()) {
+            return make_error(s.target->loc, std::format("label not defined: {}", s.target->name));
+        }
+        auto& targets = main_fn_->resume_labels;
+        auto pos = std::ranges::find(targets, it->second);
+        if (pos == targets.end()) pos = targets.insert(targets.end(), it->second);
+        mode = 2 + (pos - targets.begin());
+    }
+    Instr in(Op::Return, s.loc);
+    in.a = Value::of_int(mode);
+    emit(std::move(in));
+    return {};
+}
+
+Result<void> Lowerer::end_program(SourceLocation loc) {
+    if (mode_ == Mode::Main) {
+        emit(Instr(Op::End, loc));
+    } else {
+        emit_call_void(RuntimeFn::EndProgram, {}, loc);
+    }
+    return {};
+}
+
+Result<void> Lowerer::declare_shared(const ScopeStmt& s) {
+    if (mode_ != Mode::Procedure) {
+        return make_error(s.loc, std::format("{} is only allowed inside SUB or FUNCTION",
+                                             s.kind == ScopeStmt::Kind::Shared ? "SHARED" : "STATIC"));
+    }
+    bool is_static = s.kind == ScopeStmt::Kind::Static;
+    for (const auto& v : s.vars) {
+        PASIC_TRY(TypeInfo t, type_of(v.name, v.suffix, s.loc));
+        std::string key = v.is_array ? array_key(v.name, t) : scalar_key(v.name, t);
+        if (var_index_.contains(key)) {
+            return make_error(s.loc, std::format("{} {} after its first use", is_static ? "STATIC" : "SHARED", v.name));
+        }
+        if (is_static) {
+            if (local_shared_.contains(key)) return make_error(s.loc, std::format("{} is already SHARED", v.name));
+            local_static_.insert(key);
+            continue;
+        }
+        if (local_static_.contains(key)) return make_error(s.loc, std::format("{} is already STATIC", v.name));
+        local_shared_.insert(key);
+        if (!v.is_array) local_shared_.insert(to_upper(v.name));
+    }
+    return {};
+}
+
+Result<void> Lowerer::declare(const DimStmt& s) {
+    for (const auto& v : s.vars) {
+        TypeInfo t;
+        if (v.as_type) {
+            if (v.suffix != Suffix::None) return make_error(s.loc, std::format("{} has a type suffix and an AS clause", v.name));
+            PASIC_TRY(t, type_ref(*v.as_type));
+        } else {
+            PASIC_TRY(t, type_of(v.name, v.suffix, s.loc));
+        }
+        std::string upper = to_upper(v.name);
+        if (!v.is_array) {
+            std::string key = scalar_key(v.name, t);
+            if (v.as_type) {
+                declared_[upper] = t;
+                if (mode_ != Mode::Procedure) module_declared_[upper] = t;
+            }
+            if (t.type == Type::String && t.length > 0) fixed_length_[key] = t.length;
+            Value var = variable_by_key(key, t.type);
+            if ((t.type == Type::Record || t.length > 0) && mode_ != Mode::Handler) {
+                bool saved = in_prologue_;
+                in_prologue_ = true;
+                to_static_prologue_ = fn_.vars[var.index].is_static;
+                PASIC_TRY(Value def, default_value(t, s.loc));
+                Instr in(Op::Assign, s.loc);
+                in.result = var;
+                in.a = std::move(def);
+                emit(std::move(in));
+                in_prologue_ = saved;
+                to_static_prologue_ = false;
+            }
+            continue;
+        }
+
+        if (v.as_type) {
+            declared_[upper + "()"] = t;
+            if (mode_ != Mode::Procedure) module_declared_[upper + "()"] = t;
+        }
+        std::string key = array_key(v.name, t);
+        bool is_static = !s.redim;
+        for (const auto& b : v.bounds) {
+            if (b.lower && !dynamic_cast<const NumberLiteral*>(b.lower.get()) && !is_constant(source_name(*b.lower))) {
+                is_static = false;
+            }
+            if (!dynamic_cast<const NumberLiteral*>(b.upper.get()) && !is_constant(source_name(*b.upper))) {
+                is_static = false;
+            }
+        }
+        if (auto existing = arrays_.find(key); existing != arrays_.end()) {
+            if (!s.redim && existing->second.dims >= 0) {
+                return make_error(s.loc, std::format("array already dimensioned: {}", v.name));
+            }
+        }
+        arrays_[key] = ArrayInfo{t, static_cast<int>(v.bounds.size())};
+        Value var = variable_by_key(key, Type::Array, t.type);
+        if (mode_ == Mode::Handler && is_static) continue;  // allocated by module-level code
+
+        bool saved = in_prologue_;
+        in_prologue_ = is_static;
+        to_static_prologue_ = is_static && fn_.vars[var.index].is_static;
+        PASIC_TRY(Value def, default_value(t, s.loc));
+        std::vector<Value> args{std::move(def)};
+        for (const auto& b : v.bounds) {
+            Value lo = Value::of_int(option_base_);
+            if (b.lower) {
+                PASIC_TRY(lo, expression(*b.lower));
+                PASIC_TRY(lo, to_integer(std::move(lo), b.lower->loc));
+            }
+            PASIC_TRY(Value hi, expression(*b.upper));
+            PASIC_TRY(hi, to_integer(std::move(hi), b.upper->loc));
+            if (lo.kind == Value::Kind::Int && hi.kind == Value::Kind::Int && hi.int_value < lo.int_value) {
+                in_prologue_ = saved;
+                to_static_prologue_ = false;
+                return make_error(s.loc, "subscript out of range");
+            }
+            args.push_back(std::move(lo));
+            args.push_back(std::move(hi));
+        }
+        Value arr = emit_call(RuntimeFn::Dim, Type::Array, std::move(args), s.loc);
+        Instr in(Op::Assign, s.loc);
+        in.result = var;
+        in.a = std::move(arr);
+        emit(std::move(in));
+        in_prologue_ = saved;
+        to_static_prologue_ = false;
+    }
+    return {};
+}
+
 // ---------------------------------------------------------- statements
 
 Result<void> Lowerer::statements(const StmtList& body) {
     for (const auto& s : body) {
         SourceLocation saved = current_loc_;
+        auto saved_stmt = current_stmt_;
         current_loc_ = s->loc;
         const Statement& stmt = *s;
+
+        std::optional<ResumePoint> point;
+        if (fn_.traps_errors && !is_declarative(stmt)) {
+            point = ResumePoint{new_label(), new_label()};
+            auto id = static_cast<std::uint32_t>(fn_.resume_points.size());
+            fn_.resume_points.push_back(*point);
+            place(point->start);
+            current_stmt_ = id;
+            remark();
+        }
+
         auto it = lowerings_.find(std::type_index(typeid(stmt)));
         Result<void> r = it != lowerings_.end()
                              ? it->second(*this, *s)
                              : make_error(s->loc, std::format("{} is not supported by the compiler yet", statement_name(*s)));
+        if (point) place(point->next);
         current_loc_ = saved;
-        if (!r) diagnostics_.push_back(std::move(r.error()));
+        current_stmt_ = saved_stmt;
+        if (!r) report(std::move(r.error()));
     }
     return {};
 }
 
-void Lowerer::register_statement(std::type_index type, StatementFn fn) { lowerings_[type] = std::move(fn); }
-
-std::expected<Module, std::vector<Diagnostic>> Lowerer::lower(const Program& program) {
+void Lowerer::begin_function(Function::Kind kind, std::string name, Mode mode) {
     fn_ = {};
+    fn_.kind = kind;
+    fn_.name = std::move(name);
+    mode_ = mode;
+    prologue_.clear();
+    in_prologue_ = false;
+    static_prologue_.clear();
+    to_static_prologue_ = false;
+    static_procedure_ = false;
+    local_static_.clear();
     var_index_.clear();
+    arrays_.clear();
+    declared_.clear();
+    fixed_length_.clear();
+    local_shared_.clear();
     constants_.clear();
     labels_.clear();
     loops_.clear();
-    diagnostics_.clear();
+    current_stmt_.reset();
+    end_label_ = new_label();
+}
 
-    (void)statements(program.body);
-    Instr end(Op::End);
-    end.loc = program.body.empty() ? SourceLocation{1, 1} : program.body.back()->loc;
-    emit(std::move(end));
-
+Function Lowerer::finish_function() {
     for (const auto& [name, info] : labels_) {
-        if (!info.defined) diagnostics_.push_back({info.first_ref, std::format("label not defined: {}", info.spelling)});
+        if (!info.defined) report(Diagnostic{info.first_ref, std::format("label not defined: {}", info.spelling)});
     }
-    if (!diagnostics_.empty()) {
-        std::ranges::stable_sort(diagnostics_, [](const Diagnostic& a, const Diagnostic& b) {
-            return a.loc.line != b.loc.line ? a.loc.line < b.loc.line : a.loc.column < b.loc.column;
-        });
-        return std::unexpected(std::move(diagnostics_));
+    if (!static_prologue_.empty()) {
+        // Static arrays and records are set up on the first call only:
+        //   if .static_init goto skip; <setup>; .static_init = -1; skip:
+        auto guard = static_cast<std::uint32_t>(fn_.vars.size());
+        fn_.vars.push_back(Variable{".static_init", Type::Integer, true, false, Type::Integer, true});
+        std::uint32_t skip = new_label();
+        std::vector<Instr> code;
+        Instr test(Op::JumpIfTrue, fn_.loc);
+        test.a = Value::var(guard, Type::Integer);
+        test.label = skip;
+        code.push_back(std::move(test));
+        for (auto& in : static_prologue_) code.push_back(std::move(in));
+        Instr set(Op::Assign, fn_.loc);
+        set.result = Value::var(guard, Type::Integer);
+        set.a = Value::of_int(-1);
+        code.push_back(std::move(set));
+        Instr label(Op::Label, fn_.loc);
+        label.label = skip;
+        code.push_back(std::move(label));
+        prologue_.insert(prologue_.begin(), std::make_move_iterator(code.begin()), std::make_move_iterator(code.end()));
+        static_prologue_.clear();
     }
-    Module module;
-    module.main = std::move(fn_);
-    return module;
+    Function fn = std::move(fn_);
+    fn.code.insert(fn.code.begin(), std::make_move_iterator(prologue_.begin()), std::make_move_iterator(prologue_.end()));
+    prologue_.clear();
+    return fn;
 }
 
-// --------------------------------------------- core statement lowerings
+Result<void> Lowerer::lower_procedure(const ProcInfo& proc) {
+    const ProcedureStmt& def = *proc.def;
+    std::string display = to_upper(def.name) + std::string(lexer::suffix_text(def.suffix));
+    begin_function(proc.is_function ? Function::Kind::Function : Function::Kind::Sub, display, Mode::Procedure);
+    proc_ = &proc;
+    fn_.loc = def.loc;
+    fn_.traps_errors = uses_on_error_;
+    current_loc_ = def.loc;
 
-namespace {
-
-template <class T>
-void add(Lowerer& l, Result<void> (*fn)(Lowerer&, const T&)) {
-    l.register_statement(typeid(T), [fn](Lowerer& low, const Statement& s) { return fn(low, static_cast<const T&>(s)); });
-}
-
-Result<void> lower_rem(Lowerer&, const RemStmt&) { return {}; }
-
-Result<void> lower_label(Lowerer& l, const LabelStmt& s) { return l.define_label(s.name, s.loc); }
-
-Result<void> lower_assign(Lowerer& l, const AssignStmt& s) {
-    auto* target = dynamic_cast<const NameExpr*>(s.target.get());
-    if (!target) return make_error(s.loc, "invalid assignment target");
-    if (!target->has_parens && l.is_constant(target->name)) {
-        return make_error(target->loc, std::format("cannot assign to constant {}", target->name));
+    // Parameters come first.
+    for (std::size_t i = 0; i < def.params.size(); ++i) {
+        const Param& p = def.params[i];
+        const ParamInfo& info = proc.params[i];
+        std::string upper = to_upper(p.name);
+        if (p.as_type) declared_[p.is_array ? upper + "()" : upper] = info.type;
+        std::string key = p.is_array ? array_key(p.name, info.type) : scalar_key(p.name, info.type);
+        if (var_index_.contains(key)) return make_error(def.loc, std::format("duplicate parameter {}", p.name));
+        auto index = static_cast<std::uint32_t>(fn_.vars.size());
+        fn_.vars.push_back(Variable{key, p.is_array ? Type::Array : info.type.type, false, false, info.type.type});
+        var_index_.emplace(key, index);
+        fn_.params.push_back(true);
+        if (p.is_array) arrays_[key] = ArrayInfo{info.type, -1};
     }
-    PASIC_TRY(Value var, l.variable(*target));
-    PASIC_TRY(Value v, l.expression(*s.value));
-    PASIC_TRY(v, l.convert(std::move(v), var.type, s.value->loc));
-    Instr in(Op::Assign);
-    in.result = var;
-    in.a = std::move(v);
-    in.loc = s.loc;
-    l.emit(std::move(in));
+    if (proc.is_function) {
+        std::string key = scalar_key(def.name, proc.result);
+        auto index = static_cast<std::uint32_t>(fn_.vars.size());
+        fn_.vars.push_back(Variable{key, proc.result.type, false, false, Type::Integer});
+        var_index_.emplace(key, index);
+        fn_.result_var = index;
+        fn_.result_type = proc.result.type;
+    }
+    // SUB/FUNCTION ... STATIC: every local variable is static.
+    static_procedure_ = def.is_static;
+
+    (void)statements(def.body);
+    place(end_label_);
+    Instr ret(Op::Return);
+    ret.loc = def.loc;
+    if (fn_.result_var) ret.a = Value::var(*fn_.result_var, proc.result.type);
+    emit(std::move(ret));
+    proc_ = nullptr;
     return {};
 }
 
-Result<void> lower_print(Lowerer& l, const PrintStmt& s) {
-    if (s.using_format) return make_error(s.loc, "PRINT USING is not supported by the compiler yet");
-    for (const auto& item : s.items) {
-        switch (item.kind) {
-            case PrintItem::Kind::Semicolon: break;
-            case PrintItem::Kind::Comma: l.emit_call_void(RuntimeFn::PrintZone, {}, s.loc); break;
-            case PrintItem::Kind::Expr: {
-                PASIC_TRY(Value v, l.expression(*item.expr));
-                if (v.type == Type::Bool) {
-                    PASIC_TRY(v, l.to_integer(std::move(v), item.expr->loc));
-                }
-                RuntimeFn fn = v.type == Type::String    ? RuntimeFn::PrintString
-                               : v.type == Type::Integer ? RuntimeFn::PrintInteger
-                                                         : RuntimeFn::PrintDouble;
-                l.emit_call_void(fn, {std::move(v)}, item.expr->loc);
-                break;
+std::expected<Module, std::vector<Diagnostic>> Lowerer::lower(const Program& program) {
+    diagnostics_.clear();
+    (void)collect(program.body, true);
+
+    // Procedure signatures.
+    std::uint32_t next_index = 0;
+    for (const auto& s : program.body) {
+        auto* p = dynamic_cast<const ProcedureStmt*>(s.get());
+        if (!p) continue;
+        std::string key = to_upper(p->name);
+        if (procedures_.contains(key)) {
+            report(Diagnostic{p->loc, std::format("duplicate definition of {}", p->name)});
+            continue;
+        }
+        ProcInfo info{next_index, p->is_function, std::string(p->name), {}, {}, p};
+        bool ok = true;
+        if (p->is_function) {
+            auto t = type_of(p->name, p->suffix, p->loc);
+            if (!t) {
+                report(t.error());
+                ok = false;
+            } else {
+                info.result = *t;
             }
         }
-    }
-    if (s.items.empty() || s.items.back().kind == PrintItem::Kind::Expr) {
-        l.emit_call_void(RuntimeFn::PrintNewline, {}, s.loc);
-    }
-    return {};
-}
-
-Result<void> lower_end(Lowerer& l, const EndStmt& s) {
-    Instr in(Op::End);
-    in.loc = s.loc;
-    l.emit(std::move(in));
-    return {};
-}
-
-Result<void> lower_goto(Lowerer& l, const GotoStmt& s) {
-    if (s.gosub) return make_error(s.loc, "GOSUB is not supported by the compiler yet");
-    Instr in(Op::Jump);
-    in.label = l.label_ref(s.target.name, s.target.loc);
-    l.emit(std::move(in));
-    return {};
-}
-
-Result<void> lower_if(Lowerer& l, const IfStmt& s) {
-    std::uint32_t end = l.new_label();
-    for (const auto& branch : s.branches) {
-        std::uint32_t next = l.new_label();
-        PASIC_CHECK(l.branch_if(*branch.condition, false, next));
-        PASIC_CHECK(l.statements(branch.body));
-        Instr jump(Op::Jump);
-        jump.label = end;
-        l.emit(std::move(jump));
-        l.place(next);
-    }
-    if (s.else_body) PASIC_CHECK(l.statements(*s.else_body));
-    l.place(end);
-    return {};
-}
-
-Result<void> lower_for(Lowerer& l, const ForStmt& s) {
-    PASIC_TRY(Value counter, l.variable(*s.counter));
-    if (counter.type == Type::String) return make_error(s.counter->loc, "FOR loop variable must be numeric");
-    Type t = counter.type;
-
-    PASIC_TRY(Value start, l.expression(*s.start));
-    PASIC_TRY(start, l.convert(std::move(start), t, s.start->loc));
-    Instr init(Op::Assign);
-    init.result = counter;
-    init.a = std::move(start);
-    l.emit(std::move(init));
-
-    // The limit and step are evaluated once, before the loop.
-    PASIC_TRY(Value limit_v, l.expression(*s.end));
-    PASIC_TRY(limit_v, l.convert(std::move(limit_v), t, s.end->loc));
-    // Non-constant limits are copied: the body may change the variables
-    // they were computed from, but QuickBASIC uses the initial value.
-    Value limit = limit_v;
-    if (!limit_v.is_constant()) {
-        limit = l.hidden_variable(t, "for_limit");
-        Instr save(Op::Assign);
-        save.result = limit;
-        save.a = std::move(limit_v);
-        l.emit(std::move(save));
-    }
-
-    Value step = t == Type::Integer ? Value::of_int(1) : Value::of_double(1.0);
-    if (s.step) {
-        PASIC_TRY(Value step_v, l.expression(*s.step));
-        PASIC_TRY(step_v, l.convert(std::move(step_v), t, s.step->loc));
-        if (step_v.is_constant()) {
-            step = std::move(step_v);
-        } else {
-            step = l.hidden_variable(t, "for_step");
-            Instr save(Op::Assign);
-            save.result = step;
-            save.a = std::move(step_v);
-            l.emit(std::move(save));
+        for (const auto& param : p->params) {
+            Result<TypeInfo> t = param.as_type ? type_ref(*param.as_type) : type_of(param.name, param.suffix, p->loc);
+            if (!t) {
+                report(t.error());
+                ok = false;
+                continue;
+            }
+            if (t->type == Type::String && t->length > 0) {
+                report(Diagnostic{p->loc, "fixed-length string parameters are not supported"});
+                ok = false;
+            }
+            info.params.push_back(ParamInfo{*t, param.is_array});
         }
+        if (!ok) continue;
+        auto [it, _] = procedures_.emplace(key, std::move(info));
+        procedure_order_.push_back(&it->second);
+        ++next_index;
     }
-
-    std::uint32_t top = l.new_label();
-    std::uint32_t exit = l.new_label();
-    l.place(top);
-
-    auto exit_if = [&](Op cmp) {
-        Value c = l.emit_op(cmp, Type::Bool, counter, limit, s.loc);
-        Instr j(Op::JumpIfTrue);
-        j.a = std::move(c);
-        j.label = exit;
-        l.emit(std::move(j));
+    // DECLAREs must match the definitions; DIM SHARED declarations are
+    // visible to all procedures.
+    std::function<void(const StmtList&)> scan = [&](const StmtList& list) {
+        for (const auto& s : list) {
+            if (auto* d = dynamic_cast<const DeclareStmt*>(s.get())) {
+                const ProcInfo* p = find_procedure(d->name);
+                if (p && (p->is_function != d->is_function || p->params.size() != d->params.size())) {
+                    report(Diagnostic{d->loc, std::format("DECLARE does not match the definition of {}", d->name)});
+                }
+            } else if (auto* dim = dynamic_cast<const DimStmt*>(s.get()); dim && dim->shared) {
+                for (const auto& v : dim->vars) {
+                    Result<TypeInfo> t = v.as_type ? type_ref(*v.as_type) : type_of(v.name, v.suffix, dim->loc);
+                    if (!t) continue;
+                    if (v.as_type) module_declared_[to_upper(v.name) + (v.is_array ? "()" : "")] = *t;
+                    if (v.is_array) {
+                        shared_arrays_[array_key(v.name, *t)] = ArrayInfo{*t, static_cast<int>(v.bounds.size())};
+                    } else {
+                        shared_scalars_[scalar_key(v.name, *t)] = *t;
+                        shared_scalars_[to_upper(v.name)] = *t;
+                    }
+                }
+            }
+            for_each_body(*s, scan);
+        }
     };
-    if (step.is_constant()) {
-        bool negative = step.kind == Value::Kind::Int ? step.int_value < 0 : step.double_value < 0;
-        exit_if(negative ? Op::CmpLt : Op::CmpGt);
-    } else {
-        std::uint32_t neg = l.new_label();
-        std::uint32_t body = l.new_label();
-        Value is_neg = l.emit_op(Op::CmpLt, Type::Bool, step, t == Type::Integer ? Value::of_int(0) : Value::of_double(0.0), s.loc);
-        Instr j(Op::JumpIfTrue);
-        j.a = std::move(is_neg);
-        j.label = neg;
-        l.emit(std::move(j));
-        exit_if(Op::CmpGt);
-        Instr to_body(Op::Jump);
-        to_body.label = body;
-        l.emit(std::move(to_body));
-        l.place(neg);
-        exit_if(Op::CmpLt);
-        l.place(body);
+    scan(program.body);
+
+    Module module;
+    module.data = data_;
+
+    // Module-level code.
+    begin_function(Function::Kind::Main, "", Mode::Main);
+    fn_.traps_errors = uses_on_error_;
+    fn_.loc = {1, 1};
+    (void)statements(program.body);
+    end_program(program.body.empty() ? SourceLocation{1, 1} : program.body.back()->loc);
+    std::map<std::string, std::uint32_t, std::less<>> main_labels;
+    for (const auto& [key, info] : labels_) main_labels.emplace(key, info.id);
+    module.main = finish_function();
+    module_arrays_ = arrays_;
+    main_labels_ = &main_labels;
+    main_fn_ = &module.main;
+
+    for (const ProcInfo* p : procedure_order_) {
+        (void)lower_procedure(*p);
+        module.procedures.push_back(finish_function());
     }
 
-    l.push_loop(Lowerer::LoopKind::For, exit);
-    Result<void> body_result = l.statements(s.body);
-    l.pop_loop();
-    PASIC_CHECK(body_result);
-
-    Value next = l.emit_op(Op::Add, t, counter, step, s.loc);
-    Instr inc(Op::Assign);
-    inc.result = counter;
-    inc.a = std::move(next);
-    l.emit(std::move(inc));
-    Instr back(Op::Jump);
-    back.label = top;
-    l.emit(std::move(back));
-    l.place(exit);
-    return {};
-}
-
-Result<void> lower_while(Lowerer& l, const WhileStmt& s) {
-    std::uint32_t top = l.new_label();
-    std::uint32_t exit = l.new_label();
-    l.place(top);
-    PASIC_CHECK(l.branch_if(*s.condition, false, exit));
-    PASIC_CHECK(l.statements(s.body));
-    Instr back(Op::Jump);
-    back.label = top;
-    l.emit(std::move(back));
-    l.place(exit);
-    return {};
-}
-
-Result<void> lower_do(Lowerer& l, const DoStmt& s) {
-    std::uint32_t top = l.new_label();
-    std::uint32_t exit = l.new_label();
-    l.place(top);
-    if (s.test == DoStmt::Test::PreWhile) PASIC_CHECK(l.branch_if(*s.condition, false, exit));
-    if (s.test == DoStmt::Test::PreUntil) PASIC_CHECK(l.branch_if(*s.condition, true, exit));
-    l.push_loop(Lowerer::LoopKind::Do, exit);
-    Result<void> body_result = l.statements(s.body);
-    l.pop_loop();
-    PASIC_CHECK(body_result);
-    if (s.test == DoStmt::Test::PostWhile) {
-        PASIC_CHECK(l.branch_if(*s.condition, true, top));
-    } else if (s.test == DoStmt::Test::PostUntil) {
-        PASIC_CHECK(l.branch_if(*s.condition, false, top));
-    } else {
-        Instr back(Op::Jump);
-        back.label = top;
-        l.emit(std::move(back));
-    }
-    l.place(exit);
-    return {};
-}
-
-Result<void> lower_exit(Lowerer& l, const ExitStmt& s) {
-    std::optional<std::uint32_t> target;
-    if (s.kind == ExitStmt::Kind::For) target = l.loop_exit(Lowerer::LoopKind::For);
-    else if (s.kind == ExitStmt::Kind::Do) target = l.loop_exit(Lowerer::LoopKind::Do);
-    else return make_error(s.loc, "EXIT SUB/FUNCTION is not supported by the compiler yet");
-    if (!target) {
-        return make_error(s.loc, s.kind == ExitStmt::Kind::For ? "EXIT FOR not within FOR" : "EXIT DO not within DO");
-    }
-    Instr j(Op::Jump);
-    j.label = *target;
-    l.emit(std::move(j));
-    return {};
-}
-
-Result<void> lower_const(Lowerer& l, const ConstStmt& s) {
-    for (const auto& def : s.defs) {
-        PASIC_TRY(Value v, l.expression(*def.value));
-        if (!v.is_constant()) {
-            return make_error(def.value->loc, "CONST value must be a constant expression");
+    if (uses_on_error_) {
+        // The handler entry: module-level code entered at a handler label.
+        begin_function(Function::Kind::Handler, ".handler", Mode::Handler);
+        fn_.loc = {1, 1};
+        auto index = static_cast<std::uint32_t>(fn_.vars.size());
+        fn_.vars.push_back(Variable{".entry", Type::Integer, true, false, Type::Integer});
+        fn_.params.push_back(false);
+        Instr sw(Op::Switch, {1, 1});
+        sw.a = Value::var(index, Type::Integer);
+        std::uint32_t bad = new_label();
+        sw.label = bad;
+        // Handler entries can be added while lowering procedures; take them all.
+        for (const auto& [name, loc] : handler_entry_refs_) {
+            if (!main_labels.contains(to_upper(name))) {
+                report(Diagnostic{loc, std::format("label not defined: {}", name)});
+                continue;
+            }
+            sw.cases.emplace_back(handler_entries_[to_upper(name)], label_ref(name, loc));
         }
-        PASIC_CHECK(l.define_constant(def.name, def.suffix, std::move(v), s.loc));
+        emit(std::move(sw));
+        (void)statements(program.body);
+        // Falling off the end of the module code inside the handler.
+        emit_call_void(RuntimeFn::Raise, {Value::of_int(19)}, {1, 1});
+        place(bad);
+        emit_call_void(RuntimeFn::Raise, {Value::of_int(51)}, {1, 1});
+        Instr ret(Op::Return);
+        ret.a = Value::of_int(0);
+        emit(std::move(ret));
+        module.handler = finish_function();
     }
-    return {};
-}
 
-}  // namespace
-
-Lowerer::Lowerer() {
-    add<RemStmt>(*this, lower_rem);
-    add<LabelStmt>(*this, lower_label);
-    add<AssignStmt>(*this, lower_assign);
-    add<PrintStmt>(*this, lower_print);
-    add<EndStmt>(*this, lower_end);
-    add<GotoStmt>(*this, lower_goto);
-    add<IfStmt>(*this, lower_if);
-    add<ForStmt>(*this, lower_for);
-    add<WhileStmt>(*this, lower_while);
-    add<DoStmt>(*this, lower_do);
-    add<ExitStmt>(*this, lower_exit);
-    add<ConstStmt>(*this, lower_const);
+    if (!diagnostics_.empty()) {
+        std::ranges::stable_sort(diagnostics_, less_loc);
+        return std::unexpected(std::move(diagnostics_));
+    }
+    return module;
 }
 
 }  // namespace pasic::ir

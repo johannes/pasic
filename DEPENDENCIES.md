@@ -1,0 +1,41 @@
+# Dependencies
+
+Machine-readable inventory: [sbom.cdx.json](sbom.cdx.json) (CycloneDX 1.6).
+The `deps/sbom` test checks the vendored files against the hashes recorded
+there, so the SBOM cannot silently go stale. Update both together.
+
+## Vendored (compiled into pasic.so)
+
+| Component | Version | License | Location | Used for |
+|---|---|---|---|---|
+| [miniaudio](https://github.com/mackron/miniaudio) | 0.11.26 (commit `877ea4a`) | Unlicense OR MIT-0 | `third_party/miniaudio/` (unmodified) | Audio output for `PLAY`, `SOUND`, `BEEP` (console capability, DESIGN.md §14.9) |
+
+miniaudio is a single C file. `src/runtime/miniaudio_impl.cpp` compiles it with
+decoding, encoding, the engine, and the null backend disabled. It loads the
+platform's audio system at run time with `dlopen()`, so neither building nor
+loading pasic.so needs audio libraries; without them, PASIC plays silently.
+
+Updating: download `miniaudio.h` and `LICENSE` from a release tag, replace the
+files, update the version, commit, and hashes in `sbom.cdx.json`,
+`third_party/miniaudio/README.md`, and this file, then run the tests.
+
+## Build and host requirements (not distributed)
+
+| Dependency | Version | License | Purpose |
+|---|---|---|---|
+| PHP (`php8.4-dev`, `php8.4-cli`) | 8.4 | PHP-3.01 | Headers for the extension; host that runs it |
+| C++ compiler | clang 17+ (C++23) | — | Build |
+| CMake, Ninja | CMake 3.20+ | — | Build |
+| pthreads, libdl, libm | system | — | Linked for miniaudio's audio thread and `dlopen()` |
+
+## Optional at run time
+
+| Library | Platform | Purpose |
+|---|---|---|
+| libpulse (PipeWire or PulseAudio), libasound (ALSA), JACK | Linux | Audio output |
+| CoreAudio | macOS | Audio output |
+| WASAPI / DirectSound / WinMM | Windows | Audio output |
+
+The development container includes `libpulse0` and `libasound2t64`, so
+`./pasic-run` can play sound through the host's PipeWire or PulseAudio
+server.

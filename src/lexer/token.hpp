@@ -34,6 +34,7 @@ enum class TokenKind : std::uint8_t {
     Semicolon,
     Colon,
     Hash,
+    Dot,  // member access after ')': a(1).Field
 };
 
 // Type suffix as written in the source. Mapping to PASIC types happens in
@@ -44,7 +45,7 @@ enum class Suffix : std::uint8_t {
     Integer,  // %
     Long,     // &  (alias of %)
     Double,   // #
-    Single,   // !  (not supported; rejected later)
+    Single,   // !  (alias of #)
     Opaque,   // @
 };
 

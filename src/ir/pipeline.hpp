@@ -9,11 +9,13 @@
 #include "ast/ast.hpp"
 #include "common/diagnostic.hpp"
 #include "ir/ir.hpp"
+#include "ir/lower.hpp"
 
 namespace pasic {
 
 // The source buffer must outlive the returned AST.
 std::expected<ast::Program, std::vector<Diagnostic>> parse_source(std::string_view source);
-std::expected<ir::Module, std::vector<Diagnostic>> compile_to_ir(std::string_view source);
+std::expected<ir::Module, std::vector<Diagnostic>> compile_to_ir(std::string_view source,
+                                                                ir::LowerOptions options = {});
 
 }  // namespace pasic

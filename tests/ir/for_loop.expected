@@ -1,31 +1,32 @@
-vars: I%:int X#:dbl A#:dbl B#:dbl .for_limit4:dbl S#:dbl .for_step6:dbl
+MAIN <main>
+vars: I%:int(global) X#:dbl(global) A#:dbl(global) B#:dbl(global) .for_limit4:dbl S#:dbl(global) .for_step6:dbl
 temps: 6
   I%:int = assign 1
-L0:
+L1:
   t0:bool = gt I%:int, 10
-  jumpif.true t0:bool -> L1
-  call print_integer(I%:int)
-  call print_newline()
+  jumpif.true t0:bool -> L2
+  call print_integer(0, I%:int)
+  call print_newline(0)
   t1:int = add I%:int, 2
   I%:int = assign t1:int
-  jump -> L0
-L1:
+  jump -> L1
+L2:
   X#:dbl = assign A#:dbl
   .for_limit4:dbl = assign B#:dbl
   .for_step6:dbl = assign S#:dbl
-L2:
+L3:
   t2:bool = lt .for_step6:dbl, 0d
-  jumpif.true t2:bool -> L4
+  jumpif.true t2:bool -> L5
   t3:bool = gt X#:dbl, .for_limit4:dbl
-  jumpif.true t3:bool -> L3
-  jump -> L5
-L4:
-  t4:bool = lt X#:dbl, .for_limit4:dbl
-  jumpif.true t4:bool -> L3
+  jumpif.true t3:bool -> L4
+  jump -> L6
 L5:
+  t4:bool = lt X#:dbl, .for_limit4:dbl
+  jumpif.true t4:bool -> L4
+L6:
   t5:dbl = add X#:dbl, .for_step6:dbl
   X#:dbl = assign t5:dbl
-  jump -> L2
-L3:
+  jump -> L3
+L4:
   end
 exit: 0

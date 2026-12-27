@@ -1,0 +1,21 @@
+start
+error 11 at line 5 
+error 11 at line 5 
+after division
+error 62 at line 7 
+after error 62
+risky
+error 9 at line 34 
+risky continues
+after Risky
+error 11 at line 12 
+y% = 2 
+error 200 at line 14 
+done
+
+Fatal error: Uncaught PasicError: Subscript out of range in on_error.bas:19
+Stack trace:
+#0 on_error.bas(19): PASIC\Runtime\raise(9)
+#1 {main}
+  thrown in on_error.bas on line 19
+exit: 255

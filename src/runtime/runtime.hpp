@@ -2,14 +2,28 @@
 // PASIC runtime library (DESIGN.md sections 2 and 20.1): backend-independent
 // implementations of PASIC semantics. It reaches the environment only
 // through host interfaces such as OutputSink; it never uses PHP APIs.
+//
+// Runtime errors are reported by throwing BasicError; hosts translate it
+// into their own error mechanism (PasicError in PHP).
 
 #include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace pasic::runtime {
+
+// A QuickBASIC runtime error (ERR number).
+struct BasicError {
+    int code;
+    std::string detail;  // optional, appended to the standard message
+};
+
+[[noreturn]] void raise(int code, std::string detail = {});
+// Standard QuickBASIC message for an error number ("Division by zero").
+std::string_view error_message(int code);
 
 // QuickBASIC number formatting as used by PRINT and STR$: a leading space
 // for non-negative numbers, '-' for negative ones, no leading zero before
@@ -20,6 +34,33 @@ std::string format_double(double v);
 // CINT: round half to even; nullopt on overflow (QuickBASIC error 6).
 std::optional<std::int64_t> cint(double v);
 
+// VAL: leading blanks skipped, blanks inside ignored, &H/&O prefixes,
+// D or E exponents; stops at the first invalid character.
+double val(std::string_view s);
+// Strict parse of an unquoted DATA item or INPUT field; nullopt if the
+// whole text is not a number.
+std::optional<double> parse_number(std::string_view s);
+
+std::string hex(std::int64_t v);
+std::string oct(std::int64_t v);
+std::string mid(std::string_view s, std::int64_t start, std::int64_t length);  // length -1: rest
+std::int64_t instr(std::int64_t start, std::string_view s, std::string_view find);
+std::string ucase(std::string_view s);
+std::string lcase(std::string_view s);
+std::string ltrim(std::string_view s);
+std::string rtrim(std::string_view s);
+// Pads with spaces or truncates to n bytes (fixed-length strings).
+std::string fixstr(std::string_view s, std::int64_t n);
+
+std::string mkd(double v);
+double cvd(std::string_view s);  // error 5 if shorter than 8 bytes
+std::string mks(double v);
+double cvs(std::string_view s);
+std::string mki(std::int64_t v);
+std::int64_t cvi(std::string_view s);
+std::string mkl(std::int64_t v);
+std::int64_t cvl(std::string_view s);
+
 // Host output stream (section 20.1).
 class OutputSink {
 public:
@@ -27,24 +68,132 @@ public:
     virtual void write(std::string_view bytes) = 0;
 };
 
-// PRINT semantics: print zones and the output column (for ',', TAB, SPC).
-class PrintState {
+// A text device PRINT writes to: the screen, the printer, or a file.
+class TextOutput {
 public:
-    static constexpr std::size_t kZoneWidth = 14;
+    virtual ~TextOutput() = default;
+    virtual void write(std::string_view bytes) = 0;
+    virtual std::size_t column() const = 0;  // 0-based
+    virtual std::size_t width() const { return 0; }  // 0: unlimited
+};
 
-    void print_string(OutputSink& out, std::string_view s);
-    // Numbers are followed by a space, as in QuickBASIC.
-    void print_integer(OutputSink& out, std::int64_t v);
-    void print_double(OutputSink& out, double v);
-    void zone(OutputSink& out);
-    void newline(OutputSink& out);
-
-    std::size_t column() const { return column_; }
-    void reset() { column_ = 0; }
+// A TextOutput over a sink, tracking the column.
+class StreamOutput final : public TextOutput {
+public:
+    explicit StreamOutput(OutputSink* sink = nullptr, std::size_t width = 0) : sink_(sink), width_(width) {}
+    void set_sink(OutputSink* sink) { sink_ = sink; }
+    void write(std::string_view bytes) override;
+    std::size_t column() const override { return column_; }
+    std::size_t width() const override { return width_; }
 
 private:
-    void write(OutputSink& out, std::string_view s);
-    std::size_t column_ = 0;  // 0-based
+    OutputSink* sink_;
+    std::size_t width_;
+    std::size_t column_ = 0;
 };
+
+// PRINT semantics (print zones, TAB, SPC, numbers).
+namespace print {
+constexpr std::size_t kZoneWidth = 14;
+void string(TextOutput& out, std::string_view s);
+void integer(TextOutput& out, std::int64_t v);  // followed by a space
+void number(TextOutput& out, double v);
+void zone(TextOutput& out);
+void tab(TextOutput& out, std::int64_t column);  // 1-based
+void spc(TextOutput& out, std::int64_t n);
+void newline(TextOutput& out);
+}  // namespace print
+
+// PRINT USING: formats items one by one against the format string.
+class UsingFormatter {
+public:
+    void begin(std::string format);
+    // Returns literal text up to the next field, then the formatted item.
+    std::string number(double v);
+    std::string string(std::string_view s);
+    // Literal text up to the next field or the end of the format.
+    std::string end();
+
+private:
+    std::string literal();  // literal text up to the next field, wrapping once
+    std::string format_;
+    std::size_t pos_ = 0;
+    bool any_field_ = false;
+};
+
+// WRITE # formatting.
+std::string write_string(std::string_view s);
+std::string write_number(double v);
+
+// DATA items and READ.
+class DataReader {
+public:
+    // Encoded as in ir::Module::data.
+    void load(std::string_view encoded);
+    void restore(std::int64_t index);
+    double read_number();
+    std::string read_string();
+
+private:
+    struct Item {
+        bool quoted;
+        std::string text;
+    };
+    const Item& next();
+    std::vector<Item> items_;
+    std::size_t pos_ = 0;
+};
+
+// Splitting of INPUT lines into fields (comma separated, quoted strings).
+class InputFields {
+public:
+    explicit InputFields(std::string line) : line_(std::move(line)) {}
+    // nullopt when the line has no more fields.
+    std::optional<std::string> next_string();
+    bool done() const { return pos_ >= line_.size(); }
+
+private:
+    std::string line_;
+    std::size_t pos_ = 0;
+};
+
+// Splits a quoted or unquoted field off a stream of characters, as INPUT #
+// does: leading blanks skipped, ends at ',' or newline (numbers also at a
+// blank). `peek`/`get` return -1 at end of file.
+template <class Peek, class Get>
+std::optional<std::string> read_input_field(Peek peek, Get get, bool number) {
+    int c = peek();
+    while (c == ' ' || c == '\t') {
+        get();
+        c = peek();
+    }
+    if (c == -1) return std::nullopt;
+    std::string out;
+    if (c == '"' && !number) {
+        get();
+        while ((c = get()) != -1 && c != '"') out += static_cast<char>(c);
+        // skip to the separator
+        while ((c = peek()) != -1 && c != ',' && c != '\n' && c != '\r') get();
+    } else {
+        while ((c = peek()) != -1 && c != ',' && c != '\n' && c != '\r' && !(number && c == ' ')) {
+            out += static_cast<char>(get());
+        }
+        if (!number) {
+            while (!out.empty() && (out.back() == ' ' || out.back() == '\t')) out.pop_back();
+        }
+    }
+    // consume the separator (and blanks before it for numbers)
+    while ((c = peek()) == ' ' || c == '\t') get();
+    c = peek();
+    if (c == ',') {
+        get();
+    } else if (c == '\r') {
+        get();
+        if (peek() == '\n') get();
+    } else if (c == '\n') {
+        get();
+    }
+    return out;
+}
 
 }  // namespace pasic::runtime

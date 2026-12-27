@@ -1,6 +1,5 @@
 
-Parse error: type mismatch (and 2 more)
+Parse error: type mismatch (and 1 more)
   line 3:6: label not defined: Missing
-  line 4:1: DIM is not supported by the compiler yet
   in compile_error.bas on line 2
 exit: 255

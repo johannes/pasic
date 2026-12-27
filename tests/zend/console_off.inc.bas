@@ -1,0 +1,6 @@
+PRINT "hi"
+CLS
+LOCATE 1, 1
+k$ = INKEY$
+LPRINT "x"
+PLAY "CDE"

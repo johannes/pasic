@@ -1,10 +1,9 @@
-CLS
 SCREEN 12
-LOCATE 1, 1: PRINT "x"
 LINE (0, 0)-(10, 10)
-BEEP
+PALETTE 1, 2
 SHELL "dir"
 DEF FNsq(x) = x * x
 ON ERROR GOSUB Handler
 ON TIMER(1) GOSUB Tick
 SLEEP 1
+BLOAD "x", 0

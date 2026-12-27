@@ -154,6 +154,15 @@ Calls into the runtime library (through thin Zend-side wrappers) should be reser
 - Error handling
 - Other operations that cannot be represented cleanly with native opcodes
 
+Current mapping (PHP 8.4):
+
+- Module-level code becomes the file's op_array. Each `SUB` and `FUNCTION` becomes a user function named `pasic\p<hash of the file path>\<name>` in the function table (a suffix is added when the same file is compiled again), called with `INIT_FCALL_BY_NAME`. All parameters are by reference; arguments that are expressions or parenthesized are copied into hidden variables first.
+- Module-level variables are PHP globals named like the PASIC variable (`COUNT%`, `ACCOUNT()`), bound with `BIND_GLOBAL` in every function that uses them, so they are visible to PHP code. Procedure locals are compiled variables of the function's frame.
+- `STATIC` variables are hidden PHP globals named `<procedure function name>\<VARIABLE>`, which no PASIC name can collide with. Module-level code initializes them when the module starts. Static arrays and records are allocated on the first call, by prologue code behind a hidden static flag.
+- Array elements and record fields use `FETCH_DIM_R`/`FETCH_DIM_W`/`ASSIGN_DIM`; passing one by reference uses `FETCH_DIM_W` + `SEND_REF`.
+- `GOSUB` pushes a return-site number onto a hidden local array; `RETURN` pops it with `array_pop()` and dispatches with `SWITCH_LONG`. `ON n GOTO` is a `SWITCH_LONG` too.
+- `ON ERROR` uses `try`/`catch` (section 15.1).
+
 The backend must isolate PHP-version-specific opcode generation and compiler interfaces behind a compatibility layer. Zend opcode-generation internals and APIs can change between PHP versions. The implementation must not depend unnecessarily on private structures or hard-coded opcode layouts.
 
 ### 3.5 Extension integration
@@ -214,7 +223,7 @@ There is no Boolean type or Boolean suffix. As in QuickBASIC, comparisons yield 
 
 `-1` (all bits set) is required because `NOT`, `AND`, `OR`, `XOR`, `EQV`, and `IMP` are bitwise operators, as in QuickBASIC. With `1` as true, `NOT (A = B)` would be `-2` — non-zero, and therefore true — whatever the comparison's result.
 
-Single-precision `!` is not supported.
+Single-precision `!` and `AS SINGLE` are accepted as aliases for `#` and `AS DOUBLE`, so existing programs compile; values are stored as doubles. `MKS$`/`CVS` still use the 4-byte IEEE format for file compatibility.
 
 PASIC integer values use the native PHP integer size, not QuickBASIC's historical 16-bit integer representation. QuickBASIC's `LONG` suffix `&` is accepted as an alias for `%`, so existing QuickBASIC code keeps working.
 
@@ -534,6 +543,8 @@ $array->set(42, 2, 3);
 
 PHP's `$array[2, 3]` syntax is not used for multidimensional indexing.
 
+Current state of the Zend backend: arrays are stored as plain PHP arrays with the bounds at key 0 (`[lower1, upper1, lower2, upper2, …]`) and the elements at keys `1 + row-major offset`. The runtime's `index()` maps subscripts to keys and raises error 9 for out-of-range subscripts. Records (`TYPE`) are PHP arrays keyed by the upper-case field name. The `PasicArray` wrapper above is still to be built on top of this representation for PHP-visible arrays.
+
 ### 12.2 Array declarations and bounds
 
 V1 supports:
@@ -607,15 +618,15 @@ Implementation: all `DATA` statements are flattened into a single data table wit
 Selection criteria for the statement set:
 
 1. Cover the general-purpose core of QuickBASIC 4.5 / QBasic, so that typical non-graphical QuickBASIC programs compile with little or no change.
-2. Every statement must behave sensibly on both CLI and web SAPIs. Output and input go through the host's output and input streams (section 20.1). There is no screen, cursor, color, or keyboard model.
-3. Every statement must be implementable on top of the backend-neutral IR plus the runtime library, without hardware or DOS emulation.
+2. Every core statement must behave sensibly on both CLI and web SAPIs. Output and input go through the host's output and input streams (section 20.1). The screen, cursor, color, and keyboard model exists only as the console capability (section 14.9), which only the PHP CLI provides.
+3. Every core statement must be implementable on top of the backend-neutral IR plus the runtime library, without hardware or DOS emulation. The console capability's small DOS emulation (section 14.9) is the exception, kept out of the core language.
 
 ### 14.1 V1 statement set
 
 | Group | Statements |
 |---|---|
 | Comments | `REM`, `'` |
-| Declarations | `CONST`, `DIM`, `DIM SHARED`, `SHARED`, `STATIC`, `OPTION BASE`, `DEFINT`/`DEFDBL`/`DEFSTR` (plus `DEFLNG`, `DEFSNG` as aliases), `DECLARE` |
+| Declarations | `CONST`, `DIM`, `DIM SHARED`, `SHARED`, `STATIC` (statement and `SUB … STATIC` / `FUNCTION … STATIC`), `OPTION BASE`, `DEFINT`/`DEFDBL`/`DEFSTR` (plus `DEFLNG`, `DEFSNG` as aliases), `DECLARE` |
 | Assignment | `LET` (optional), `SWAP`, `MID$` statement form (`MID$(A$, 2, 3) = "xyz"`) |
 | Selection | Single-line `IF … THEN … ELSE`; block `IF` / `ELSEIF` / `ELSE` / `END IF`; `SELECT CASE` with `CASE x`, `CASE a TO b`, `CASE IS < x`, `CASE ELSE`, `END SELECT` |
 | Loops | `FOR … TO … STEP` / `NEXT`; `WHILE` / `WEND`; `DO [WHILE|UNTIL]` / `LOOP [WHILE|UNTIL]`; `EXIT FOR`, `EXIT DO` |
@@ -632,9 +643,18 @@ Line labels may be alphanumeric (`Start:`) or, for compatibility, plain line num
 
 ### 14.2 V2 statement set
 
-- `TYPE … END TYPE` user-defined record types, with `DIM x AS type` and the `AS INTEGER`/`AS DOUBLE`/`AS STRING` declaration syntax
-- `REDIM`, `REDIM PRESERVE`, `ERASE`
-- File I/O on PHP streams: `OPEN … FOR INPUT|OUTPUT|APPEND|BINARY AS #n`, `CLOSE`, `PRINT #`, `WRITE #`, `INPUT #`, `LINE INPUT #`, `GET`/`PUT` (binary), with `EOF`, `LOF`, `FREEFILE`. Files map onto PHP streams, so `php://output`, `php://input`, and stream wrappers work, and `open_basedir` is respected.
+Implemented:
+
+- `TYPE … END TYPE` user-defined record types with `STRING * n`, numeric, and nested record fields; `DIM x AS type`, arrays of records, `AS INTEGER`/`LONG`/`DOUBLE`/`SINGLE`/`STRING [* n]` on `DIM` and parameters; record assignment copies the value; member access `a(i).field`
+- Fixed-length strings (`STRING * n`): start as NUL bytes, assignments pad with spaces or truncate
+- `REDIM` (without `PRESERVE`)
+- File I/O: `OPEN … FOR INPUT|OUTPUT|APPEND|RANDOM AS #n [LEN = n]`, `CLOSE`, `PRINT #`, `PRINT # USING`, `WRITE #`, `INPUT #`, `LINE INPUT #`, `KILL`; random access with `FIELD`, `LSET`, `RSET`, `GET`, `PUT`; `EOF`, `LOF`, `FREEFILE`, `MKI$`/`MKL$`/`MKS$`/`MKD$` and `CVI`/`CVL`/`CVS`/`CVD`. Several `FIELD` statements on one file may describe overlapping layouts of the same record buffer, as in QuickBASIC.
+
+  File access is pluggable: the runtime library sees files only through a stream interface and an opener supplied by the host (section 20.1). The Zend host opens PHP streams, so `php://memory`, stream wrappers, and `open_basedir` apply.
+
+Still planned:
+
+- `REDIM PRESERVE`, `ERASE`, `OPEN … FOR BINARY` with byte-oriented `GET`/`PUT`
 - `ON ERROR RESUME NEXT` and `ON LOCAL ERROR GOTO` (QuickBASIC 7 PDS / VB-DOS extensions)
 
 ### 14.3 PRINT and WRITE
@@ -684,21 +704,54 @@ This requires a PASIC return-address stack or equivalent execution state. On Zen
 
 ### 14.8 Deliberately excluded QuickBASIC features
 
-These are tied to the DOS console, VGA hardware, or the DOS process model. On a web SAPI they have no sensible meaning, and on CLI they would require terminal emulation:
+These are tied to VGA hardware, the PC speaker, hardware events, or the DOS process model. On a web SAPI they have no sensible meaning:
 
 | Feature | Reason / replacement |
 |---|---|
-| `CLS`, `LOCATE`, `COLOR`, `WIDTH`, `CSRLIN`, `POS(0)` | Screen and cursor model |
-| `SCREEN`, `PSET`, `PRESET`, `LINE` (graphics), `CIRCLE`, `DRAW`, `PAINT`, `PALETTE`, `VIEW`, `WINDOW`, `PCOPY`, `GET`/`PUT` (graphics) | VGA graphics |
-| `BEEP`, `SOUND`, `PLAY` | PC speaker |
-| `INKEY$`, `KEY`, `ON KEY`, `ON TIMER`, `ON PLAY`, `ON PEN`, `ON STRIG`, `ON COM` | Keyboard and hardware event trapping |
-| `LPRINT`, `LPOS` | Printer — use `PRINT` or files |
-| `PEEK`, `POKE`, `DEF SEG`, `VARPTR`, `VARSEG`, `SADD`, `BLOAD`, `BSAVE`, `INP`, `OUT`, `WAIT`, `CALL ABSOLUTE`, `CALL INTERRUPT` | Memory and hardware access |
+| `SCREEN` modes other than 0, `PSET`, `PRESET`, `LINE` (graphics), `CIRCLE`, `DRAW`, `PAINT`, `PALETTE`, graphics `VIEW`, `WINDOW`, `PCOPY`, `GET`/`PUT` (graphics) | VGA graphics |
+| `KEY`, `ON KEY`, `ON TIMER`, `ON PLAY`, `ON PEN`, `ON STRIG`, `ON COM` | Keyboard and hardware event trapping |
+| `PLAY` with `X` or `=` + `VARPTR$` | Substrings by address; raises error 5 |
+| `LPOS` | Printer position |
+| `SADD`, `BLOAD`, `BSAVE`, `INP`, `OUT`, `WAIT`, `CALL INTERRUPT` | Memory and hardware access |
 | `SHELL`, `CHAIN`, `COMMON`, `RUN` | DOS process model — use `LOAD`, or PHP functions such as `\PROC_OPEN` |
 | `DEF FN` | Legacy; use `FUNCTION` |
 | `SLEEP` | Blocks a web worker; use `\USLEEP` explicitly if needed |
 
-A host could provide some of these later as a registry module (for example a terminal module for the CLI host). They are not part of the core language.
+The text screen, keyboard, speaker, printer, and the most common memory tricks are available in the PHP CLI as the console capability (section 14.9).
+
+### 14.9 Console capability (PHP CLI only)
+
+Classic QuickBASIC programs drive the text screen directly. PASIC supports them through a capability that is not part of the core language: it exists only where the host provides it, and the compiler rejects its statements everywhere else ("CLS needs the console capability (PHP CLI only, see pasic.console)"). The Zend host provides it in the CLI SAPI unless `pasic.console=off`, and registers the console runtime functions only there.
+
+| Group | Statements and functions |
+|---|---|
+| Screen | `CLS [0\|2]`, `LOCATE [row][, col][, cursor]`, `COLOR [fg][, bg]`, `VIEW PRINT [top TO bottom]`, `WIDTH 80, 25`, `SCREEN 0`, `CSRLIN`, `POS(0)`, `BEEP` |
+| Keyboard | `INKEY$` (characters, or `CHR$(0)` + scan code for cursor keys, Home/End, PgUp/PgDn, Ins/Del, F1–F10, Shift+Tab) |
+| Sound | `PLAY` (the music macro language: notes, `N`, `O`, `<`, `>`, `L`, `P`, `T`, dots, `MN`/`ML`/`MS`, `MF`/`MB`), `PLAY(n)`, `SOUND`, `BEEP` |
+| Printer | `LPRINT`, `LPRINT USING` — appends to the file or stream named by `pasic.lpt1`; without one, error 25 (`Device fault`), which programs typically trap |
+| DOS memory | `DEF SEG`, `PEEK`, `POKE`, `VARSEG`, `VARPTR`, `CALL ABSOLUTE` |
+
+The screen is an 80×25 shadow buffer of CP437 characters with attributes. `PRINT` to the screen goes through it once the program uses the console; until then output stays a plain stream. Printing into column 80 leaves the cursor pending at the end of the line instead of scrolling, as on the PC. `VIEW PRINT` sets the scrolling region.
+
+`pasic.console` selects the rendering:
+
+- `auto` (default): `ansi` when standard output is a terminal, otherwise `snapshot`.
+- `ansi`: the buffer is rendered to the terminal with ANSI escape sequences in the alternate screen, CP437 converted to UTF-8, CGA colors mapped to ANSI colors. The keyboard is read in raw mode. The terminal is restored at the end of the request, before PHP prints a fatal error, and on SIGINT/SIGTERM.
+- `snapshot`: nothing is rendered; the screen text is printed whenever `INKEY$` returns a key and at the end. Keys come from standard input. To emulate typing, a key is delivered only after the program polled an empty keyboard twice, so loops that clear the keyboard buffer do not swallow keys typed ahead. At the end of input the program ends. This mode makes console programs testable (`tests/zend/console.bas`, `tests/money`).
+- `off`: no console capability.
+
+Sound is a square wave, as from the PC speaker, so music sounds as it did. The runtime library parses `PLAY` strings and implements the timing: foreground music (`MF`, the default) makes `PLAY` wait until the notes have played; background music (`MB`) returns at once and queues up to 32 notes, as QuickBASIC's music buffer did; `SOUND` waits for the previous sound and then returns while it plays. Music settings (octave, tempo, length, style) persist between `PLAY` statements. The notes go to an audio sink supplied by the host; `pasic.audio` selects it:
+
+- `auto` (default): the audio device when the console renders to a terminal, otherwise silence.
+- `device`: the audio device; a warning and silence if none can be opened.
+- `off`: silence.
+- a path ending in `.wav`: the music is recorded to that file (16-bit mono, 22050 Hz), written through PHP streams at the end of the request. This makes music testable.
+
+Music takes real time only when the console renders to a terminal (`ansi`). In snapshot mode it takes no time, so runs are deterministic; `PLAY(n)` is then always 0. `BEEP` plays an 800 Hz tone for a quarter second when sound goes to a device or file, and otherwise sends the terminal bell.
+
+The audio device is opened through miniaudio (third_party/, DEPENDENCIES.md). It loads the platform's audio system at run time: PipeWire, PulseAudio, ALSA, or JACK on Linux; CoreAudio on macOS; WASAPI or DirectSound on Windows. Without one, sound is silent and timing is unchanged.
+
+The DOS memory emulation is deliberately small: a 1 MiB byte array (`PEEK`/`POKE` relative to `DEF SEG`; the BIOS keyboard flags at 0:0417 exist), `VARSEG`/`VARPTR` give each variable its own emulated segment, and `CALL ABSOLUTE` interprets a tiny x86 subset — `MOV` with immediates, `INT 10h` functions 02h (set cursor) and 06h/07h (scroll window) on the console, `RETF`/`RET`. Anything else raises error 5. This covers the scroll routines QBasic's sample programs (for example `MONEY.BAS`) poke into an array.
 
 ## 15. Error handling
 
@@ -737,7 +790,7 @@ ERROR 53                     ' raise a runtime error
 As in QuickBASIC:
 
 - The handler label must be in module-level code.
-- An error inside a `SUB` or `FUNCTION` without its own handling unwinds to the module's active handler. `RESUME NEXT` then continues after the statement that was executing at module level.
+- An error inside a `SUB` or `FUNCTION` runs the module's active handler without unwinding the procedure. `RESUME` and `RESUME NEXT` continue inside the procedure, at the failing statement or the one after it. (QuickBASIC 4.5 behaves this way for procedures in the same module.) `RESUME label` is only possible for errors raised in module-level code.
 - Leaving a handler without `RESUME` (falling into `END`, `END SUB`, or `END FUNCTION` while an error is active) raises error 19 (`No RESUME`). `RESUME` with no active error raises error 20 (`RESUME without error`).
 
 Error functions:
@@ -753,6 +806,13 @@ Error functions:
 PHP exceptions thrown by PHP functions called from PASIC become PASIC runtime error 255 (`PHP exception`). The original exception object stays available to the extension and is chained as the previous exception if the error ends the program.
 
 The runtime stores the active handler, the current error (number, location, description), the resume locations, and an in-handler flag. An error raised while the handler runs is not trapped again; it ends the program, as in QuickBASIC.
+
+Implementation on Zend (section 3.4):
+
+- When a program uses `ON ERROR`, every function (module-level code, `SUB`s, `FUNCTION`s) runs its body inside a `try`/`catch (Throwable)`, and each statement first stores its number in a hidden statement marker variable.
+- The handler is compiled once more as a separate function: a copy of the module-level code entered at the handler label, with module-level variables bound to the same globals. `RESUME` returns 0, `RESUME NEXT` 1, and `RESUME label` 2 + the label's index from that function.
+- The `catch` block calls the runtime's `error_trap()`, which maps the exception to an error number (`PasicError` → its code, `DivisionByZeroError` → 11, other `ArithmeticError` → 6, anything else → 255), sets `ERR`/`ERL`/`ERR$`, and calls the handler function. With its result the faulting frame jumps back to the failing statement or the next one through `SWITCH_LONG` on the marker. Without an active handler, or when the error escapes the handler, the exception is rethrown.
+- Leaving the handler without `RESUME` raises error 19.
 
 Zend exception handling must be coordinated with generated PASIC control flow and runtime state. Native Zend exception handling alone does not provide `ON ERROR` semantics.
 
@@ -911,8 +971,12 @@ The runtime library reaches the environment only through a host interface. That 
 | Environment (`ENVIRON$`, `COMMAND$`) | `getenv()`, `$argv` | `getenv()`, empty | Fixed map |
 | Clock and random (`TIMER`, `DATE$`, `RND`) | System | System | Deterministic, for tests |
 | PHP interop (`\` calls, `@`, superglobals, `LOAD "*.php"`) | Available | Available | Not available |
+| Files (`OPEN`, `KILL`) | PHP streams | PHP streams | In-memory streams |
+| Console capability (section 14.9) | Terminal (ANSI) or snapshot | Not available | Snapshot |
 
 Output goes through PHP's output layer, not directly to file descriptors, so output buffering, `ob_*`, and SAPI handling work as for PHP code.
+
+File access is pluggable. The runtime library implements the file semantics (modes, file numbers, record buffers, `FIELD` layouts, `INPUT #` parsing, `EOF`) against an abstract `Stream` (read, write, seek, tell, size), and the host supplies a `StreamOpener` that maps a path and mode to a stream and reports failures as BASIC errors (53 file not found, 75 path/file access error). The Zend host's opener uses `php_stream_open_wrapper()`, so every PHP stream wrapper works and PHP's file access restrictions apply; another host plugs in its own opener.
 
 ### 20.2 Runtime state
 
@@ -973,7 +1037,9 @@ The front end, IR, and runtime library build as the static library `pasic_fronte
 ### 21.3 Build and development
 
 - All development and builds run in a C++23/Clang container (see `Dockerfile`), with build and test commands invoked from the host through a single volume mount (`build.sh`).
-- CMake with Ninja is the build toolchain, for reproducible builds.
+- CMake with Ninja is the build toolchain, for reproducible builds. Ninja is the only supported generator (`build.sh` refuses a build directory configured otherwise).
+- `./pasic-run [php options] program.bas` runs one program in the container with the current directory mounted, a terminal when there is one, and the host's PipeWire/PulseAudio socket for sound.
+- Third-party code is vendored unmodified under `third_party/` and recorded in `sbom.cdx.json` (CycloneDX) and `DEPENDENCIES.md`; the `deps/sbom` test checks the vendored files against the SBOM's hashes.
 - `make image` builds the container; `make build` (or `make test`) builds and runs all tests in it, as the calling user.
 - A standalone CLI tool (`src/main.cpp`): `pasic --tokens file.bas` dumps tokens, `pasic --ast file.bas` dumps the AST, and once the IR interpreter exists it will run programs against the test host. This tests the front end and runtime library without PHP.
 - Golden tests: each `tests/<suite>/<name>.bas` has a `<name>.expected` file holding the tool's output and exit code. After an intended change, run `make update-golden` and review the diff before committing.

@@ -23,19 +23,38 @@ std::unique_ptr<T> make_node(SourceLocation loc) {
 
 // ---------------------------------------------------------------- helpers
 
-// Rejects `#n` file-number forms, which belong to V2 file I/O.
-Result<void> reject_file_number(Parser& p, std::string_view statement) {
-    if (p.check(TokenKind::Hash)) {
-        return p.error_at(p.peek(), std::format("{} # (file I/O) is not supported yet; planned for V2", statement));
-    }
-    return {};
+// `#n,` before the items of PRINT, WRITE, INPUT, LINE INPUT; null if absent.
+Result<ExprPtr> parse_file_prefix(Parser& p) {
+    if (!p.accept(TokenKind::Hash)) return ExprPtr{};
+    PASIC_TRY(ExprPtr number, p.parse_expression());
+    PASIC_CHECK(p.expect(TokenKind::Comma, "',' after file number"));
+    return number;
+}
+
+// `[#]n` in OPEN, CLOSE, FIELD, GET, PUT.
+Result<ExprPtr> parse_file_number(Parser& p) {
+    p.accept(TokenKind::Hash);
+    return p.parse_expression();
 }
 
 Result<void> reject_as_clause(Parser& p) {
     if (p.check_keyword("AS")) {
-        return p.error_at(p.peek(), "AS type declarations are not supported yet; planned for V2 (use type suffixes)");
+        return p.error_at(p.peek(), "AS is not allowed here; declare the type with DIM");
     }
     return {};
+}
+
+// `AS INTEGER`, `AS STRING * 20`, `AS TypeName` (after AS).
+Result<TypeRef> parse_type_ref(Parser& p) {
+    PASIC_TRY(Token name, p.expect(TokenKind::Identifier, "type name"));
+    TypeRef ref{name.text, 0, name.loc};
+    if (name.suffix != Suffix::None) return p.error_at(name, "type names cannot have a suffix");
+    if (name.is_keyword("STRING") && p.accept(TokenKind::Star)) {
+        PASIC_TRY(Token len, p.expect(TokenKind::Integer, "string length after '*'"));
+        if (len.int_value < 1 || len.int_value > 32767) return p.error_at(len, "string length must be 1 to 32767");
+        ref.string_length = len.int_value;
+    }
+    return ref;
 }
 
 // `name[suffix][()]`
@@ -46,7 +65,6 @@ Result<VarRef> parse_var_ref(Parser& p) {
         PASIC_CHECK(p.expect(TokenKind::RParen, "')'"));
         ref.is_array = true;
     }
-    PASIC_CHECK(reject_as_clause(p));
     return ref;
 }
 
@@ -59,7 +77,11 @@ Result<std::vector<Param>> parse_params(Parser& p) {
             p.report(p.advance(), "BYVAL is not supported; parenthesize the argument at the call site to pass by value");
         }
         PASIC_TRY(VarRef ref, parse_var_ref(p));
-        params.push_back(Param{ref.name, ref.suffix, ref.is_array});
+        Param param{ref.name, ref.suffix, ref.is_array, std::nullopt};
+        if (p.accept_keyword("AS")) {
+            PASIC_TRY(param.as_type, parse_type_ref(p));
+        }
+        params.push_back(std::move(param));
     } while (p.accept(TokenKind::Comma));
     PASIC_CHECK(p.expect(TokenKind::RParen, "')'"));
     return params;
@@ -91,9 +113,12 @@ Result<StmtPtr> parse_let(Parser& p, const Token& kw) {
     return stmt;
 }
 
-Result<StmtPtr> parse_print(Parser& p, const Token& kw) {
-    PASIC_CHECK(reject_file_number(p, "PRINT"));
+Result<StmtPtr> parse_print_common(Parser& p, const Token& kw, bool printer) {
     auto stmt = make_node<PrintStmt>(kw.loc);
+    stmt->printer = printer;
+    if (!printer) {
+        PASIC_TRY(stmt->file, parse_file_prefix(p));
+    }
     if (p.accept_keyword("USING")) {
         PASIC_TRY(stmt->using_format, p.parse_expression());
         PASIC_CHECK(p.expect(TokenKind::Semicolon, "';' after PRINT USING format"));
@@ -111,9 +136,12 @@ Result<StmtPtr> parse_print(Parser& p, const Token& kw) {
     return stmt;
 }
 
+Result<StmtPtr> parse_print(Parser& p, const Token& kw) { return parse_print_common(p, kw, false); }
+Result<StmtPtr> parse_lprint(Parser& p, const Token& kw) { return parse_print_common(p, kw, true); }
+
 Result<StmtPtr> parse_write(Parser& p, const Token& kw) {
-    PASIC_CHECK(reject_file_number(p, "WRITE"));
     auto stmt = make_node<WriteStmt>(kw.loc);
+    PASIC_TRY(stmt->file, parse_file_prefix(p));
     if (!p.at_statement_end()) {
         PASIC_TRY(stmt->values, p.parse_expression_list());
     }
@@ -122,11 +150,11 @@ Result<StmtPtr> parse_write(Parser& p, const Token& kw) {
 
 // INPUT [;] ["prompt" {;|,}] var, ...   /   LINE INPUT [;] ["prompt";] var$
 Result<StmtPtr> parse_input_common(Parser& p, const Token& kw, bool line_input) {
-    PASIC_CHECK(reject_file_number(p, line_input ? "LINE INPUT" : "INPUT"));
     auto stmt = make_node<InputStmt>(kw.loc);
     stmt->line_input = line_input;
-    if (p.accept(TokenKind::Semicolon)) stmt->keep_cursor = true;
-    if (p.check(TokenKind::String)) {
+    PASIC_TRY(stmt->file, parse_file_prefix(p));
+    if (!stmt->file && p.accept(TokenKind::Semicolon)) stmt->keep_cursor = true;
+    if (!stmt->file && p.check(TokenKind::String)) {
         Token prompt = p.advance();
         stmt->prompt = prompt.body;
         if (p.accept(TokenKind::Comma)) {
@@ -360,10 +388,14 @@ Result<StmtPtr> parse_const(Parser& p, const Token& kw) {
 
 Result<StmtPtr> parse_dim(Parser& p, const Token& kw) {
     auto stmt = make_node<DimStmt>(kw.loc);
+    stmt->redim = kw.is_keyword("REDIM");
+    if (stmt->redim && p.check_keyword("PRESERVE")) {
+        return p.error_at(p.peek(), "REDIM PRESERVE is not supported");
+    }
     stmt->shared = p.accept_keyword("SHARED");
     do {
         PASIC_TRY(Token name, p.expect_name("variable name"));
-        DimVar var{name.text, name.suffix, false, {}};
+        DimVar var{name.text, name.suffix, false, {}, std::nullopt};
         if (p.accept(TokenKind::LParen)) {
             var.is_array = true;
             do {
@@ -377,7 +409,10 @@ Result<StmtPtr> parse_dim(Parser& p, const Token& kw) {
             } while (p.accept(TokenKind::Comma));
             PASIC_CHECK(p.expect(TokenKind::RParen, "')'"));
         }
-        PASIC_CHECK(reject_as_clause(p));
+        if (stmt->redim && !var.is_array) return p.error_at(name, "REDIM requires an array");
+        if (p.accept_keyword("AS")) {
+            PASIC_TRY(var.as_type, parse_type_ref(p));
+        }
         stmt->vars.push_back(std::move(var));
     } while (p.accept(TokenKind::Comma));
     return stmt;
@@ -388,6 +423,7 @@ Result<StmtPtr> parse_scope(Parser& p, const Token& kw, ScopeStmt::Kind kind) {
     stmt->kind = kind;
     do {
         PASIC_TRY(VarRef ref, parse_var_ref(p));
+        PASIC_CHECK(reject_as_clause(p));
         stmt->vars.push_back(ref);
     } while (p.accept(TokenKind::Comma));
     return stmt;
@@ -446,6 +482,162 @@ Result<StmtPtr> parse_declare(Parser& p, const Token& kw) {
         return p.error_at(p.peek(), "DECLARE for non-BASIC procedures is not supported; call PHP functions with '\\'");
     }
     PASIC_TRY(stmt->params, parse_params(p));
+    return stmt;
+}
+
+// TYPE name / field AS type ... / END TYPE
+Result<StmtPtr> parse_type(Parser& p, const Token& kw) {
+    if (p.procedure_depth() > 0) p.report(kw, "TYPE definitions must be at module level");
+    auto stmt = make_node<TypeStmt>(kw.loc);
+    PASIC_TRY(Token name, p.expect_name("type name"));
+    if (name.suffix != Suffix::None) p.report(name, "type names cannot have a suffix");
+    stmt->name = name.text;
+    PASIC_CHECK(p.expect_statement_end());
+    for (;;) {
+        while (p.accept(TokenKind::Newline) || p.accept(TokenKind::Colon) || p.accept(TokenKind::Comment)) {
+        }
+        if (p.check(TokenKind::Eof)) return p.error_at(kw, "TYPE without END TYPE");
+        if (p.check_keyword("END") && p.check_keyword("TYPE", 1)) {
+            p.advance();
+            p.advance();
+            break;
+        }
+        PASIC_TRY(Token field, p.expect(TokenKind::Identifier, "field name or END TYPE"));
+        if (field.suffix != Suffix::None) {
+            return p.error_at(field, "record field names cannot have a suffix; use AS");
+        }
+        PASIC_CHECK(p.expect_keyword("AS"));
+        PASIC_TRY(TypeRef type, parse_type_ref(p));
+        stmt->fields.push_back(TypeField{field.text, type, field.loc});
+        if (!p.at_statement_end()) {
+            return p.error_at(p.peek(), std::format("expected end of line, found {}", p.describe(p.peek())));
+        }
+    }
+    if (stmt->fields.empty()) p.report(kw, "TYPE has no fields");
+    return stmt;
+}
+
+// ------------------------------------------------------------ files
+
+Result<StmtPtr> parse_open(Parser& p, const Token& kw) {
+    auto stmt = make_node<OpenStmt>(kw.loc);
+    PASIC_TRY(stmt->path, p.parse_expression());
+    if (p.accept_keyword("FOR")) {
+        static constexpr std::pair<std::string_view, OpenStmt::Mode> modes[] = {
+            {"INPUT", OpenStmt::Mode::Input},   {"OUTPUT", OpenStmt::Mode::Output},
+            {"APPEND", OpenStmt::Mode::Append}, {"RANDOM", OpenStmt::Mode::Random},
+            {"BINARY", OpenStmt::Mode::Binary}};
+        bool found = false;
+        for (const auto& [word, mode] : modes) {
+            if (p.accept_keyword(word)) {
+                stmt->mode = mode;
+                found = true;
+                break;
+            }
+        }
+        if (!found) {
+            return p.error_at(p.peek(), std::format("expected INPUT, OUTPUT, APPEND, RANDOM, or BINARY, found {}",
+                                                    p.describe(p.peek())));
+        }
+    } else if (p.check(TokenKind::Comma)) {
+        return p.error_at(p.peek(), "the OPEN mode$, #n, file$ form is not supported; use OPEN file$ FOR mode AS #n");
+    }
+    if (p.check_keyword("ACCESS") || p.check_keyword("SHARED") || p.check_keyword("LOCK")) {
+        return p.error_at(p.peek(), "OPEN access and lock clauses are not supported");
+    }
+    PASIC_CHECK(p.expect_keyword("AS"));
+    PASIC_TRY(stmt->number, parse_file_number(p));
+    if (p.accept_keyword("LEN")) {
+        PASIC_CHECK(p.expect(TokenKind::Equal, "'=' after LEN"));
+        PASIC_TRY(stmt->record_length, p.parse_expression());
+    }
+    return stmt;
+}
+
+Result<StmtPtr> parse_close(Parser& p, const Token& kw) {
+    auto stmt = make_node<CloseStmt>(kw.loc);
+    while (!p.at_statement_end()) {
+        PASIC_TRY(ExprPtr n, parse_file_number(p));
+        stmt->numbers.push_back(std::move(n));
+        if (!p.accept(TokenKind::Comma)) break;
+    }
+    return stmt;
+}
+
+Result<StmtPtr> parse_field(Parser& p, const Token& kw) {
+    auto stmt = make_node<FieldStmt>(kw.loc);
+    PASIC_TRY(stmt->number, parse_file_number(p));
+    while (p.accept(TokenKind::Comma)) {
+        PASIC_TRY(ExprPtr width, p.parse_expression());
+        PASIC_CHECK(p.expect_keyword("AS"));
+        PASIC_TRY(ExprPtr var, p.parse_lvalue());
+        stmt->fields.emplace_back(std::move(width), std::move(var));
+    }
+    if (stmt->fields.empty()) return p.error_at(p.peek(), "expected ',' and field definitions after FIELD #n");
+    return stmt;
+}
+
+Result<StmtPtr> parse_record_io(Parser& p, const Token& kw) {
+    if (p.check(TokenKind::LParen) || p.check(TokenKind::Minus) || p.check_keyword("STEP")) {
+        return p.error_at(kw, std::format("{} (graphics) is not supported in PASIC", to_upper(kw.text)));
+    }
+    auto stmt = make_node<RecordIoStmt>(kw.loc);
+    stmt->put = kw.is_keyword("PUT");
+    PASIC_TRY(stmt->number, parse_file_number(p));
+    if (p.accept(TokenKind::Comma)) {
+        if (!p.check(TokenKind::Comma)) {
+            PASIC_TRY(stmt->record, p.parse_expression());
+        }
+        if (p.check(TokenKind::Comma)) {
+            return p.error_at(p.peek(), std::format("{} with a variable is not supported; use FIELD", to_upper(kw.text)));
+        }
+    }
+    return stmt;
+}
+
+Result<StmtPtr> parse_lset(Parser& p, const Token& kw) {
+    auto stmt = make_node<LsetStmt>(kw.loc);
+    stmt->right = kw.is_keyword("RSET");
+    PASIC_TRY(stmt->target, p.parse_lvalue());
+    PASIC_CHECK(p.expect(TokenKind::Equal, "'='"));
+    PASIC_TRY(stmt->value, p.parse_expression());
+    return stmt;
+}
+
+// ------------------------------------------------------- simple commands
+
+// Statements whose arguments are a plain optional-argument list.
+Result<StmtPtr> parse_command(Parser& p, const Token& kw) {
+    auto stmt = make_node<CommandStmt>(kw.loc);
+    stmt->keyword = to_upper(kw.text);
+    PASIC_TRY(stmt->args, p.parse_optional_args());
+    return stmt;
+}
+
+// VIEW PRINT [top TO bottom]; graphics VIEW is excluded.
+Result<StmtPtr> parse_view(Parser& p, const Token& kw) {
+    if (!p.accept_keyword("PRINT")) return p.error_at(kw, "VIEW (graphics) is not supported in PASIC; did you mean VIEW PRINT?");
+    auto stmt = make_node<CommandStmt>(kw.loc);
+    stmt->keyword = "VIEW PRINT";
+    if (!p.at_statement_end()) {
+        PASIC_TRY(ExprPtr top, p.parse_expression());
+        PASIC_CHECK(p.expect_keyword("TO"));
+        PASIC_TRY(ExprPtr bottom, p.parse_expression());
+        stmt->args.push_back(std::move(top));
+        stmt->args.push_back(std::move(bottom));
+    }
+    return stmt;
+}
+
+// DEF SEG [= address]; DEF FN is excluded.
+Result<StmtPtr> parse_def(Parser& p, const Token& kw) {
+    if (!p.accept_keyword("SEG")) return p.error_at(kw, "DEF FN is not supported in PASIC (legacy; use FUNCTION)");
+    auto stmt = make_node<CommandStmt>(kw.loc);
+    stmt->keyword = "DEF SEG";
+    if (p.accept(TokenKind::Equal)) {
+        PASIC_TRY(ExprPtr seg, p.parse_expression());
+        stmt->args.push_back(std::move(seg));
+    }
     return stmt;
 }
 
@@ -789,6 +981,25 @@ void register_core_statements(StatementRegistry& r) {
     r.add({"SWAP", parse_swap, {}});
     r.add({"RANDOMIZE", parse_randomize, {}});
     r.add({"LOAD", parse_load, {}});
+    r.add({"REDIM", parse_dim, {"PRESERVE"}});
+    r.add({"TYPE", parse_type, {}});
+    r.add({"OPEN", parse_open, {"ACCESS", "APPEND", "BINARY", "OUTPUT", "RANDOM"}});
+    r.add({"CLOSE", parse_close, {}});
+    r.add({"FIELD", parse_field, {}});
+    r.add({"GET", parse_record_io, {}});
+    r.add({"PUT", parse_record_io, {}});
+    r.add({"LSET", parse_lset, {}});
+    r.add({"RSET", parse_lset, {}});
+    r.add({"KILL", parse_command, {}});
+    r.add({"LPRINT", parse_lprint, {}});
+    // Console and DOS-compatibility statements. They always parse; the
+    // compiler accepts them only when the console capability is available
+    // (PHP CLI), see DESIGN.md section 14.9.
+    for (std::string kw : {"CLS", "LOCATE", "COLOR", "WIDTH", "SCREEN", "BEEP", "POKE", "PLAY", "SOUND"}) {
+        r.add({kw, parse_command, {}});
+    }
+    r.add({"VIEW", parse_view, {}});
+    r.add({"DEF", parse_def, {"SEG"}});
 
     // Block terminators reached outside their block.
     r.add(unmatched("NEXT", "FOR"));
@@ -799,20 +1010,16 @@ void register_core_statements(StatementRegistry& r) {
     r.add(unmatched("CASE", "SELECT CASE"));
 
     // Excluded QuickBASIC statements (DESIGN.md section 14.8).
-    for (std::string kw : {"CLS", "LOCATE", "COLOR", "WIDTH"}) r.add(excluded(kw, "console screen model"));
-    for (std::string kw : {"SCREEN", "PSET", "PRESET", "CIRCLE", "DRAW", "PAINT", "PALETTE", "VIEW", "WINDOW", "PCOPY"}) {
+    for (std::string kw : {"PSET", "PRESET", "CIRCLE", "DRAW", "PAINT", "PALETTE", "WINDOW", "PCOPY"}) {
         r.add(excluded(kw, "VGA graphics"));
     }
-    for (std::string kw : {"BEEP", "SOUND", "PLAY"}) r.add(excluded(kw, "PC speaker"));
     r.add(excluded("KEY", "keyboard event trapping"));
-    r.add(excluded("LPRINT", "printer output; use PRINT"));
-    for (std::string kw : {"POKE", "BLOAD", "BSAVE", "OUT", "WAIT"}) r.add(excluded(kw, "memory and hardware access"));
-    r.add(excluded("DEF", "DEF FN and DEF SEG are legacy; use FUNCTION"));
+    for (std::string kw : {"BLOAD", "BSAVE", "OUT", "WAIT"}) r.add(excluded(kw, "memory and hardware access"));
     for (std::string kw : {"SHELL", "CHAIN", "COMMON", "RUN"}) r.add(excluded(kw, "DOS process model; use LOAD or PHP functions"));
     r.add(excluded("SLEEP", "would block a web worker; call \\USLEEP explicitly"));
 
     // Planned for V2 (DESIGN.md section 14.2).
-    for (std::string kw : {"TYPE", "REDIM", "ERASE", "OPEN", "CLOSE", "GET", "PUT"}) r.add(planned(kw));
+    r.add(planned("ERASE"));
 }
 
 }  // namespace pasic::parser

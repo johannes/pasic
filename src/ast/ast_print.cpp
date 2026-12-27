@@ -42,12 +42,20 @@ void print_call_like(std::string& out, std::string_view head, bool has_parens, c
     out += ')';
 }
 
+std::string type_ref_str(const std::optional<TypeRef>& t) {
+    if (!t) return {};
+    std::string out = " AS " + to_upper(t->name);
+    if (t->string_length) out += std::format(" * {}", t->string_length);
+    return out;
+}
+
 std::string params_str(const std::vector<Param>& params) {
     std::string out = "(";
     for (std::size_t i = 0; i < params.size(); ++i) {
         if (i) out += ", ";
         out += name_str(params[i].name, params[i].suffix);
         if (params[i].is_array) out += "()";
+        out += type_ref_str(params[i].as_type);
     }
     return out + ")";
 }
@@ -104,6 +112,14 @@ void NameExpr::print(std::string& out) const {
 
 void PhpNameExpr::print(std::string& out) const {
     print_call_like(out, "\\" + name_str(name, suffix), has_parens, args);
+}
+
+void MemberExpr::print(std::string& out) const {
+    out += "(. ";
+    base->print(out);
+    out += ' ';
+    out += name_str(field, suffix);
+    out += ')';
 }
 
 void ParenExpr::print(std::string& out) const {
@@ -165,7 +181,8 @@ void CallStmt::print(Printer& p) const {
 void PhpCallStmt::print(Printer& p) const { p.line("PHPCALL " + expr_str(call.get())); }
 
 void PrintStmt::print(Printer& p) const {
-    std::string line = "PRINT";
+    std::string line = printer ? "LPRINT" : "PRINT";
+    if (file) line += " #" + expr_str(file.get()) + ",";
     if (using_format) line += " USING " + expr_str(using_format.get()) + " ;";
     for (const auto& item : items) {
         switch (item.kind) {
@@ -178,11 +195,15 @@ void PrintStmt::print(Printer& p) const {
 }
 
 void WriteStmt::print(Printer& p) const {
-    p.line(values.empty() ? "WRITE" : "WRITE " + join_exprs(values, ", "));
+    std::string line = "WRITE";
+    if (file) line += " #" + expr_str(file.get()) + ",";
+    if (!values.empty()) line += " " + join_exprs(values, ", ");
+    p.line(line);
 }
 
 void InputStmt::print(Printer& p) const {
     std::string line = line_input ? "LINE INPUT" : "INPUT";
+    if (file) line += " #" + expr_str(file.get()) + ",";
     if (keep_cursor) line += " [keep-cursor]";
     if (prompt) {
         line += std::format(" PROMPT \"{}\"", *prompt);
@@ -313,19 +334,22 @@ void ConstStmt::print(Printer& p) const {
 }
 
 void DimStmt::print(Printer& p) const {
-    std::string line = shared ? "DIM SHARED" : "DIM";
+    std::string line = redim ? "REDIM" : "DIM";
+    if (shared) line += " SHARED";
     for (std::size_t i = 0; i < vars.size(); ++i) {
         const auto& v = vars[i];
         line += i ? ", " : " ";
         line += name_str(v.name, v.suffix);
-        if (!v.is_array) continue;
-        line += '(';
-        for (std::size_t b = 0; b < v.bounds.size(); ++b) {
-            if (b) line += ", ";
-            if (v.bounds[b].lower) line += expr_str(v.bounds[b].lower.get()) + " TO ";
-            line += expr_str(v.bounds[b].upper.get());
+        if (v.is_array) {
+            line += '(';
+            for (std::size_t b = 0; b < v.bounds.size(); ++b) {
+                if (b) line += ", ";
+                if (v.bounds[b].lower) line += expr_str(v.bounds[b].lower.get()) + " TO ";
+                line += expr_str(v.bounds[b].upper.get());
+            }
+            line += ')';
         }
-        line += ')';
+        line += type_ref_str(v.as_type);
     }
     p.line(line);
 }
@@ -382,6 +406,52 @@ void ErrorStmt::print(Printer& p) const { p.line("ERROR " + expr_str(code.get())
 
 void RandomizeStmt::print(Printer& p) const {
     p.line(seed ? "RANDOMIZE " + expr_str(seed.get()) : std::string("RANDOMIZE"));
+}
+
+void TypeStmt::print(Printer& p) const {
+    p.line(std::format("TYPE {}", name));
+    for (const auto& f : fields) {
+        std::string t = "  " + std::string(f.name) + type_ref_str(f.type);
+        p.line(t);
+    }
+    p.line("END TYPE");
+}
+
+void OpenStmt::print(Printer& p) const {
+    static constexpr std::string_view modes[] = {"INPUT", "OUTPUT", "APPEND", "RANDOM", "BINARY"};
+    std::string line = std::format("OPEN {} FOR {} AS #{}", expr_str(path.get()),
+                                   modes[static_cast<int>(mode)], expr_str(number.get()));
+    if (record_length) line += " LEN = " + expr_str(record_length.get());
+    p.line(line);
+}
+
+void CloseStmt::print(Printer& p) const {
+    p.line(numbers.empty() ? std::string("CLOSE") : "CLOSE " + join_exprs(numbers, ", "));
+}
+
+void FieldStmt::print(Printer& p) const {
+    std::string line = "FIELD #" + expr_str(number.get());
+    for (const auto& [width, var] : fields) line += ", " + expr_str(width.get()) + " AS " + expr_str(var.get());
+    p.line(line);
+}
+
+void RecordIoStmt::print(Printer& p) const {
+    std::string line = std::format("{} #{}", put ? "PUT" : "GET", expr_str(number.get()));
+    if (record) line += ", " + expr_str(record.get());
+    p.line(line);
+}
+
+void LsetStmt::print(Printer& p) const {
+    p.line(std::format("{} {} {}", right ? "RSET" : "LSET", expr_str(target.get()), expr_str(value.get())));
+}
+
+void CommandStmt::print(Printer& p) const {
+    std::string line = keyword;
+    for (std::size_t i = 0; i < args.size(); ++i) {
+        line += i ? ", " : " ";
+        line += args[i] ? expr_str(args[i].get()) : "_";
+    }
+    p.line(line);
 }
 
 void LoadStmt::print(Printer& p) const { p.line(std::format("LOAD \"{}\"", path)); }

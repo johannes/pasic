@@ -1,0 +1,44 @@
+#!/bin/sh
+# Runs one PASIC program (or a PHP script) with the pasic extension inside the
+# pasic-dev container. The current directory is mounted as the container's
+# working directory, so the program and any files it opens must be in or
+# below it. Build first (`make build`).
+#
+#   ./pasic-run [php options] program.bas [arguments]
+#   ./pasic-run -d pasic.audio=out.wav -d pasic.lpt1=printer.txt money.bas
+#
+# On a terminal the console capability renders with ANSI and reads the
+# keyboard. Sound goes to the host's PipeWire/PulseAudio server when its
+# socket is available.
+set -eu
+if [ $# -eq 0 ]; then
+    sed -n '2,12s/^# \{0,1\}//p' "$0"
+    exit 2
+fi
+repo=$(cd "$(dirname "$0")" && pwd)
+ext=$repo/build/src/pasic.so
+if [ ! -f "$ext" ]; then
+    echo "pasic-run: $ext not found; run 'make build' first" >&2
+    exit 1
+fi
+
+set -- php -n -d extension=/pasic/build/src/pasic.so "$@"
+tty=-i
+if [ -t 0 ] && [ -t 1 ]; then tty=-it; fi
+audio=""
+runtime=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}
+if [ -S "$runtime/pulse/native" ]; then
+    # libpulse also looks for $HOME/.config/pulse/cookie and complains when
+    # that is impossible; the container gets HOME=/tmp with that directory.
+    audio="-v $runtime/pulse/native:/run/pasic-pulse/native -e PULSE_SERVER=unix:/run/pasic-pulse/native -e HOME=/tmp"
+    cookie=${HOME:-}/.config/pulse/cookie
+    if [ -f "$cookie" ]; then
+        audio="$audio -v $cookie:/run/pasic-pulse/cookie:ro -e PULSE_COOKIE=/run/pasic-pulse/cookie"
+    fi
+fi
+
+# shellcheck disable=SC2086 # $audio is a list of options
+exec docker run --rm $tty --user "$(id -u):$(id -g)" \
+    -e TERM="${TERM:-xterm}" $audio \
+    -v "$repo":/pasic:ro -v "$PWD":/work -w /work \
+    "${PASIC_IMAGE:-pasic-dev}" sh -c 'mkdir -p "${HOME:-/tmp}/.config/pulse" 2>/dev/null; exec "$@"' sh "$@"

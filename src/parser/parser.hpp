@@ -57,8 +57,11 @@ public:
 
     Result<ast::ExprPtr> parse_expression();
     Result<ast::ExprList> parse_expression_list();
-    // A variable, array element, or other assignable name: `A`, `A%(1, 2)`.
-    Result<std::unique_ptr<ast::NameExpr>> parse_lvalue();
+    // A variable, array element, or record field: `A`, `A%(1, 2)`, `A(1).F`.
+    Result<ast::ExprPtr> parse_lvalue();
+    // Optional argument list `[expr] [, [expr]] ...` up to the statement end;
+    // omitted arguments are null (LOCATE , , 1).
+    Result<ast::ExprList> parse_optional_args();
     // A name that is not reserved; returns its token.
     Result<Token> expect_name(std::string_view what);
     Result<ast::LabelRef> parse_label_ref();
@@ -115,6 +118,7 @@ private:
     Result<ast::ExprPtr> parse_primary();
     Result<ast::ExprPtr> parse_php_name();
     Result<void> parse_call_args(bool& has_parens, ast::ExprList& args);
+    Result<ast::ExprPtr> parse_members(ast::ExprPtr base);
 
     std::vector<Token> tokens_;
     std::size_t pos_ = 0;

@@ -1,0 +1,10 @@
+Bump 1  10  0  0 
+Bump 2  10  20  0 
+Bump 3  10  20  30 
+Count 1  1 x
+Count 1  2 xx
+Count 1  3 xxx
+ 5  12 
+Bump 4  10  20  30 
+module n = 99 
+exit: 0

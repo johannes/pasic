@@ -10,20 +10,18 @@ std::string_view type_name(Type t) {
         case Type::Double: return "dbl";
         case Type::String: return "str";
         case Type::Bool: return "bool";
+        case Type::Array: return "arr";
+        case Type::Record: return "rec";
     }
     return "?";
 }
 
 std::string_view runtime_fn_name(RuntimeFn fn) {
     switch (fn) {
-        case RuntimeFn::PrintString: return "print_string";
-        case RuntimeFn::PrintInteger: return "print_integer";
-        case RuntimeFn::PrintDouble: return "print_double";
-        case RuntimeFn::PrintZone: return "print_zone";
-        case RuntimeFn::PrintNewline: return "print_newline";
-        case RuntimeFn::CInt: return "cint";
-        case RuntimeFn::IntDiv: return "intdiv";
-        case RuntimeFn::StrCmp: return "strcmp";
+#define PASIC_X(id, name) \
+    case RuntimeFn::id: return name;
+        PASIC_RUNTIME_FUNCTIONS(PASIC_X)
+#undef PASIC_X
     }
     return "?";
 }
@@ -51,10 +49,18 @@ std::string_view op_name(Op op) {
         case Op::CmpGe: return "ge";
         case Op::BoolToInt: return "bool2int";
         case Op::ToDouble: return "todouble";
+        case Op::Load: return "load";
+        case Op::Store: return "store";
         case Op::Call: return "call";
+        case Op::CallUser: return "calluser";
+        case Op::Return: return "return";
         case Op::Jump: return "jump";
         case Op::JumpIfFalse: return "jumpif.false";
         case Op::JumpIfTrue: return "jumpif.true";
+        case Op::Switch: return "switch";
+        case Op::Gosub: return "gosub";
+        case Op::GosubReturn: return "gosub.return";
+        case Op::StmtMark: return "stmt";
         case Op::Label: return "label";
         case Op::End: return "end";
     }
@@ -63,6 +69,18 @@ std::string_view op_name(Op op) {
 
 namespace {
 
+std::string escape(std::string_view s) {
+    std::string out;
+    for (unsigned char c : s) {
+        if (c < 0x20 || c >= 0x7f || c == '"' || c == '\\') {
+            out += std::format("\\x{:02X}", c);
+        } else {
+            out += static_cast<char>(c);
+        }
+    }
+    return out;
+}
+
 std::string value_str(const Function& fn, const Value& v) {
     switch (v.kind) {
         case Value::Kind::None: return "_";
@@ -70,18 +88,30 @@ std::string value_str(const Function& fn, const Value& v) {
         case Value::Kind::Temp: return std::format("t{}:{}", v.index, type_name(v.type));
         case Value::Kind::Int: return std::to_string(v.int_value);
         case Value::Kind::Double: return std::format("{}d", v.double_value);
-        case Value::Kind::String: return std::format("\"{}\"", v.string_value);
+        case Value::Kind::String: return std::format("\"{}\"", escape(v.string_value));
     }
     return "?";
 }
 
-}  // namespace
+std::string place_str(const Function& fn, const Place& p) {
+    std::string out = value_str(fn, p.base);
+    for (const auto& k : p.path) out += "[" + value_str(fn, k) + "]";
+    return out;
+}
 
-std::string print(const Module& module) {
-    const Function& fn = module.main;
-    std::string out;
-    out += "vars:";
-    for (const auto& v : fn.vars) out += std::format(" {}:{}", v.name, type_name(v.type));
+void print_function(std::string& out, const Module& module, const Function& fn) {
+    static constexpr std::string_view kinds[] = {"MAIN", "SUB", "FUNCTION", "HANDLER"};
+    out += std::format("{} {}", kinds[static_cast<int>(fn.kind)], fn.name.empty() ? "<main>" : fn.name);
+    if (fn.traps_errors) out += " [traps errors]";
+    out += "\nvars:";
+    for (std::size_t i = 0; i < fn.vars.size(); ++i) {
+        const auto& v = fn.vars[i];
+        out += std::format(" {}:{}", v.name, type_name(v.type));
+        if (v.type == Type::Array) out += std::format("<{}>", type_name(v.element));
+        if (i < fn.params.size()) out += fn.params[i] ? "(param&)" : "(param)";
+        if (v.global) out += "(global)";
+        if (v.is_static) out += "(static)";
+    }
     out += std::format("\ntemps: {}\n", fn.temp_count);
     for (const auto& in : fn.code) {
         if (in.op == Op::Label) {
@@ -91,20 +121,68 @@ std::string print(const Module& module) {
         std::string line = "  ";
         if (!in.result.is_none()) line += value_str(fn, in.result) + " = ";
         line += op_name(in.op);
-        if (in.op == Op::Call) {
-            line += std::format(" {}(", runtime_fn_name(in.fn));
+        if (in.op == Op::Call || in.op == Op::CallUser) {
+            line += in.op == Op::Call ? std::format(" {}(", runtime_fn_name(in.fn))
+                                      : std::format(" {}(", module.procedures[in.callee].name);
             for (std::size_t i = 0; i < in.args.size(); ++i) {
                 if (i) line += ", ";
-                line += value_str(fn, in.args[i]);
+                line += in.args[i].ref ? "&" + place_str(fn, *in.args[i].ref) : value_str(fn, in.args[i].value);
             }
             line += ')';
         }
-        if (!in.a.is_none()) line += " " + value_str(fn, in.a);
+        if (in.op == Op::Load || in.op == Op::Store) line += " " + place_str(fn, in.place);
+        if (!in.a.is_none()) line += (in.op == Op::Store ? ", " : " ") + value_str(fn, in.a);
         if (!in.b.is_none()) line += ", " + value_str(fn, in.b);
-        if (in.op == Op::Jump || in.op == Op::JumpIfFalse || in.op == Op::JumpIfTrue) {
+        if (in.op == Op::Switch) {
+            for (const auto& [v, l] : in.cases) line += std::format(" {}->L{}", v, l);
+            line += std::format(" else->L{}", in.label);
+        }
+        if (in.op == Op::Jump || in.op == Op::JumpIfFalse || in.op == Op::JumpIfTrue || in.op == Op::Gosub) {
             line += std::format(" -> L{}", in.label);
         }
         out += line + '\n';
+    }
+    if (!fn.gosub_returns.empty()) {
+        out += "gosub returns:";
+        for (std::size_t i = 0; i < fn.gosub_returns.size(); ++i) out += std::format(" {}->L{}", i, fn.gosub_returns[i]);
+        out += '\n';
+    }
+    if (!fn.resume_points.empty()) {
+        out += "resume points:";
+        for (std::size_t i = 0; i < fn.resume_points.size(); ++i) {
+            out += std::format(" {}:L{}/L{}", i, fn.resume_points[i].start, fn.resume_points[i].next);
+        }
+        out += '\n';
+    }
+    if (!fn.resume_labels.empty()) {
+        out += "resume labels:";
+        for (std::size_t i = 0; i < fn.resume_labels.size(); ++i) out += std::format(" {}->L{}", i + 2, fn.resume_labels[i]);
+        out += '\n';
+    }
+}
+
+}  // namespace
+
+std::string print(const Module& module) {
+    std::string out;
+    print_function(out, module, module.main);
+    for (const auto& p : module.procedures) {
+        out += '\n';
+        print_function(out, module, p);
+    }
+    if (module.handler) {
+        out += '\n';
+        print_function(out, module, *module.handler);
+    }
+    if (!module.data.empty()) {
+        out += "\ndata:";
+        std::size_t i = 0;
+        while (i < module.data.size()) {
+            std::size_t end = module.data.find('\0', i);
+            out += std::format(" {}\"{}\"", module.data[i] == 'S' ? "" : "u", escape(module.data.substr(i + 1, end - i - 1)));
+            i = end + 1;
+        }
+        out += '\n';
     }
     return out;
 }

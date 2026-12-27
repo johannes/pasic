@@ -1,0 +1,83 @@
+MAIN <main> [traps errors]
+vars: TOTAL#:dbl(global) .arg1:int
+temps: 3
+L1:
+  stmt 0
+L2:
+L3:
+  stmt 1
+  call on_error_goto(1)
+L4:
+L5:
+  stmt 2
+  .arg1:int = assign 3
+  t0:int = calluser TWICE%(&.arg1:int)
+  t1:int = add t0:int, 1
+  t2:dbl = todouble t1:int
+  TOTAL#:dbl = assign t2:dbl
+L6:
+L7:
+  stmt 3
+  gosub 0 -> L10
+L9:
+L8:
+L11:
+  stmt 4
+  end
+L12:
+L10:
+L13:
+  stmt 5
+  call print_double(0, TOTAL#:dbl)
+  call print_newline(0)
+L14:
+L15:
+  stmt 6
+  gosub.return
+L16:
+L17:
+L18:
+  stmt 7
+  call raise(20)
+L19:
+  end
+gosub returns: 0->L9
+resume points: 0:L1/L2 1:L3/L4 2:L5/L6 3:L7/L8 4:L11/L12 5:L13/L14 6:L15/L16 7:L18/L19
+
+FUNCTION TWICE% [traps errors]
+vars: N%:int(param&) TWICE%:int
+temps: 1
+L1:
+  stmt 0
+  t0:int = mul N%:int, 2
+  TWICE%:int = assign t0:int
+L2:
+L0:
+  return TWICE%:int
+resume points: 0:L1/L2
+
+HANDLER .handler
+vars: .entry:int(param) TOTAL#:dbl(global) .arg2:int
+temps: 3
+  switch .entry:int 1->L2 else->L1
+  call on_error_goto(1)
+  .arg2:int = assign 3
+  t0:int = calluser TWICE%(&.arg2:int)
+  t1:int = add t0:int, 1
+  t2:dbl = todouble t1:int
+  TOTAL#:dbl = assign t2:dbl
+  gosub 0 -> L4
+L3:
+  call end_program()
+L4:
+  call print_double(0, TOTAL#:dbl)
+  call print_newline(0)
+  gosub.return
+L2:
+  return 1
+  call raise(19)
+L1:
+  call raise(51)
+  return 0
+gosub returns: 0->L3
+exit: 0

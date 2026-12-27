@@ -1,0 +1,694 @@
+// Lowerings of the core statements, registered by AST node type.
+
+#include <format>
+
+#include "ir/lower.hpp"
+
+namespace pasic::ir {
+
+using namespace pasic::ast;
+using lexer::Suffix;
+
+namespace {
+
+template <class T>
+void add(Lowerer& l, Result<void> (*fn)(Lowerer&, const T&)) {
+    l.register_statement(typeid(T), [fn](Lowerer& low, const Statement& s) { return fn(low, static_cast<const T&>(s)); });
+}
+
+Result<void> nothing(Lowerer&, const Statement&) { return {}; }
+
+template <class T>
+void add_nothing(Lowerer& l) {
+    l.register_statement(typeid(T), nothing);
+}
+
+Value int_or(Lowerer&, std::int64_t v) { return Value::of_int(v); }
+
+// An optional integer argument; `fallback` when omitted.
+Result<Value> optional_int(Lowerer& l, const ExprPtr& e, std::int64_t fallback) {
+    if (!e) return int_or(l, fallback);
+    PASIC_TRY(Value v, l.expression(*e));
+    if (v.type == Type::String) return make_error(e->loc, "type mismatch");
+    return l.to_integer(std::move(v), e->loc);
+}
+
+Result<void> lower_label(Lowerer& l, const LabelStmt& s) { return l.define_label(s.name, s.loc); }
+
+Result<void> lower_assign(Lowerer& l, const AssignStmt& s) {
+    PASIC_TRY(LValue target, l.lvalue(*s.target));
+    if (target.type.type == Type::Record) {
+        PASIC_TRY(LValue source, l.lvalue(*s.value));
+        if (source.type != target.type) return make_error(s.value->loc, "type mismatch");
+        Value v = l.load(source, s.value->loc);
+        return l.store(target, std::move(v), s.loc);
+    }
+    PASIC_TRY(Value v, l.expression(*s.value));
+    if (v.type == Type::Record || v.type == Type::Array) return make_error(s.value->loc, "type mismatch");
+    return l.store(target, std::move(v), s.value->loc);
+}
+
+Result<void> lower_call(Lowerer& l, const CallStmt& s) { return l.call_procedure(s.name, s.args, s.loc); }
+
+// ----------------------------------------------------------- output
+
+Result<Value> output_channel(Lowerer& l, const ExprPtr& file, bool printer, SourceLocation loc,
+                             std::string_view what) {
+    if (printer) {
+        PASIC_CHECK(l.require_console(loc, what));
+        return Value::of_int(-1);
+    }
+    if (!file) return Value::of_int(0);
+    return l.channel(*file);
+}
+
+// TAB(n) and SPC(n) inside PRINT.
+const NameExpr* print_function(const Expression& e, std::string_view name) {
+    auto* n = dynamic_cast<const NameExpr*>(&e);
+    if (n && n->suffix == Suffix::None && n->has_parens && n->args.size() == 1 && iequals(n->name, name)) return n;
+    return nullptr;
+}
+
+Result<void> lower_print(Lowerer& l, const PrintStmt& s) {
+    PASIC_TRY(Value chan, output_channel(l, s.file, s.printer, s.loc, "LPRINT"));
+    if (s.using_format) {
+        PASIC_TRY(Value fmt, l.expression(*s.using_format));
+        if (fmt.type != Type::String) return make_error(s.using_format->loc, "type mismatch");
+        l.emit_call_void(RuntimeFn::UsingBegin, {chan, std::move(fmt)}, s.loc);
+        for (const auto& item : s.items) {
+            if (item.kind != PrintItem::Kind::Expr) continue;
+            PASIC_TRY(Value v, l.expression(*item.expr));
+            if (v.type == Type::String) {
+                l.emit_call_void(RuntimeFn::UsingString, {chan, std::move(v)}, item.expr->loc);
+            } else {
+                PASIC_TRY(v, l.convert(std::move(v), Type::Double, item.expr->loc));
+                l.emit_call_void(RuntimeFn::UsingNumber, {chan, std::move(v)}, item.expr->loc);
+            }
+        }
+        l.emit_call_void(RuntimeFn::UsingEnd, {chan}, s.loc);
+    } else {
+        for (const auto& item : s.items) {
+            switch (item.kind) {
+                case PrintItem::Kind::Semicolon: break;
+                case PrintItem::Kind::Comma: l.emit_call_void(RuntimeFn::PrintZone, {chan}, s.loc); break;
+                case PrintItem::Kind::Expr: {
+                    const NameExpr* tab = print_function(*item.expr, "TAB");
+                    const NameExpr* spc = print_function(*item.expr, "SPC");
+                    if (tab || spc) {
+                        const NameExpr* f = tab ? tab : spc;
+                        PASIC_TRY(Value n, optional_int(l, f->args[0], 0));
+                        l.emit_call_void(tab ? RuntimeFn::PrintTab : RuntimeFn::PrintSpc, {chan, std::move(n)}, f->loc);
+                        break;
+                    }
+                    PASIC_TRY(Value v, l.expression(*item.expr));
+                    if (v.type == Type::Bool) {
+                        PASIC_TRY(v, l.to_integer(std::move(v), item.expr->loc));
+                    }
+                    if (v.type == Type::Record || v.type == Type::Array) return make_error(item.expr->loc, "type mismatch");
+                    RuntimeFn fn = v.type == Type::String    ? RuntimeFn::PrintString
+                                   : v.type == Type::Integer ? RuntimeFn::PrintInteger
+                                                             : RuntimeFn::PrintDouble;
+                    l.emit_call_void(fn, {chan, std::move(v)}, item.expr->loc);
+                    break;
+                }
+            }
+        }
+    }
+    if (s.items.empty() || s.items.back().kind == PrintItem::Kind::Expr) {
+        l.emit_call_void(RuntimeFn::PrintNewline, {chan}, s.loc);
+    }
+    return {};
+}
+
+Result<void> lower_write(Lowerer& l, const WriteStmt& s) {
+    PASIC_TRY(Value chan, output_channel(l, s.file, false, s.loc, "WRITE"));
+    for (std::size_t i = 0; i < s.values.size(); ++i) {
+        if (i) l.emit_call_void(RuntimeFn::WriteSeparator, {chan}, s.loc);
+        PASIC_TRY(Value v, l.expression(*s.values[i]));
+        if (v.type == Type::String) {
+            l.emit_call_void(RuntimeFn::WriteString, {chan, std::move(v)}, s.loc);
+        } else {
+            PASIC_TRY(v, l.convert(std::move(v), Type::Double, s.values[i]->loc));
+            l.emit_call_void(RuntimeFn::WriteNumber, {chan, std::move(v)}, s.loc);
+        }
+    }
+    l.emit_call_void(RuntimeFn::PrintNewline, {chan}, s.loc);
+    return {};
+}
+
+// --------------------------------------------------------------- input
+
+Result<void> input_into(Lowerer& l, const Expression& target, Value chan, bool line) {
+    PASIC_TRY(LValue lv, l.lvalue(target));
+    if (lv.type.type == Type::Record) return make_error(target.loc, "type mismatch");
+    Value v = line ? l.emit_call(RuntimeFn::LineInput, Type::String, {std::move(chan)}, target.loc)
+              : lv.type.type == Type::String
+                  ? l.emit_call(RuntimeFn::InputString, Type::String, {std::move(chan)}, target.loc)
+                  : l.emit_call(RuntimeFn::InputNumber, Type::Double, {std::move(chan)}, target.loc);
+    if (line && lv.type.type != Type::String) return make_error(target.loc, "LINE INPUT needs a string variable");
+    return l.store(lv, std::move(v), target.loc);
+}
+
+Result<void> lower_input(Lowerer& l, const InputStmt& s) {
+    Value chan = Value::of_int(0);
+    if (s.file) {
+        PASIC_TRY(chan, l.channel(*s.file));
+        chan = l.keep(std::move(chan), "chan");
+    } else if (s.line_input) {
+        if (s.prompt) l.emit_call_void(RuntimeFn::PrintString, {Value::of_int(0), Value::of_string(std::string(*s.prompt))}, s.loc);
+    } else {
+        l.emit_call_void(RuntimeFn::InputBegin,
+                         {Value::of_string(s.prompt ? std::string(*s.prompt) : std::string()),
+                          Value::of_int(s.question_mark ? 1 : 0)},
+                         s.loc);
+    }
+    for (const auto& t : s.targets) PASIC_CHECK(input_into(l, *t, chan, s.line_input));
+    return {};
+}
+
+// --------------------------------------------------------- control flow
+
+Result<void> lower_end(Lowerer& l, const EndStmt& s) { return l.end_program(s.loc); }
+
+Result<void> lower_goto(Lowerer& l, const GotoStmt& s) {
+    if (s.gosub) return l.gosub(s.target, s.loc);
+    l.jump(l.label_ref(s.target.name, s.target.loc));
+    return {};
+}
+
+Result<void> lower_return(Lowerer& l, const ReturnStmt& s) {
+    l.gosub_return(s.loc);
+    return {};
+}
+
+Result<void> lower_on_goto(Lowerer& l, const OnGotoStmt& s) {
+    PASIC_TRY(Value v, l.expression(*s.selector));
+    if (v.type == Type::String) return make_error(s.selector->loc, "type mismatch");
+    PASIC_TRY(v, l.to_integer(std::move(v), s.selector->loc));
+    std::uint32_t after = l.new_label();
+    Instr sw(Op::Switch, s.loc);
+    sw.a = std::move(v);
+    sw.label = after;
+    std::vector<std::uint32_t> trampolines;
+    for (std::size_t i = 0; i < s.targets.size(); ++i) {
+        std::uint32_t target = l.label_ref(s.targets[i].name, s.targets[i].loc);
+        if (s.gosub) {
+            trampolines.push_back(l.new_label());
+            target = trampolines.back();
+        }
+        sw.cases.emplace_back(static_cast<std::int64_t>(i + 1), target);
+    }
+    l.emit(std::move(sw));
+    if (s.gosub) {
+        Function& fn = l.function();
+        for (std::size_t i = 0; i < s.targets.size(); ++i) {
+            l.place(trampolines[i]);
+            auto site = static_cast<std::int64_t>(fn.gosub_returns.size());
+            fn.gosub_returns.push_back(after);
+            Instr g(Op::Gosub, s.loc);
+            g.a = Value::of_int(site);
+            g.label = l.label_ref(s.targets[i].name, s.targets[i].loc);
+            l.emit(std::move(g));
+        }
+    }
+    l.place(after);
+    return {};
+}
+
+Result<void> lower_if(Lowerer& l, const IfStmt& s) {
+    std::uint32_t end = l.new_label();
+    for (std::size_t i = 0; i < s.branches.size(); ++i) {
+        const auto& branch = s.branches[i];
+        std::uint32_t next = l.new_label();
+        if (i > 0) l.remark();
+        PASIC_CHECK(l.branch_if(*branch.condition, false, next));
+        PASIC_CHECK(l.statements(branch.body));
+        l.jump(end);
+        l.place(next);
+    }
+    if (s.else_body) PASIC_CHECK(l.statements(*s.else_body));
+    l.place(end);
+    return {};
+}
+
+Result<void> lower_select(Lowerer& l, const SelectStmt& s) {
+    PASIC_TRY(Value sel, l.expression(*s.selector));
+    if (sel.type == Type::Bool) {
+        PASIC_TRY(sel, l.to_integer(std::move(sel), s.selector->loc));
+    }
+    if (sel.type != Type::String && sel.type != Type::Integer && sel.type != Type::Double) {
+        return make_error(s.selector->loc, "type mismatch");
+    }
+    sel = l.keep(std::move(sel), "select");
+    std::uint32_t end = l.new_label();
+    for (const auto& c : s.cases) {
+        std::uint32_t next = l.new_label();
+        if (!c.is_else) {
+            std::uint32_t body = l.new_label();
+            for (const auto& t : c.tests) {
+                l.remark();
+                PASIC_TRY(Value first, l.expression(*t.first));
+                switch (t.kind) {
+                    case CaseTest::Kind::Value:
+                    case CaseTest::Kind::Is: {
+                        BinaryOp op = t.kind == CaseTest::Kind::Is ? t.relation : BinaryOp::Eq;
+                        PASIC_TRY(Value c1, l.comparison(op, sel, std::move(first), t.first->loc));
+                        Instr j(Op::JumpIfTrue);
+                        j.a = std::move(c1);
+                        j.label = body;
+                        l.emit(std::move(j));
+                        break;
+                    }
+                    case CaseTest::Kind::Range: {
+                        std::uint32_t skip = l.new_label();
+                        PASIC_TRY(Value below, l.comparison(BinaryOp::Lt, sel, std::move(first), t.first->loc));
+                        Instr j1(Op::JumpIfTrue);
+                        j1.a = std::move(below);
+                        j1.label = skip;
+                        l.emit(std::move(j1));
+                        PASIC_TRY(Value last, l.expression(*t.last));
+                        PASIC_TRY(Value within, l.comparison(BinaryOp::Le, sel, std::move(last), t.last->loc));
+                        Instr j2(Op::JumpIfTrue);
+                        j2.a = std::move(within);
+                        j2.label = body;
+                        l.emit(std::move(j2));
+                        l.place(skip);
+                        break;
+                    }
+                }
+            }
+            l.jump(next);
+            l.place(body);
+        }
+        PASIC_CHECK(l.statements(c.body));
+        l.jump(end);
+        l.place(next);
+    }
+    l.place(end);
+    return {};
+}
+
+Result<void> lower_for(Lowerer& l, const ForStmt& s) {
+    PASIC_TRY(LValue counter_lv, l.lvalue(*s.counter));
+    if (!counter_lv.place.path.empty() || (counter_lv.type.type != Type::Integer && counter_lv.type.type != Type::Double)) {
+        return make_error(s.counter->loc, "FOR loop variable must be a numeric variable");
+    }
+    Value counter = counter_lv.place.base;
+    counter.type = counter_lv.type.type;
+    Type t = counter.type;
+
+    PASIC_TRY(Value start, l.expression_as(*s.start, t));
+    Instr init(Op::Assign);
+    init.result = counter;
+    init.a = std::move(start);
+    l.emit(std::move(init));
+
+    // The limit and step are evaluated once, before the loop.
+    PASIC_TRY(Value limit_v, l.expression_as(*s.end, t));
+    // Non-constant limits are copied: the body may change the variables
+    // they were computed from, but QuickBASIC uses the initial value.
+    Value limit = limit_v.is_constant() ? limit_v : Value{};
+    if (!limit_v.is_constant()) {
+        limit = l.hidden_variable(t, "for_limit");
+        Instr save(Op::Assign);
+        save.result = limit;
+        save.a = std::move(limit_v);
+        l.emit(std::move(save));
+    }
+
+    Value step = t == Type::Integer ? Value::of_int(1) : Value::of_double(1.0);
+    if (s.step) {
+        PASIC_TRY(Value step_v, l.expression_as(*s.step, t));
+        if (step_v.is_constant()) {
+            step = std::move(step_v);
+        } else {
+            step = l.hidden_variable(t, "for_step");
+            Instr save(Op::Assign);
+            save.result = step;
+            save.a = std::move(step_v);
+            l.emit(std::move(save));
+        }
+    }
+
+    std::uint32_t top = l.new_label();
+    std::uint32_t exit = l.new_label();
+    l.place(top);
+    l.remark();
+
+    auto exit_if = [&](Op cmp) {
+        Value c = l.emit_op(cmp, Type::Bool, counter, limit, s.loc);
+        Instr j(Op::JumpIfTrue);
+        j.a = std::move(c);
+        j.label = exit;
+        l.emit(std::move(j));
+    };
+    if (step.is_constant()) {
+        bool negative = step.kind == Value::Kind::Int ? step.int_value < 0 : step.double_value < 0;
+        exit_if(negative ? Op::CmpLt : Op::CmpGt);
+    } else {
+        std::uint32_t neg = l.new_label();
+        std::uint32_t body = l.new_label();
+        Value is_neg = l.emit_op(Op::CmpLt, Type::Bool, step, t == Type::Integer ? Value::of_int(0) : Value::of_double(0.0), s.loc);
+        Instr j(Op::JumpIfTrue);
+        j.a = std::move(is_neg);
+        j.label = neg;
+        l.emit(std::move(j));
+        exit_if(Op::CmpGt);
+        l.jump(body);
+        l.place(neg);
+        exit_if(Op::CmpLt);
+        l.place(body);
+    }
+
+    l.push_loop(Lowerer::LoopKind::For, exit);
+    Result<void> body_result = l.statements(s.body);
+    l.pop_loop();
+    PASIC_CHECK(body_result);
+
+    l.remark();
+    Value next = l.emit_op(Op::Add, t, counter, step, s.loc);
+    Instr inc(Op::Assign);
+    inc.result = counter;
+    inc.a = std::move(next);
+    l.emit(std::move(inc));
+    l.jump(top);
+    l.place(exit);
+    return {};
+}
+
+Result<void> lower_while(Lowerer& l, const WhileStmt& s) {
+    std::uint32_t top = l.new_label();
+    std::uint32_t exit = l.new_label();
+    l.place(top);
+    l.remark();
+    PASIC_CHECK(l.branch_if(*s.condition, false, exit));
+    PASIC_CHECK(l.statements(s.body));
+    l.jump(top);
+    l.place(exit);
+    return {};
+}
+
+Result<void> lower_do(Lowerer& l, const DoStmt& s) {
+    std::uint32_t top = l.new_label();
+    std::uint32_t exit = l.new_label();
+    l.place(top);
+    if (s.test == DoStmt::Test::PreWhile || s.test == DoStmt::Test::PreUntil) {
+        l.remark();
+        PASIC_CHECK(l.branch_if(*s.condition, s.test == DoStmt::Test::PreUntil, exit));
+    }
+    l.push_loop(Lowerer::LoopKind::Do, exit);
+    Result<void> body_result = l.statements(s.body);
+    l.pop_loop();
+    PASIC_CHECK(body_result);
+    if (s.test == DoStmt::Test::PostWhile || s.test == DoStmt::Test::PostUntil) {
+        l.remark();
+        PASIC_CHECK(l.branch_if(*s.condition, s.test == DoStmt::Test::PostWhile, top));
+    } else {
+        l.jump(top);
+    }
+    l.place(exit);
+    return {};
+}
+
+Result<void> lower_exit(Lowerer& l, const ExitStmt& s) {
+    if (s.kind == ExitStmt::Kind::Sub || s.kind == ExitStmt::Kind::Function) {
+        return l.exit_procedure(s.kind == ExitStmt::Kind::Function, s.loc);
+    }
+    std::optional<std::uint32_t> target =
+        l.loop_exit(s.kind == ExitStmt::Kind::For ? Lowerer::LoopKind::For : Lowerer::LoopKind::Do);
+    if (!target) {
+        return make_error(s.loc, s.kind == ExitStmt::Kind::For ? "EXIT FOR not within FOR" : "EXIT DO not within DO");
+    }
+    l.jump(*target);
+    return {};
+}
+
+// ------------------------------------------------------ declarations
+
+Result<void> lower_const(Lowerer& l, const ConstStmt& s) {
+    if (l.mode() == Lowerer::Mode::Handler) return {};  // defined by the module-level pass
+    for (const auto& def : s.defs) {
+        PASIC_TRY(Value v, l.expression(*def.value));
+        if (!v.is_constant()) {
+            return make_error(def.value->loc, "CONST value must be a constant expression");
+        }
+        PASIC_CHECK(l.define_constant(def.name, def.suffix, std::move(v), s.loc));
+    }
+    return {};
+}
+
+Result<void> lower_dim(Lowerer& l, const DimStmt& s) { return l.declare(s); }
+Result<void> lower_scope(Lowerer& l, const ScopeStmt& s) { return l.declare_shared(s); }
+
+Result<void> lower_procedure_def(Lowerer& l, const ProcedureStmt& s) {
+    if (l.mode() == Lowerer::Mode::Procedure) return make_error(s.loc, "SUB and FUNCTION definitions cannot be nested");
+    return {};  // lowered as its own function
+}
+
+// ------------------------------------------------------ DATA and READ
+
+Result<void> lower_read(Lowerer& l, const ReadStmt& s) {
+    for (const auto& t : s.targets) {
+        PASIC_TRY(LValue lv, l.lvalue(*t));
+        if (lv.type.type == Type::Record) return make_error(t->loc, "type mismatch");
+        Value v = lv.type.type == Type::String ? l.emit_call(RuntimeFn::ReadString, Type::String, {}, t->loc)
+                                               : l.emit_call(RuntimeFn::ReadNumber, Type::Double, {}, t->loc);
+        PASIC_CHECK(l.store(lv, std::move(v), t->loc));
+    }
+    return {};
+}
+
+Result<void> lower_restore(Lowerer& l, const RestoreStmt& s) {
+    std::int64_t index = 0;
+    if (s.target) {
+        PASIC_TRY(index, l.data_index(*s.target));
+    }
+    l.emit_call_void(RuntimeFn::Restore, {Value::of_int(index)}, s.loc);
+    return {};
+}
+
+// ------------------------------------------------------- miscellaneous
+
+Result<void> lower_swap(Lowerer& l, const SwapStmt& s) {
+    PASIC_TRY(LValue a, l.lvalue(*s.first));
+    PASIC_TRY(LValue b, l.lvalue(*s.second));
+    if (a.type.type != b.type.type || a.type.record != b.type.record) return make_error(s.loc, "type mismatch");
+    Value va = l.keep(l.load(a, s.loc), "swap");
+    Value vb = l.load(b, s.loc);
+    // Places are single-use; evaluate the targets again for the stores.
+    PASIC_TRY(LValue a2, l.lvalue(*s.first));
+    PASIC_CHECK(l.store(a2, std::move(vb), s.loc));
+    PASIC_TRY(LValue b2, l.lvalue(*s.second));
+    return l.store(b2, std::move(va), s.loc);
+}
+
+Result<void> lower_on_error(Lowerer& l, const OnErrorStmt& s) { return l.on_error(s); }
+Result<void> lower_resume(Lowerer& l, const ResumeStmt& s) { return l.resume(s); }
+
+Result<void> lower_error(Lowerer& l, const ErrorStmt& s) {
+    PASIC_TRY(Value code, optional_int(l, s.code, 0));
+    l.emit_call_void(RuntimeFn::Raise, {std::move(code)}, s.loc);
+    return {};
+}
+
+Result<void> lower_randomize(Lowerer& l, const RandomizeStmt& s) {
+    Value seed;
+    if (s.seed) {
+        PASIC_TRY(seed, l.expression_as(*s.seed, Type::Double));
+    } else {
+        seed = l.emit_call(RuntimeFn::Timer, Type::Double, {}, s.loc);
+    }
+    l.emit_call_void(RuntimeFn::Randomize, {std::move(seed)}, s.loc);
+    return {};
+}
+
+// --------------------------------------------------------------- files
+
+Result<void> lower_open(Lowerer& l, const OpenStmt& s) {
+    PASIC_TRY(Value path, l.expression(*s.path));
+    if (path.type != Type::String) return make_error(s.path->loc, "type mismatch");
+    PASIC_TRY(Value number, l.channel(*s.number));
+    PASIC_TRY(Value reclen, optional_int(l, s.record_length, -1));
+    l.emit_call_void(RuntimeFn::Open,
+                     {std::move(path), Value::of_int(static_cast<std::int64_t>(s.mode)), std::move(number), std::move(reclen)},
+                     s.loc);
+    return {};
+}
+
+Result<void> lower_close(Lowerer& l, const CloseStmt& s) {
+    if (s.numbers.empty()) {
+        l.emit_call_void(RuntimeFn::Close, {Value::of_int(0)}, s.loc);
+        return {};
+    }
+    for (const auto& n : s.numbers) {
+        PASIC_TRY(Value number, l.channel(*n));
+        l.emit_call_void(RuntimeFn::Close, {std::move(number)}, s.loc);
+    }
+    return {};
+}
+
+Result<void> lower_field(Lowerer& l, const FieldStmt& s) {
+    PASIC_TRY(Value number, l.channel(*s.number));
+    number = l.keep(std::move(number), "file");
+    Value offset = Value::of_int(0);
+    for (const auto& [width_e, var_e] : s.fields) {
+        PASIC_TRY(Value width, optional_int(l, width_e, 0));
+        PASIC_TRY(LValue var, l.lvalue(*var_e));
+        if (var.type.type != Type::String || var.type.length || !var.place.path.empty()) {
+            return make_error(var_e->loc, "FIELD needs plain string variables");
+        }
+        Value w = l.keep(std::move(width), "width");
+        Value off = l.keep(offset, "offset");
+        std::vector<Arg> args{Arg{number, {}}, Arg{off, {}}, Arg{w, {}}, Arg{{}, var.place}};
+        l.emit_call_args(RuntimeFn::Field, std::move(args), s.loc);
+        if (off.kind == Value::Kind::Int && w.kind == Value::Kind::Int) {
+            offset = Value::of_int(off.int_value + w.int_value);
+        } else {
+            offset = l.emit_op(Op::Add, Type::Integer, off, w, s.loc);
+        }
+    }
+    return {};
+}
+
+Result<void> lower_record_io(Lowerer& l, const RecordIoStmt& s) {
+    PASIC_TRY(Value number, l.channel(*s.number));
+    PASIC_TRY(Value record, optional_int(l, s.record, -1));
+    l.emit_call_void(s.put ? RuntimeFn::Put : RuntimeFn::Get, {std::move(number), std::move(record)}, s.loc);
+    return {};
+}
+
+Result<void> lower_lset(Lowerer& l, const LsetStmt& s) {
+    PASIC_TRY(Value v, l.expression(*s.value));
+    if (v.type != Type::String) return make_error(s.value->loc, "type mismatch");
+    PASIC_TRY(LValue target, l.lvalue(*s.target));
+    if (target.type.type != Type::String) return make_error(s.target->loc, "LSET and RSET need a string variable");
+    std::vector<Arg> args{Arg{{}, target.place}, Arg{std::move(v), {}}};
+    l.emit_call_args(s.right ? RuntimeFn::Rset : RuntimeFn::Lset, std::move(args), s.loc);
+    return {};
+}
+
+// -------------------------------------------------------- command statements
+
+Result<void> lower_command(Lowerer& l, const CommandStmt& s) {
+    const std::string& kw = s.keyword;
+    auto arg = [&](std::size_t i, std::int64_t fallback) -> Result<Value> {
+        if (i >= s.args.size()) return Value::of_int(fallback);
+        return optional_int(l, s.args[i], fallback);
+    };
+    auto at_most = [&](std::size_t n) -> Result<void> {
+        if (s.args.size() > n) return make_error(s.loc, std::format("too many arguments for {}", kw));
+        return {};
+    };
+    if (kw == "KILL") {
+        if (s.args.size() != 1 || !s.args[0]) return make_error(s.loc, "KILL expects a file name");
+        PASIC_TRY(Value path, l.expression(*s.args[0]));
+        if (path.type != Type::String) return make_error(s.args[0]->loc, "type mismatch");
+        l.emit_call_void(RuntimeFn::Kill, {std::move(path)}, s.loc);
+        return {};
+    }
+    PASIC_CHECK(l.require_console(s.loc, kw));
+    if (kw == "CLS") {
+        PASIC_CHECK(at_most(1));
+        PASIC_TRY(Value mode, arg(0, -1));
+        l.emit_call_void(RuntimeFn::Cls, {std::move(mode)}, s.loc);
+    } else if (kw == "LOCATE") {
+        PASIC_CHECK(at_most(5));
+        PASIC_TRY(Value row, arg(0, -1));
+        PASIC_TRY(Value col, arg(1, -1));
+        PASIC_TRY(Value cursor, arg(2, -1));
+        PASIC_CHECK(arg(3, -1));  // cursor shape: accepted, ignored
+        PASIC_CHECK(arg(4, -1));
+        l.emit_call_void(RuntimeFn::Locate, {std::move(row), std::move(col), std::move(cursor)}, s.loc);
+    } else if (kw == "COLOR") {
+        PASIC_CHECK(at_most(3));
+        PASIC_TRY(Value fg, arg(0, -1));
+        PASIC_TRY(Value bg, arg(1, -1));
+        PASIC_CHECK(arg(2, -1));  // border: no effect on a terminal
+        l.emit_call_void(RuntimeFn::Color, {std::move(fg), std::move(bg)}, s.loc);
+    } else if (kw == "WIDTH") {
+        PASIC_CHECK(at_most(2));
+        PASIC_TRY(Value cols, arg(0, -1));
+        PASIC_TRY(Value rows, arg(1, -1));
+        l.emit_call_void(RuntimeFn::Width, {std::move(cols), std::move(rows)}, s.loc);
+    } else if (kw == "SCREEN") {
+        PASIC_CHECK(at_most(4));
+        PASIC_TRY(Value mode, arg(0, 0));
+        l.emit_call_void(RuntimeFn::Screen, {std::move(mode)}, s.loc);
+    } else if (kw == "BEEP") {
+        PASIC_CHECK(at_most(0));
+        l.emit_call_void(RuntimeFn::Beep, {}, s.loc);
+    } else if (kw == "VIEW PRINT") {
+        PASIC_TRY(Value top, arg(0, 0));
+        PASIC_TRY(Value bottom, arg(1, 0));
+        l.emit_call_void(RuntimeFn::ViewPrint, {std::move(top), std::move(bottom)}, s.loc);
+    } else if (kw == "POKE") {
+        if (s.args.size() != 2 || !s.args[0] || !s.args[1]) return make_error(s.loc, "POKE expects an address and a value");
+        PASIC_TRY(Value addr, arg(0, 0));
+        PASIC_TRY(Value value, arg(1, 0));
+        l.emit_call_void(RuntimeFn::Poke, {std::move(addr), std::move(value)}, s.loc);
+    } else if (kw == "PLAY") {
+        if (s.args.size() != 1 || !s.args[0]) return make_error(s.loc, "PLAY expects a music string");
+        PASIC_TRY(Value music, l.expression(*s.args[0]));
+        if (music.type != Type::String) return make_error(s.args[0]->loc, "type mismatch");
+        l.emit_call_void(RuntimeFn::Play, {std::move(music)}, s.loc);
+    } else if (kw == "SOUND") {
+        if (s.args.size() != 2 || !s.args[0] || !s.args[1]) {
+            return make_error(s.loc, "SOUND expects a frequency and a duration");
+        }
+        PASIC_TRY(Value freq, l.expression_as(*s.args[0], Type::Double));
+        PASIC_TRY(Value ticks, l.expression_as(*s.args[1], Type::Double));
+        l.emit_call_void(RuntimeFn::Sound, {std::move(freq), std::move(ticks)}, s.loc);
+    } else if (kw == "DEF SEG") {
+        PASIC_TRY(Value seg, arg(0, -1));
+        l.emit_call_void(RuntimeFn::DefSeg, {std::move(seg)}, s.loc);
+    } else {
+        return make_error(s.loc, std::format("{} is not supported by the compiler yet", kw));
+    }
+    return {};
+}
+
+}  // namespace
+
+void register_core_lowerings(Lowerer& l) {
+    add_nothing<RemStmt>(l);
+    add_nothing<DataStmt>(l);
+    add_nothing<DeclareStmt>(l);
+    add_nothing<DefTypeStmt>(l);
+    add_nothing<OptionBaseStmt>(l);
+    add_nothing<TypeStmt>(l);
+    add<LabelStmt>(l, lower_label);
+    add<AssignStmt>(l, lower_assign);
+    add<CallStmt>(l, lower_call);
+    add<PrintStmt>(l, lower_print);
+    add<WriteStmt>(l, lower_write);
+    add<InputStmt>(l, lower_input);
+    add<EndStmt>(l, lower_end);
+    add<GotoStmt>(l, lower_goto);
+    add<ReturnStmt>(l, lower_return);
+    add<OnGotoStmt>(l, lower_on_goto);
+    add<IfStmt>(l, lower_if);
+    add<SelectStmt>(l, lower_select);
+    add<ForStmt>(l, lower_for);
+    add<WhileStmt>(l, lower_while);
+    add<DoStmt>(l, lower_do);
+    add<ExitStmt>(l, lower_exit);
+    add<ConstStmt>(l, lower_const);
+    add<DimStmt>(l, lower_dim);
+    add<ScopeStmt>(l, lower_scope);
+    add<ProcedureStmt>(l, lower_procedure_def);
+    add<ReadStmt>(l, lower_read);
+    add<RestoreStmt>(l, lower_restore);
+    add<SwapStmt>(l, lower_swap);
+    add<OnErrorStmt>(l, lower_on_error);
+    add<ResumeStmt>(l, lower_resume);
+    add<ErrorStmt>(l, lower_error);
+    add<RandomizeStmt>(l, lower_randomize);
+    add<OpenStmt>(l, lower_open);
+    add<CloseStmt>(l, lower_close);
+    add<FieldStmt>(l, lower_field);
+    add<RecordIoStmt>(l, lower_record_io);
+    add<LsetStmt>(l, lower_lset);
+    add<CommandStmt>(l, lower_command);
+}
+
+}  // namespace pasic::ir

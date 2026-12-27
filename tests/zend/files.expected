@@ -1,0 +1,7 @@
+line one|a,b| 2  3  4 -1 
+appended-1 
+[ab  ] 2.5  12  33 
+[   r]
+error 53 
+end
+exit: 0

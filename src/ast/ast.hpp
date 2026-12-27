@@ -70,6 +70,15 @@ struct PhpNameExpr : Expression {
     void print(std::string& out) const override;
 };
 
+// Record field access on an array element: `a(1).Title`. (`rec.Title` on a
+// plain variable lexes as one dotted name; semantic analysis splits it.)
+struct MemberExpr : Expression {
+    ExprPtr base;
+    std::string_view field;
+    Suffix suffix = Suffix::None;
+    void print(std::string& out) const override;
+};
+
 // Kept as a node because a parenthesized variable argument is passed by
 // value rather than by reference (DESIGN.md section 7).
 struct ParenExpr : Expression {
@@ -170,17 +179,21 @@ struct PrintItem {
 };
 
 struct PrintStmt : Statement {
+    ExprPtr file;          // PRINT #n, ... (null for the screen)
+    bool printer = false;  // LPRINT
     ExprPtr using_format;  // PRINT USING fmt$; ...
     std::vector<PrintItem> items;
     void print(Printer& p) const override;
 };
 
 struct WriteStmt : Statement {
+    ExprPtr file;  // WRITE #n, ...
     ExprList values;
     void print(Printer& p) const override;
 };
 
 struct InputStmt : Statement {
+    ExprPtr file;                      // INPUT #n, ... / LINE INPUT #n, ...
     bool line_input = false;           // LINE INPUT
     bool keep_cursor = false;          // INPUT; (no newline after entry)
     std::optional<std::string_view> prompt;
@@ -301,6 +314,26 @@ struct ConstStmt : Statement {
     void print(Printer& p) const override;
 };
 
+// `AS INTEGER`, `AS STRING * 20`, `AS AccountType`.
+struct TypeRef {
+    std::string_view name;
+    std::int64_t string_length = 0;  // for STRING * n
+    SourceLocation loc;
+};
+
+struct TypeField {
+    std::string_view name;
+    TypeRef type;
+    SourceLocation loc;
+};
+
+// TYPE name ... END TYPE
+struct TypeStmt : Statement {
+    std::string_view name;
+    std::vector<TypeField> fields;
+    void print(Printer& p) const override;
+};
+
 struct DimBound {
     ExprPtr lower;  // may be null (OPTION BASE applies)
     ExprPtr upper;
@@ -311,9 +344,11 @@ struct DimVar {
     Suffix suffix = Suffix::None;
     bool is_array = false;
     std::vector<DimBound> bounds;
+    std::optional<TypeRef> as_type;
 };
 
 struct DimStmt : Statement {
+    bool redim = false;
     bool shared = false;
     std::vector<DimVar> vars;
     void print(Printer& p) const override;
@@ -347,6 +382,7 @@ struct Param {
     std::string_view name;
     Suffix suffix = Suffix::None;
     bool is_array = false;
+    std::optional<TypeRef> as_type;
 };
 
 struct DeclareStmt : Statement {
@@ -396,6 +432,53 @@ struct RandomizeStmt : Statement {
 
 struct LoadStmt : Statement {
     std::string_view path;
+    void print(Printer& p) const override;
+};
+
+// OPEN path FOR mode AS [#]n [LEN = reclen]
+struct OpenStmt : Statement {
+    enum class Mode { Input, Output, Append, Random, Binary } mode = Mode::Random;
+    ExprPtr path;
+    ExprPtr number;
+    ExprPtr record_length;  // may be null
+    void print(Printer& p) const override;
+};
+
+// CLOSE [[#]n, ...]
+struct CloseStmt : Statement {
+    ExprList numbers;  // empty: all files
+    void print(Printer& p) const override;
+};
+
+// FIELD [#]n, width AS var$, ...
+struct FieldStmt : Statement {
+    ExprPtr number;
+    std::vector<std::pair<ExprPtr, ExprPtr>> fields;  // width, string variable
+    void print(Printer& p) const override;
+};
+
+// GET [#]n [, record] / PUT [#]n [, record]
+struct RecordIoStmt : Statement {
+    bool put = false;
+    ExprPtr number;
+    ExprPtr record;  // may be null: next record
+    void print(Printer& p) const override;
+};
+
+// LSET var$ = value / RSET var$ = value
+struct LsetStmt : Statement {
+    bool right = false;
+    ExprPtr target;
+    ExprPtr value;
+    void print(Printer& p) const override;
+};
+
+// Statements that take a list of optional numeric or string arguments and
+// map directly to a runtime operation: CLS, LOCATE, COLOR, WIDTH, SCREEN,
+// BEEP, VIEW PRINT, POKE, DEF SEG, KILL. Omitted arguments are null.
+struct CommandStmt : Statement {
+    std::string keyword;  // upper case, e.g. "LOCATE", "VIEW PRINT", "DEF SEG"
+    ExprList args;
     void print(Printer& p) const override;
 };
 

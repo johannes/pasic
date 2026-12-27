@@ -1,17 +1,33 @@
 // IR -> Zend opcodes (DESIGN.md section 3.4), targeting PHP 8.4.
 //
-// The op_array is built the way zend_compile() builds one for a PHP file:
-// operands use the pre-pass_two encoding (temporary numbers, literal
-// indexes, absolute jump targets), and pass_two() then relocates operands,
-// installs VM handlers, and computes live ranges.
+// Op arrays are built the way zend_compile() builds them: operands use the
+// pre-pass_two encoding (temporary numbers, literal indexes, absolute jump
+// targets), and pass_two() then relocates operands, installs VM handlers,
+// and computes live ranges.
+//
+// Mapping:
+//  - module-level code -> the file's op_array; SUBs, FUNCTIONs, and the
+//    ON ERROR handler -> user functions "pasic\p<hash>\<name>" in the
+//    function table, called with INIT_FCALL_BY_NAME, all arguments by
+//    reference;
+//  - module-level variables -> PHP globals bound with BIND_GLOBAL;
+//  - arrays and records -> PHP arrays, element access with FETCH_DIM_*;
+//  - GOSUB -> a return-site stack in a hidden local array, RETURN pops it
+//    and dispatches with SWITCH_LONG;
+//  - ON ERROR -> functions that trap errors run inside try/catch; the catch
+//    block asks the runtime (error_trap) to run the handler and resumes at
+//    the failing statement (or the next) through SWITCH_LONG on a statement
+//    marker variable.
 //
 // TODO(compat): opcode-level details are PHP-version specific; this file is
 // the compatibility layer to split when supporting more than PHP 8.4.
 
 #include "zend/zend_backend.hpp"
 
+#include <algorithm>
 #include <cstring>
 #include <format>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -28,38 +44,116 @@ using ir::Instr;
 using ir::Op;
 using ir::Value;
 
-std::string_view runtime_function_name(ir::RuntimeFn fn) {
+std::string runtime_function_name(ir::RuntimeFn fn) {
     switch (fn) {
-        case ir::RuntimeFn::PrintString: return "pasic\\runtime\\print_string";
-        case ir::RuntimeFn::PrintInteger: return "pasic\\runtime\\print_integer";
-        case ir::RuntimeFn::PrintDouble: return "pasic\\runtime\\print_double";
-        case ir::RuntimeFn::PrintZone: return "pasic\\runtime\\print_zone";
-        case ir::RuntimeFn::PrintNewline: return "pasic\\runtime\\print_newline";
-        case ir::RuntimeFn::CInt: return "pasic\\runtime\\cint";
-        case ir::RuntimeFn::IntDiv: return "intdiv";  // PHP built-ins with matching semantics
+        // PHP built-ins with matching semantics
+        case ir::RuntimeFn::IntDiv: return "intdiv";
         case ir::RuntimeFn::StrCmp: return "strcmp";
+        default: return "pasic\\runtime\\" + std::string(ir::runtime_fn_name(fn));
     }
-    return "";
 }
 
 namespace {
 
+zend_string* intern(std::string_view s) { return zend_new_interned_string(zend_string_init(s.data(), s.size(), 0)); }
+
+std::string lower(std::string_view s) {
+    std::string r(s);
+    for (char& c : r) {
+        if (c >= 'A' && c <= 'Z') c = static_cast<char>(c + 32);
+    }
+    return r;
+}
+
+struct Names {
+    std::vector<std::string> procedures;  // lower-case function names
+    std::string handler;
+};
+
+// The PHP global holding STATIC variable `var` of the procedure whose
+// function is `function_name`; not a valid PASIC name, so programs and
+// PHP code using PASIC names cannot collide with it.
+std::string static_global_name(std::string_view function_name, std::string_view var) {
+    return std::format("{}\\{}", function_name, var);
+}
+
 class Emitter {
 public:
-    Emitter(zend_op_array* op_array, const ir::Function& fn) : op_(op_array), fn_(fn) {
+    Emitter(zend_op_array* op_array, const ir::Function& fn, const ir::Module& module, const Names& names)
+        : op_(op_array), fn_(fn), module_(module), names_(names) {
         temp_kind_.assign(fn.temp_count, IS_TMP_VAR);
         next_temp_ = fn.temp_count;
         label_pos_.assign(fn.label_count, UINT32_MAX);
+        next_label_ = fn.label_count;
+        for (std::uint32_t i = 0; i < fn.vars.size(); ++i) cv_names_.push_back(fn.vars[i].name);
     }
+
+    // Extra globals main must initialize (used only by procedures).
+    void set_extra_globals(std::vector<ir::Variable> extra) { extra_globals_ = std::move(extra); }
+    // Name prefix of this procedure's STATIC variables (its function name).
+    void set_static_prefix(std::string prefix) { static_prefix_ = std::move(prefix); }
 
     // Returns an error message for internal inconsistencies.
     std::string run() {
-        declare_variables();
-        initialize_variables();
+        bool is_main = fn_.kind == ir::Function::Kind::Main;
+        // Parameters
+        for (std::uint32_t i = 0; i < fn_.params.size(); ++i) {
+            zend_op* o = new_op(ZEND_RECV, fn_.loc);
+            o->result_type = IS_CV;
+            o->result.var = EX_NUM_TO_VAR(i);
+            o->op1.num = i + 1;
+            o->op2.num = MAY_BE_ANY;
+        }
+        std::uint32_t extra_base = static_cast<std::uint32_t>(cv_names_.size());
+        for (const auto& v : extra_globals_) cv_names_.push_back(v.name);
+        // Globals
+        for (std::uint32_t i = 0; i < cv_names_.size(); ++i) {
+            bool is_static = i < fn_.vars.size() && fn_.vars[i].is_static;
+            bool global = i < fn_.vars.size() ? fn_.vars[i].global || is_static : true;
+            if (!global) continue;
+            zend_op* o = new_op(ZEND_BIND_GLOBAL, fn_.loc);
+            o->op1_type = IS_CV;
+            o->op1.var = EX_NUM_TO_VAR(i);
+            o->op2_type = IS_CONST;
+            o->op2.constant = string_literal(is_static ? static_global_name(static_prefix_, cv_names_[i]) : cv_names_[i]);
+            o->extended_value = cache_slot();
+        }
+        // Initial values (QuickBASIC variables start as 0 or "").
+        for (std::uint32_t i = 0; i < fn_.vars.size(); ++i) {
+            const ir::Variable& v = fn_.vars[i];
+            if (v.hidden || i < fn_.params.size()) continue;
+            if ((v.global || v.is_static) && !is_main) continue;
+            if (fn_.kind == ir::Function::Kind::Handler) continue;
+            initialize(i, v.type);
+        }
+        for (std::uint32_t k = 0; k < extra_globals_.size(); ++k) initialize(extra_base + k, extra_globals_[k].type);
+        if (is_main) {
+            call_named("pasic\\runtime\\program_init",
+                       {Value::of_string(names_.handler), Value::of_string(module_.data)}, Value::none(), fn_.loc);
+        }
+        if (!fn_.gosub_returns.empty()) {
+            gosub_var_ = add_cv(".gosub");
+            zval empty;
+            ZVAL_EMPTY_ARRAY(&empty);
+            zend_op* o = new_op(ZEND_ASSIGN, fn_.loc);
+            o->op1_type = IS_CV;
+            o->op1.var = EX_NUM_TO_VAR(gosub_var_);
+            o->op2_type = IS_CONST;
+            o->op2.constant = add_literal(&empty);
+        }
+        std::uint32_t try_op = 0;
+        if (fn_.traps_errors) {
+            stmt_var_ = add_cv(".stmt");
+            assign_cv(stmt_var_, Value::of_int(-1), fn_.loc);
+            try_op = op_->last;
+        }
+
         for (const Instr& in : fn_.code) {
             std::string err = instr(in);
             if (!err.empty()) return err;
         }
+        if (fn_.traps_errors) emit_catch(try_op);
+
         for (const auto& [opline, label] : fixups_) {
             if (label_pos_[label] == UINT32_MAX) return std::format("unplaced label L{}", label);
             zend_op* o = &op_->opcodes[opline];
@@ -69,6 +163,19 @@ public:
                 o->op2.opline_num = label_pos_[label];
             }
         }
+        for (const auto& sw : switches_) {
+            zend_op* o = &op_->opcodes[sw.opline];
+            zval* table = &op_->literals[o->op2.constant];
+            for (const auto& [key, label] : sw.cases) {
+                if (label_pos_[label] == UINT32_MAX) return std::format("unplaced label L{}", label);
+                zval target;
+                ZVAL_LONG(&target, label_pos_[label]);
+                zend_hash_index_update(Z_ARRVAL_P(table), key, &target);
+            }
+            if (label_pos_[sw.default_label] == UINT32_MAX) return std::format("unplaced label L{}", sw.default_label);
+            o->extended_value = label_pos_[sw.default_label];
+        }
+        declare_variables();
         op_->T = next_temp_;
         return {};
     }
@@ -76,6 +183,30 @@ public:
     std::uint32_t capacity() const { return capacity_; }
 
 private:
+    struct SwitchFixup {
+        std::uint32_t opline;
+        std::vector<std::pair<std::int64_t, std::uint32_t>> cases;
+        std::uint32_t default_label;
+    };
+
+    std::uint32_t add_cv(std::string name) {
+        cv_names_.push_back(std::move(name));
+        return static_cast<std::uint32_t>(cv_names_.size() - 1);
+    }
+
+    std::uint32_t new_label() {
+        label_pos_.push_back(UINT32_MAX);
+        return next_label_++;
+    }
+
+    void place(std::uint32_t label) { label_pos_[label] = op_->last; }
+
+    std::uint32_t cache_slot() {
+        std::uint32_t slot = op_->cache_size;
+        op_->cache_size += sizeof(void*);
+        return slot;
+    }
+
     zend_op* new_op(std::uint8_t opcode, SourceLocation loc) {
         if (op_->last >= capacity_) {
             capacity_ = capacity_ ? capacity_ * 2 : 64;
@@ -84,7 +215,7 @@ private:
         zend_op* o = &op_->opcodes[op_->last++];
         std::memset(o, 0, sizeof *o);  // all operand types IS_UNUSED
         o->opcode = opcode;
-        o->lineno = loc.line ? loc.line : 1;
+        o->lineno = loc.line ? loc.line : (fn_.loc.line ? fn_.loc.line : 1);
         return o;
     }
 
@@ -98,7 +229,7 @@ private:
 
     std::uint32_t string_literal(std::string_view s) {
         zval zv;
-        ZVAL_STR(&zv, zend_new_interned_string(zend_string_init(s.data(), s.size(), 0)));
+        ZVAL_STR(&zv, intern(s));
         return add_literal(&zv);
     }
 
@@ -137,15 +268,38 @@ private:
         o->result.var = v.index;
     }
 
+    Value fresh_temp(std::uint8_t kind, ir::Type type = ir::Type::Integer) {
+        std::uint32_t t = next_temp_++;
+        temp_kind_.push_back(kind);
+        return Value::temp(t, type);
+    }
+
     // Loads a constant into a fresh TMP, for opcodes without CONST handlers.
     Value materialize(const Value& v, SourceLocation loc) {
-        std::uint32_t t = next_temp_++;
-        temp_kind_.push_back(IS_TMP_VAR);
+        Value t = fresh_temp(IS_TMP_VAR, v.type);
         zend_op* o = new_op(ZEND_QM_ASSIGN, loc);
         set_operand(o->op1, o->op1_type, v);
         o->result_type = IS_TMP_VAR;
-        o->result.var = t;
-        return Value::temp(t, v.type);
+        o->result.var = t.index;
+        return t;
+    }
+
+    void initialize(std::uint32_t cv, ir::Type type) {
+        Value init;
+        switch (type) {
+            case ir::Type::String: init = Value::of_string(""); break;
+            case ir::Type::Integer: init = Value::of_int(0); break;
+            case ir::Type::Double: init = Value::of_double(0.0); break;
+            default: return;  // arrays and records: allocated by DIM code
+        }
+        assign_cv(cv, init, fn_.loc);
+    }
+
+    void assign_cv(std::uint32_t cv, const Value& v, SourceLocation loc) {
+        zend_op* o = new_op(ZEND_ASSIGN, loc);
+        o->op1_type = IS_CV;
+        o->op1.var = EX_NUM_TO_VAR(cv);
+        set_operand(o->op2, o->op2_type, v);
     }
 
     void binary(std::uint8_t opcode, const Instr& in, const Value& a, const Value& b) {
@@ -158,72 +312,177 @@ private:
     }
 
     void declare_variables() {
-        op_->last_var = static_cast<int>(fn_.vars.size());
-        if (fn_.vars.empty()) return;
-        op_->vars = static_cast<zend_string**>(emalloc(fn_.vars.size() * sizeof(zend_string*)));
-        for (std::size_t i = 0; i < fn_.vars.size(); ++i) {
-            const std::string& name = fn_.vars[i].name;
-            op_->vars[i] = zend_new_interned_string(zend_string_init(name.data(), name.size(), 0));
-        }
+        op_->last_var = static_cast<int>(cv_names_.size());
+        if (cv_names_.empty()) return;
+        op_->vars = static_cast<zend_string**>(emalloc(cv_names_.size() * sizeof(zend_string*)));
+        for (std::size_t i = 0; i < cv_names_.size(); ++i) op_->vars[i] = intern(cv_names_[i]);
     }
 
-    // QuickBASIC variables start as 0 or "", never undefined.
-    void initialize_variables() {
-        for (std::uint32_t i = 0; i < fn_.vars.size(); ++i) {
-            const ir::Variable& var = fn_.vars[i];
-            if (var.hidden) continue;
-            Value init = var.type == ir::Type::String    ? Value::of_string("")
-                         : var.type == ir::Type::Integer ? Value::of_int(0)
-                                                         : Value::of_double(0.0);
-            zend_op* o = new_op(ZEND_ASSIGN, {1, 1});
-            set_operand(o->op1, o->op1_type, Value::var(i, var.type));
-            set_operand(o->op2, o->op2_type, init);
+    // FETCH_DIM_W chain over all of `place`'s path; returns the VAR.
+    Value fetch_for_write(const ir::Place& place, std::size_t count, SourceLocation loc) {
+        Value cur = place.base;
+        for (std::size_t i = 0; i < count; ++i) {
+            Value next = fresh_temp(IS_VAR);
+            zend_op* o = new_op(ZEND_FETCH_DIM_W, loc);
+            set_operand(o->op1, o->op1_type, cur);
+            set_operand(o->op2, o->op2_type, place.path[i]);
+            o->result_type = IS_VAR;
+            o->result.var = next.index;
+            cur = next;
         }
+        return cur;
     }
 
-    std::string call(const Instr& in) {
-        std::string_view name = runtime_function_name(in.fn);
-        zend_string* lcname = zend_new_interned_string(zend_string_init(name.data(), name.size(), 0));
+    void send(const ir::Arg& arg, std::uint32_t num, SourceLocation loc) {
+        if (arg.ref) {
+            Value v = fetch_for_write(*arg.ref, arg.ref->path.size(), loc);
+            zend_op* o = new_op(ZEND_SEND_REF, loc);
+            set_operand(o->op1, o->op1_type, v);
+            o->op2.num = num;
+            o->result.var = EX_NUM_TO_VAR(num - 1);
+            return;
+        }
+        const Value& v = arg.value;
+        bool by_var = v.kind == Value::Kind::Var || (v.kind == Value::Kind::Temp && temp_kind_[v.index] == IS_VAR);
+        zend_op* o = new_op(by_var ? ZEND_SEND_VAR : ZEND_SEND_VAL, loc);
+        set_operand(o->op1, o->op1_type, v);
+        o->op2.num = num;
+        o->result.var = EX_NUM_TO_VAR(num - 1);
+    }
+
+    // Call of an internal (runtime or PHP) function known at compile time.
+    std::string call_known(std::string_view name, const std::vector<ir::Arg>& args, const Value& result,
+                           SourceLocation loc) {
+        zend_string* lcname = intern(name);
         auto* fbc = static_cast<zend_function*>(zend_hash_find_ptr(CG(function_table), lcname));
         if (!fbc) return std::format("runtime function {} is not available", name);
-        auto argc = static_cast<std::uint32_t>(in.args.size());
+        auto argc = static_cast<std::uint32_t>(args.size());
 
-        zend_op* init = new_op(ZEND_INIT_FCALL, in.loc);
+        zend_op* init = new_op(ZEND_INIT_FCALL, loc);
         init->extended_value = argc;
         init->op1.num = zend_vm_calc_used_stack(argc, fbc);
         init->op2_type = IS_CONST;
         zval zv;
         ZVAL_STR(&zv, lcname);
         init->op2.constant = add_literal(&zv);
-        init->result.num = op_->cache_size;
-        op_->cache_size += sizeof(void*);
+        init->result.num = cache_slot();
         zend_op init_copy = *init;  // new_op may reallocate the opcode array
 
-        for (std::uint32_t i = 0; i < argc; ++i) {
-            const Value& arg = in.args[i];
-            bool by_var = arg.kind == Value::Kind::Var ||
-                          (arg.kind == Value::Kind::Temp && temp_kind_[arg.index] == IS_VAR);
-            zend_op* send = new_op(by_var ? ZEND_SEND_VAR : ZEND_SEND_VAL, in.loc);
-            set_operand(send->op1, send->op1_type, arg);
-            send->op2.opline_num = i + 1;
-            send->result.var = EX_NUM_TO_VAR(i);
-        }
+        for (std::uint32_t i = 0; i < argc; ++i) send(args[i], i + 1, loc);
 
-        zend_op* do_call = new_op(zend_get_call_op(&init_copy, fbc), in.loc);
-        if (!in.result.is_none()) set_result(do_call, in.result, IS_VAR);
+        zend_op* do_call = new_op(zend_get_call_op(&init_copy, fbc), loc);
+        if (!result.is_none()) set_result(do_call, result, IS_VAR);
         return {};
     }
 
-    void jump(const Instr& in, std::uint8_t opcode) {
-        zend_op* o = new_op(opcode, in.loc);
-        if (opcode != ZEND_JMP) set_operand(o->op1, o->op1_type, in.a);
-        fixups_.emplace_back(op_->last - 1, in.label);
+    void call_named(std::string_view name, std::vector<Value> values, const Value& result, SourceLocation loc) {
+        std::vector<ir::Arg> args;
+        for (auto& v : values) args.push_back(ir::Arg{std::move(v), std::nullopt});
+        std::string err = call_known(name, args, result, loc);
+        if (!err.empty() && error_.empty()) error_ = err;
+    }
+
+    void call_user(const Instr& in) {
+        const std::string& name = names_.procedures[in.callee];
+        auto argc = static_cast<std::uint32_t>(in.args.size());
+        zend_op* init = new_op(ZEND_INIT_FCALL_BY_NAME, in.loc);
+        init->extended_value = argc;
+        init->op2_type = IS_CONST;
+        init->op2.constant = string_literal(name);
+        string_literal(name);  // the lower-case name follows the original
+        init->result.num = cache_slot();
+        zend_op init_copy = *init;
+        for (std::uint32_t i = 0; i < argc; ++i) send(in.args[i], i + 1, in.loc);
+        zend_op* do_call = new_op(zend_get_call_op(&init_copy, nullptr), in.loc);
+        if (!in.result.is_none()) set_result(do_call, in.result, IS_VAR);
+    }
+
+    void jump(std::uint32_t label, SourceLocation loc) {
+        new_op(ZEND_JMP, loc);
+        fixups_.emplace_back(op_->last - 1, label);
+    }
+
+    // SWITCH_LONG on a CV or constant; non-long values fall through to the
+    // next instruction.
+    void switch_long(Value v, std::vector<std::pair<std::int64_t, std::uint32_t>> cases, std::uint32_t default_label,
+                     SourceLocation loc) {
+        if (v.kind == Value::Kind::Int) {
+            for (const auto& [key, label] : cases) {
+                if (key == v.int_value) {
+                    jump(label, loc);
+                    return;
+                }
+            }
+            jump(default_label, loc);
+            return;
+        }
+        if (v.kind == Value::Kind::Temp) {
+            // SWITCH_LONG does not free its operand; switch on a copy in a CV.
+            std::uint32_t cv = add_cv(std::format(".sw{}", cv_names_.size()));
+            assign_cv(cv, v, loc);
+            v = Value::var(cv, ir::Type::Integer);
+        }
+        zend_op* o = new_op(ZEND_SWITCH_LONG, loc);
+        set_operand(o->op1, o->op1_type, v);
+        zval table;
+        array_init(&table);
+        o->op2_type = IS_CONST;
+        o->op2.constant = add_literal(&table);
+        switches_.push_back(SwitchFixup{op_->last - 1, std::move(cases), default_label});
+    }
+
+    void emit_catch(std::uint32_t try_op) {
+        SourceLocation loc = fn_.end_loc.line ? fn_.end_loc : fn_.loc;
+        std::uint32_t exc = add_cv(".exc");
+        std::uint32_t mode = add_cv(".mode");
+        std::uint32_t catch_op = op_->last;
+
+        zend_op* c = new_op(ZEND_CATCH, loc);
+        c->op1_type = IS_CONST;
+        c->op1.constant = string_literal("Throwable");
+        string_literal("throwable");
+        c->extended_value = cache_slot() | ZEND_LAST_CATCH;
+        c->result_type = IS_CV;
+        c->result.var = EX_NUM_TO_VAR(exc);
+
+        Value trap = fresh_temp(IS_VAR);
+        call_named("pasic\\runtime\\error_trap", {Value::var(exc, ir::Type::Integer)}, trap, loc);
+        assign_cv(mode, trap, loc);
+
+        std::uint32_t rethrow = new_label();
+        std::uint32_t retry = new_label();
+        std::uint32_t next = new_label();
+        std::vector<std::pair<std::int64_t, std::uint32_t>> modes{{0, retry}, {1, next}};
+        for (std::size_t k = 0; k < fn_.resume_labels.size(); ++k) {
+            modes.emplace_back(static_cast<std::int64_t>(2 + k), fn_.resume_labels[k]);
+        }
+        switch_long(Value::var(mode, ir::Type::Integer), modes, rethrow, loc);
+        place(rethrow);
+        zend_op* t = new_op(ZEND_THROW, loc);
+        t->op1_type = IS_CV;
+        t->op1.var = EX_NUM_TO_VAR(exc);
+
+        std::vector<std::pair<std::int64_t, std::uint32_t>> starts, nexts;
+        for (std::size_t i = 0; i < fn_.resume_points.size(); ++i) {
+            starts.emplace_back(static_cast<std::int64_t>(i), fn_.resume_points[i].start);
+            nexts.emplace_back(static_cast<std::int64_t>(i), fn_.resume_points[i].next);
+        }
+        place(retry);
+        switch_long(Value::var(stmt_var_, ir::Type::Integer), starts, rethrow, loc);
+        jump(rethrow, loc);
+        place(next);
+        switch_long(Value::var(stmt_var_, ir::Type::Integer), nexts, rethrow, loc);
+        jump(rethrow, loc);
+
+        op_->try_catch_array = static_cast<zend_try_catch_element*>(emalloc(sizeof(zend_try_catch_element)));
+        op_->try_catch_array[0] = {try_op, catch_op, 0, 0};
+        op_->last_try_catch = 1;
     }
 
     std::string instr(const Instr& in) {
         switch (in.op) {
             case Op::Label:
-                label_pos_[in.label] = op_->last;
+                place(in.label);
                 return {};
             case Op::Assign: {
                 zend_op* o = new_op(ZEND_ASSIGN, in.loc);
@@ -247,7 +506,9 @@ private:
             case Op::CmpLe: binary(ZEND_IS_SMALLER_OR_EQUAL, in, in.a, in.b); return {};
             case Op::CmpGt: binary(ZEND_IS_SMALLER, in, in.b, in.a); return {};
             case Op::CmpGe: binary(ZEND_IS_SMALLER_OR_EQUAL, in, in.b, in.a); return {};
-            case Op::Neg: binary(ZEND_MUL, in, in.a, in.a.type == ir::Type::Double ? Value::of_double(-1.0) : Value::of_int(-1)); return {};
+            case Op::Neg:
+                binary(ZEND_MUL, in, in.a, in.a.type == ir::Type::Double ? Value::of_double(-1.0) : Value::of_int(-1));
+                return {};
             case Op::BoolToInt:  // 0 - true == -1
                 binary(ZEND_SUB, in, Value::of_int(0), in.a);
                 return {};
@@ -265,22 +526,100 @@ private:
                 set_result(o, in.result);
                 return {};
             }
-            case Op::Call:
-                return call(in);
+            case Op::Load: {
+                Value cur = in.place.base;
+                for (std::size_t i = 0; i < in.place.path.size(); ++i) {
+                    bool last = i + 1 == in.place.path.size();
+                    Value next = last ? in.result : fresh_temp(IS_TMP_VAR);
+                    zend_op* o = new_op(ZEND_FETCH_DIM_R, in.loc);
+                    set_operand(o->op1, o->op1_type, cur);
+                    set_operand(o->op2, o->op2_type, in.place.path[i]);
+                    set_result(o, next);
+                    cur = next;
+                }
+                return {};
+            }
+            case Op::Store: {
+                Value container = fetch_for_write(in.place, in.place.path.size() - 1, in.loc);
+                zend_op* o = new_op(ZEND_ASSIGN_DIM, in.loc);
+                set_operand(o->op1, o->op1_type, container);
+                set_operand(o->op2, o->op2_type, in.place.path.back());
+                zend_op* data = new_op(ZEND_OP_DATA, in.loc);
+                set_operand(data->op1, data->op1_type, in.a);
+                return {};
+            }
+            case Op::Call: {
+                std::string err = call_known(runtime_function_name(in.fn), in.args, in.result, in.loc);
+                return err.empty() ? error_ : err;
+            }
+            case Op::CallUser:
+                call_user(in);
+                return {};
+            case Op::Return: {
+                zend_op* o = new_op(ZEND_RETURN, in.loc);
+                set_operand(o->op1, o->op1_type, in.a.is_none() ? Value::of_int(0) : in.a);
+                if (in.a.is_none() && fn_.kind == ir::Function::Kind::Sub) {
+                    zval null;
+                    ZVAL_NULL(&null);
+                    o->op1_type = IS_CONST;
+                    o->op1.constant = add_literal(&null);
+                }
+                return {};
+            }
             case Op::Jump:
-                jump(in, ZEND_JMP);
+                jump(in.label, in.loc);
                 return {};
             case Op::JumpIfFalse:
             case Op::JumpIfTrue: {
                 bool on_true = in.op == Op::JumpIfTrue;
                 if (in.a.is_constant()) {  // JMPZ/JMPNZ have no CONST handlers
                     bool truthy = in.a.kind == Value::Kind::Int ? in.a.int_value != 0 : in.a.double_value != 0.0;
-                    if (truthy == on_true) jump(in, ZEND_JMP);
+                    if (truthy == on_true) jump(in.label, in.loc);
                     return {};
                 }
-                jump(in, on_true ? ZEND_JMPNZ : ZEND_JMPZ);
+                zend_op* o = new_op(on_true ? ZEND_JMPNZ : ZEND_JMPZ, in.loc);
+                set_operand(o->op1, o->op1_type, in.a);
+                fixups_.emplace_back(op_->last - 1, in.label);
                 return {};
             }
+            case Op::Switch: {
+                switch_long(in.a, in.cases, in.label, in.loc);
+                if (in.a.kind != Value::Kind::Int) jump(in.label, in.loc);
+                return {};
+            }
+            case Op::Gosub: {
+                zend_op* o = new_op(ZEND_ASSIGN_DIM, in.loc);
+                o->op1_type = IS_CV;
+                o->op1.var = EX_NUM_TO_VAR(gosub_var_);
+                zend_op* data = new_op(ZEND_OP_DATA, in.loc);
+                set_operand(data->op1, data->op1_type, in.a);
+                jump(in.label, in.loc);
+                return {};
+            }
+            case Op::GosubReturn: {
+                if (fn_.gosub_returns.empty()) {
+                    call_named(runtime_function_name(ir::RuntimeFn::Raise), {Value::of_int(3)}, Value::none(), in.loc);
+                    return error_;
+                }
+                if (site_var_ == UINT32_MAX) site_var_ = add_cv(".site");
+                Value popped = fresh_temp(IS_VAR);
+                std::vector<ir::Arg> args{ir::Arg{{}, ir::Place{Value::var(gosub_var_, ir::Type::Array), {}}}};
+                std::string err = call_known("array_pop", args, popped, in.loc);
+                if (!err.empty()) return err;
+                assign_cv(site_var_, popped, in.loc);
+                std::vector<std::pair<std::int64_t, std::uint32_t>> cases;
+                for (std::size_t i = 0; i < fn_.gosub_returns.size(); ++i) {
+                    cases.emplace_back(static_cast<std::int64_t>(i), fn_.gosub_returns[i]);
+                }
+                std::uint32_t bad = new_label();
+                switch_long(Value::var(site_var_, ir::Type::Integer), cases, bad, in.loc);
+                place(bad);
+                call_named(runtime_function_name(ir::RuntimeFn::Raise), {Value::of_int(3)}, Value::none(), in.loc);
+                return error_;
+            }
+            case Op::StmtMark:
+                assign_cv(stmt_var_, in.a, in.loc);
+                return {};
             case Op::End: {
                 zend_op* o = new_op(ZEND_RETURN, in.loc);
                 set_operand(o->op1, o->op1_type, Value::of_int(1));
@@ -293,16 +632,27 @@ private:
 
     zend_op_array* op_;
     const ir::Function& fn_;
+    const ir::Module& module_;
+    const Names& names_;
+    std::vector<std::string> cv_names_;
+    std::vector<ir::Variable> extra_globals_;
+    std::string static_prefix_;
     std::vector<std::uint8_t> temp_kind_;
     std::uint32_t next_temp_ = 0;
     std::vector<std::uint32_t> label_pos_;
+    std::uint32_t next_label_ = 0;
     std::vector<std::pair<std::uint32_t, std::uint32_t>> fixups_;
+    std::vector<SwitchFixup> switches_;
     std::uint32_t capacity_ = 0;
+    std::uint32_t gosub_var_ = UINT32_MAX;
+    std::uint32_t site_var_ = UINT32_MAX;
+    std::uint32_t stmt_var_ = UINT32_MAX;
+    std::string error_;
 };
 
 // Throws ParseError for the diagnostics. While CG(in_compilation) is set,
 // the exception takes its file and line from the compiler globals.
-void throw_compile_errors(const std::vector<Diagnostic>& diags, zend_string* path) {
+void throw_compile_errors(const std::vector<Diagnostic>& diags) {
     // PHP adds " in <file> on line <n>" for the first error; further errors
     // are listed with their positions.
     std::string message = diags.front().message;
@@ -317,47 +667,140 @@ void throw_compile_errors(const std::vector<Diagnostic>& diags, zend_string* pat
     zend_throw_exception(zend_ce_parse_error, message.c_str(), 0);
 }
 
+// Runs the emitter and pass_two; false (and an error message) on failure.
+std::string finish(zend_op_array* op_array, Emitter& emitter) {
+    zend_op_array* original_active = CG(active_op_array);
+    CG(active_op_array) = op_array;
+    std::string err = emitter.run();
+    if (err.empty()) {
+        op_array->line_end = op_array->last ? op_array->opcodes[op_array->last - 1].lineno : op_array->line_start;
+        // pass_two() sizes its reallocations from CG(context), which
+        // belongs to whatever PHP compilation (if any) is in progress.
+        zend_oparray_context saved_context = CG(context);
+        std::memset(&CG(context), 0, sizeof(CG(context)));
+        CG(context).vars_size = op_array->last_var;
+        CG(context).opcodes_size = static_cast<int>(emitter.capacity());
+        CG(context).literals_size = op_array->last_literal;
+        pass_two(op_array);
+        CG(context) = saved_context;
+    }
+    CG(active_op_array) = original_active;
+    return err;
+}
+
+zend_op_array* new_function(const ir::Function& fn) {
+    auto* op_array = static_cast<zend_op_array*>(zend_arena_alloc(&CG(arena), sizeof(zend_op_array)));
+    init_op_array(op_array, ZEND_USER_FUNCTION, 64);
+    op_array->function_name = zend_string_init(fn.name.data(), fn.name.size(), 0);
+    op_array->fn_flags |= ZEND_ACC_TOP_LEVEL;
+    op_array->line_start = fn.loc.line ? static_cast<std::uint32_t>(fn.loc.line) : 1u;
+    auto n = static_cast<std::uint32_t>(fn.params.size());
+    op_array->num_args = n;
+    op_array->required_num_args = n;
+    if (n) {
+        auto* info = static_cast<zend_arg_info*>(ecalloc(n, sizeof(zend_arg_info)));
+        for (std::uint32_t i = 0; i < n; ++i) {
+            info[i].name = zend_string_init(fn.vars[i].name.data(), fn.vars[i].name.size(), 0);
+            info[i].type.ptr = nullptr;
+            info[i].type.type_mask = static_cast<std::uint32_t>(_ZEND_ARG_INFO_FLAGS(fn.params[i] ? 1 : 0, 0, 0));
+            info[i].default_value = nullptr;
+        }
+        op_array->arg_info = info;
+    }
+    return op_array;
+}
+
 }  // namespace
 
-zend_op_array* compile(std::string_view source, zend_string* path) {
+zend_op_array* compile(std::string_view source, zend_string* path, const ir::LowerOptions& options) {
     zend_string* original_filename = CG(compiled_filename);
     bool original_in_compilation = CG(in_compilation);
     zend_set_compiled_filename(path);
     CG(in_compilation) = 1;
 
     zend_op_array* result = nullptr;
-    auto module = compile_to_ir(source);
+    auto module = compile_to_ir(source, options);
     if (!module) {
-        throw_compile_errors(module.error(), path);
+        throw_compile_errors(module.error());
     } else {
-        zend_op_array* op_array = static_cast<zend_op_array*>(emalloc(sizeof(zend_op_array)));
-        init_op_array(op_array, ZEND_USER_FUNCTION, 64);
-        op_array->fn_flags |= ZEND_ACC_HEAP_RT_CACHE;
-        zend_op_array* original_active = CG(active_op_array);
-        CG(active_op_array) = op_array;
+        // Function names: pasic\p<hash of path>[_n]\<name>
+        Names names;
+        std::string prefix = std::format("pasic\\p{:08x}", static_cast<std::uint32_t>(ZSTR_HASH(path)));
+        auto make = [&](const std::string& p) {
+            names.procedures.clear();
+            for (const auto& f : module->procedures) names.procedures.push_back(p + "\\" + lower(f.name));
+            names.handler = module->handler ? p + "\\.handler" : "";
+        };
+        make(prefix);
+        for (int n = 2;; ++n) {
+            bool taken = false;
+            for (const auto& name : names.procedures) {
+                taken = taken || zend_hash_str_exists(CG(function_table), name.data(), name.size());
+            }
+            if (!names.handler.empty()) {
+                taken = taken || zend_hash_str_exists(CG(function_table), names.handler.data(), names.handler.size());
+            }
+            if (!taken) break;
+            make(std::format("{}_{}", prefix, n));
+        }
 
-        Emitter emitter(op_array, module->main);
-        std::string err = emitter.run();
-        op_array->line_start = 1;
-        op_array->line_end = op_array->last ? op_array->opcodes[op_array->last - 1].lineno : 1;
+        // Globals used outside module-level code; main initializes them.
+        std::vector<ir::Variable> extra;
+        auto collect = [&](const ir::Function& f) {
+            for (const auto& v : f.vars) {
+                if (!v.global) continue;
+                bool known = std::ranges::any_of(module->main.vars, [&](const ir::Variable& m) { return m.name == v.name; }) ||
+                             std::ranges::any_of(extra, [&](const ir::Variable& m) { return m.name == v.name; });
+                if (!known) extra.push_back(v);
+            }
+        };
+        for (const auto& f : module->procedures) collect(f);
+        if (module->handler) collect(*module->handler);
+        // STATIC variables: hidden globals private to their procedure.
+        for (std::size_t i = 0; i < module->procedures.size(); ++i) {
+            for (const auto& v : module->procedures[i].vars) {
+                if (!v.is_static) continue;
+                ir::Variable g = v;
+                g.name = static_global_name(names.procedures[i], v.name);
+                g.global = true;
+                g.is_static = false;
+                extra.push_back(std::move(g));
+            }
+        }
+
+        std::string err;
+        auto add_function = [&](const ir::Function& fn, const std::string& name) {
+            if (!err.empty()) return;
+            zend_op_array* op_array = new_function(fn);
+            Emitter emitter(op_array, fn, *module, names);
+            emitter.set_static_prefix(name);
+            err = finish(op_array, emitter);
+            zend_string* key = zend_string_init(name.data(), name.size(), 0);
+            if (err.empty() && !zend_hash_add_ptr(CG(function_table), key, op_array)) {
+                err = std::format("cannot declare {}", name);
+            }
+            zend_string_release(key);
+            if (!err.empty()) destroy_op_array(op_array);
+        };
+        for (std::size_t i = 0; i < module->procedures.size(); ++i) add_function(module->procedures[i], names.procedures[i]);
+        if (module->handler) add_function(*module->handler, names.handler);
 
         if (err.empty()) {
-            // pass_two() sizes its reallocations from CG(context), which
-            // belongs to whatever PHP compilation (if any) is in progress.
-            zend_oparray_context saved_context = CG(context);
-            std::memset(&CG(context), 0, sizeof(CG(context)));
-            CG(context).vars_size = op_array->last_var;
-            CG(context).opcodes_size = static_cast<int>(emitter.capacity());
-            CG(context).literals_size = op_array->last_literal;
-            pass_two(op_array);
-            CG(context) = saved_context;
-            result = op_array;
-        } else {
-            destroy_op_array(op_array);
-            efree(op_array);
-            throw_compile_errors({Diagnostic{{1, 1}, "internal compiler error: " + err}}, path);
+            auto* op_array = static_cast<zend_op_array*>(emalloc(sizeof(zend_op_array)));
+            init_op_array(op_array, ZEND_USER_FUNCTION, 64);
+            op_array->fn_flags |= ZEND_ACC_HEAP_RT_CACHE;
+            op_array->line_start = 1;
+            Emitter emitter(op_array, module->main, *module, names);
+            emitter.set_extra_globals(std::move(extra));
+            err = finish(op_array, emitter);
+            if (err.empty()) {
+                result = op_array;
+            } else {
+                destroy_op_array(op_array);
+                efree(op_array);
+            }
         }
-        CG(active_op_array) = original_active;
+        if (!err.empty()) throw_compile_errors({Diagnostic{{1, 1}, "internal compiler error: " + err}});
     }
 
     CG(in_compilation) = original_in_compilation;

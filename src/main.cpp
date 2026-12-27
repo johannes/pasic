@@ -101,7 +101,7 @@ int main(int argc, char* argv[]) {
         return 1;
     }
     if (mode == "--ir") {
-        pasic::ir::Lowerer lowerer;
+        pasic::ir::Lowerer lowerer(pasic::ir::LowerOptions{.console = true});
         auto module = lowerer.lower(*program);
         if (!module) {
             for (const auto& d : module.error()) {

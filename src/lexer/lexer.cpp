@@ -76,6 +76,7 @@ std::string_view token_kind_name(TokenKind k) {
         case TokenKind::Semicolon: return "';'";
         case TokenKind::Colon: return "':'";
         case TokenKind::Hash: return "'#'";
+        case TokenKind::Dot: return "'.'";
     }
     return "?";
 }
@@ -114,6 +115,7 @@ Result<std::vector<Token>> Lexer::tokenize() {
     std::vector<Token> tokens;
     for (;;) {
         PASIC_TRY(Token tok, next_token());
+        last_kind_ = tok.kind;
         bool done = tok.kind == TokenKind::Eof;
         tokens.push_back(tok);
         if (done) break;
@@ -181,6 +183,11 @@ Result<Token> Lexer::next_token() {
         comment.line_start = tok.line_start;
         line_start_ = false;
         return comment;
+    }
+    // `a(1).Field`: after ')', a dot followed by a letter is member access.
+    // (After a name, the dot is part of the name: `rec.Field`.)
+    if (c == '.' && last_kind_ == TokenKind::RParen && is_alpha(peek(1))) {
+        return finish(TokenKind::Dot, 1);
     }
     if (c == '?') {
         Token print = finish(TokenKind::Identifier, 1);

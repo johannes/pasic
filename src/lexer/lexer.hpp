@@ -51,6 +51,7 @@ private:
     std::uint32_t line_ = 1;
     std::uint32_t column_ = 1;
     bool line_start_ = true;
+    TokenKind last_kind_ = TokenKind::Newline;
 };
 
 }  // namespace pasic::lexer

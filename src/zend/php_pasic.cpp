@@ -5,17 +5,174 @@
 // zend_compile_file and handles files ending in ".bas"; everything else goes
 // to the previous handler (normally PHP, or opcache). So `php prog.bas`,
 // `include "prog.bas"`, and require/include_once all work.
+//
+// Host services:
+//  - output: PHP's output layer;
+//  - files: PHP streams (so stream wrappers, open_basedir, and friends
+//    apply), plugged into the runtime's StreamOpener;
+//  - console (CLI only): terminal or snapshot rendering, keyboard, printer
+//    device (pasic.lpt1), emulated DOS memory.
 
+#include <unistd.h>
+
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <cstring>
+#include <ctime>
+#include <map>
+#include <memory>
+#include <optional>
+#include <random>
+#include <string>
 #include <string_view>
+#include <vector>
 
+#include "runtime/audio_device.hpp"
+#include "runtime/console.hpp"
+#include "runtime/files.hpp"
 #include "runtime/runtime.hpp"
+#include "runtime/sound.hpp"
+#include "runtime/terminal.hpp"
 #include "zend/php_includes.hpp"
 #include "zend/zend_backend.hpp"
 
+extern "C" {
+#include "SAPI.h"
+#include "main/php_streams.h"
+#include "main/php_output.h"
+}
+
 #define PHP_PASIC_VERSION "0.1.0-dev"
 
+namespace rt = pasic::runtime;
+
+namespace {
+
+void release_ref(zend_reference* ref) {
+    if (GC_DELREF(ref) == 0) {
+        zval_ptr_dtor(&ref->val);
+        efree_size(ref, sizeof(zend_reference));
+    }
+}
+
+struct FieldBinding {
+    zend_reference* ref;
+    std::int64_t offset;
+    std::int64_t width;
+};
+
+class PhpOutput final : public rt::OutputSink {
+public:
+    void write(std::string_view bytes) override { php_output_write(bytes.data(), bytes.size()); }
+};
+
+// A runtime Stream over a php_stream.
+class PhpStream final : public rt::Stream {
+public:
+    explicit PhpStream(php_stream* s) : s_(s) {}
+    ~PhpStream() override { php_stream_close(s_); }
+    std::size_t read(char* buf, std::size_t n) override {
+        ssize_t r = php_stream_read(s_, buf, n);
+        return r > 0 ? static_cast<std::size_t>(r) : 0;
+    }
+    void write(std::string_view bytes) override {
+        ssize_t w = php_stream_write(s_, bytes.data(), bytes.size());
+        if (w < 0 || static_cast<std::size_t>(w) != bytes.size()) rt::raise(57);
+    }
+    void seek(std::int64_t pos) override {
+        if (php_stream_seek(s_, static_cast<zend_off_t>(pos), SEEK_SET) != 0) rt::raise(57);
+    }
+    std::int64_t tell() override { return php_stream_tell(s_); }
+    std::int64_t size() override {
+        php_stream_statbuf ssb;
+        php_stream_flush(s_);
+        if (php_stream_stat(s_, &ssb) == 0) return ssb.sb.st_size;
+        zend_off_t here = php_stream_tell(s_);
+        php_stream_seek(s_, 0, SEEK_END);
+        zend_off_t end = php_stream_tell(s_);
+        php_stream_seek(s_, here, SEEK_SET);
+        return end;
+    }
+
+private:
+    php_stream* s_;
+};
+
+// The runtime's StreamOpener for the Zend host: files are PHP streams.
+std::unique_ptr<rt::Stream> open_php_stream(const std::string& path, rt::FileMode mode) {
+    const char* m = "rb";
+    switch (mode) {
+        case rt::FileMode::Input: m = "rb"; break;
+        case rt::FileMode::Output: m = "wb"; break;
+        case rt::FileMode::Append: m = "ab"; break;
+        case rt::FileMode::Random:
+        case rt::FileMode::Binary: m = "c+b"; break;
+    }
+    php_stream* s = php_stream_open_wrapper(path.c_str(), m, 0, nullptr);
+    if (!s) rt::raise(mode == rt::FileMode::Input ? 53 : 75, path);
+    return std::make_unique<PhpStream>(s);
+}
+
+// A sink writing to a stream (the printer).
+class StreamSink final : public rt::OutputSink {
+public:
+    explicit StreamSink(std::unique_ptr<rt::Stream> s) : s_(std::move(s)) {}
+    void write(std::string_view bytes) override { s_->write(bytes); }
+
+private:
+    std::unique_ptr<rt::Stream> s_;
+};
+
+struct HostState {
+    PhpOutput php_out;
+    rt::StreamOutput screen{&php_out};
+    std::unique_ptr<rt::Console> console;
+    rt::KeyDecoder keys;
+    bool stdin_eof = false;
+    // Snapshot mode emulates typing: a key is delivered only after the
+    // program polled an empty keyboard twice, so loops that clear the
+    // keyboard buffer do not swallow keys typed ahead in the input.
+    int empty_polls = 0;
+    std::unique_ptr<StreamSink> printer_sink;
+    rt::StreamOutput printer{nullptr, 80};
+    rt::UsingFormatter using_;
+    rt::DataReader data;
+    rt::FileTable files{open_php_stream};
+    std::map<std::int64_t, std::vector<FieldBinding>> fields;
+    std::unique_ptr<rt::DosMemory> dos;
+    std::unique_ptr<rt::Speaker> speaker;
+    bool audible = false;  // speaker goes to a device or a WAV file
+    std::map<std::string, zval> record_templates;
+    std::optional<rt::InputFields> input;
+    std::mt19937 rng{327680};
+    double last_rnd = 0.0;
+
+    // ON ERROR
+    std::string handler;  // lower-case function name, "" if none
+    std::int64_t handler_entry = 0;
+    bool in_handler = false;
+    std::int64_t err = 0;
+    std::int64_t erl = 0;
+    std::string err_description;
+
+    ~HostState() {
+        for (auto& [file, list] : fields) {
+            for (auto& b : list) release_ref(b.ref);
+        }
+        for (auto& [spec, z] : record_templates) zval_ptr_dtor(&z);
+    }
+};
+
+zend_class_entry* pasic_error_ce = nullptr;
+
+}  // namespace
+
 ZEND_BEGIN_MODULE_GLOBALS(pasic)
-    pasic::runtime::PrintState* print_state;
+    HostState* state;
+    char* console;
+    char* lpt1;
+    char* audio;
 ZEND_END_MODULE_GLOBALS(pasic)
 
 ZEND_DECLARE_MODULE_GLOBALS(pasic)
@@ -24,6 +181,1130 @@ ZEND_DECLARE_MODULE_GLOBALS(pasic)
 namespace {
 
 zend_op_array* (*previous_compile_file)(zend_file_handle* file_handle, int type) = nullptr;
+void (*previous_error_cb)(int, zend_string*, const uint32_t, zend_string*) = nullptr;
+
+HostState& state() { return *PASIC_G(state); }
+
+bool is_cli() { return sapi_module.name && std::strcmp(sapi_module.name, "cli") == 0; }
+
+bool console_capability() { return is_cli() && PASIC_G(console) && std::strcmp(PASIC_G(console), "off") != 0; }
+
+rt::Console::Mode console_mode() {
+    std::string_view m = PASIC_G(console) ? PASIC_G(console) : "auto";
+    if (m == "ansi") return rt::Console::Mode::Ansi;
+    if (m == "snapshot") return rt::Console::Mode::Snapshot;
+    return rt::terminal::is_tty(1) ? rt::Console::Mode::Ansi : rt::Console::Mode::Snapshot;
+}
+
+rt::Console& console() {
+    HostState& s = state();
+    if (!s.console) {
+        rt::Console::Mode mode = console_mode();
+        if (mode == rt::Console::Mode::Ansi) {
+            php_output_flush_all();
+            rt::terminal::enter(rt::Console::enter_sequence(), rt::Console::leave_sequence());
+        }
+        s.console = std::make_unique<rt::Console>(s.php_out, mode);
+    }
+    return *s.console;
+}
+
+std::string key_name(std::string_view key) {
+    static const std::map<char, std::string_view> scans = {
+        {'H', "Up"}, {'P', "Down"}, {'K', "Left"}, {'M', "Right"}, {'G', "Home"}, {'O', "End"},
+        {'I', "PgUp"}, {'Q', "PgDn"}, {'R', "Ins"}, {'S', "Del"}, {';', "F1"}, {'<', "F2"},
+        {'=', "F3"}, {'>', "F4"}, {'?', "F5"}, {'@', "F6"}, {'A', "F7"}, {'B', "F8"},
+        {'C', "F9"}, {'D', "F10"}, {'\x0F', "Shift-Tab"},
+    };
+    if (key.size() == 2 && key[0] == '\0') {
+        auto it = scans.find(key[1]);
+        return it != scans.end() ? std::string(it->second) : "scan " + std::to_string(key[1]);
+    }
+    if (key.size() != 1) return "?";
+    auto c = static_cast<unsigned char>(key[0]);
+    switch (c) {
+        case 13: return "Enter";
+        case 27: return "Esc";
+        case 8: return "Backspace";
+        case 9: return "Tab";
+        case ' ': return "Space";
+        default: break;
+    }
+    if (c < 32) return "Ctrl-" + std::string(1, static_cast<char>(c + 64));
+    return "\"" + std::string(rt::cp437_to_utf8(c)) + "\"";
+}
+
+void snapshot(std::string_view label) {
+    HostState& s = state();
+    if (!s.console || s.console->mode() != rt::Console::Mode::Snapshot || !s.console->dirty()) return;
+    std::string text = "=== screen " + std::string(label) + " ===\n" + s.console->snapshot();
+    s.php_out.write(text);
+    s.console->clear_dirty();
+}
+
+void shutdown_console() {
+    HostState* s = PASIC_G(state);
+    if (!s || !s->console) return;
+    s->console->flush();
+    snapshot("at end");
+    rt::terminal::restore();
+}
+
+// PLAY, SOUND, BEEP. pasic.audio selects where sound goes:
+//   auto    the audio device when the console renders to a terminal
+//   device  the audio device (warning and silence if there is none)
+//   off     no sound
+//   *.wav   a WAV file written at the end of the request
+// Music takes real time (foreground PLAY waits) only when the console
+// renders to a terminal; in snapshot mode it finishes instantly.
+rt::Speaker& speaker() {
+    HostState& s = state();
+    if (s.speaker) return *s.speaker;
+    bool realtime = console_mode() == rt::Console::Mode::Ansi;
+    std::string_view setting = PASIC_G(audio) ? PASIC_G(audio) : "auto";
+    std::unique_ptr<rt::AudioSink> sink;
+    if (setting.size() > 4 && setting.ends_with(".wav")) {
+        std::string path(setting);
+        sink = rt::make_wav_sink([path](std::string_view bytes) {
+            php_stream* st = php_stream_open_wrapper(const_cast<char*>(path.c_str()), "wb", REPORT_ERRORS, nullptr);
+            if (!st) return;
+            php_stream_write(st, bytes.data(), bytes.size());
+            php_stream_close(st);
+        });
+        s.audible = true;
+    } else if (setting == "device" || (setting == "auto" && realtime)) {
+        std::string error;
+        sink = rt::open_audio_device(error);
+        if (sink) {
+            s.audible = true;
+        } else if (setting == "device") {
+            php_error_docref(nullptr, E_WARNING, "pasic.audio: no audio device: %s", error.c_str());
+        }
+    }
+    if (!sink) sink = rt::make_silent_sink(realtime);
+    s.speaker = std::make_unique<rt::Speaker>(std::move(sink), [](double seconds) {
+        HostState& st = state();
+        if (st.console) st.console->flush();
+        php_output_flush_all();
+        usleep(static_cast<useconds_t>(seconds * 1e6));
+    });
+    return *s.speaker;
+}
+
+void shutdown_speaker() {
+    HostState* s = PASIC_G(state);
+    if (!s || !s->speaker) return;
+    s->speaker->stop();
+    s->speaker.reset();  // closes the device; a WAV sink writes its file
+}
+
+// Reads keyboard input into the decoder; false at end of input.
+bool poll_keys(int timeout_ms) {
+    HostState& s = state();
+    if (s.stdin_eof) return false;
+    std::string bytes;
+    if (!rt::terminal::read(bytes, timeout_ms)) {
+        s.stdin_eof = true;
+        s.keys.feed("", true);
+        return !s.keys.empty();
+    }
+    s.keys.feed(bytes, false);
+    if (s.keys.pending()) {
+        // Wait briefly for the rest of an escape sequence; a lone ESC is
+        // the Escape key.
+        std::string more;
+        if (!rt::terminal::read(more, 25)) s.stdin_eof = true;
+        s.keys.feed(more, false);
+        if (s.keys.pending()) s.keys.feed("", true);
+    }
+    return true;
+}
+
+// INKEY$; at the end of piped input the program ends.
+std::string inkey() {
+    HostState& s = state();
+    rt::Console& con = console();
+    con.flush();
+    bool snap = con.mode() == rt::Console::Mode::Snapshot;
+    if (snap && s.empty_polls < 2) {
+        ++s.empty_polls;
+        return {};
+    }
+    if (s.keys.empty()) poll_keys(10);
+    if (s.keys.empty()) {
+        if (s.stdin_eof) {
+            shutdown_console();
+            zend_throw_unwind_exit();
+        }
+        return {};
+    }
+    std::string key = s.keys.pop();
+    if (snap) {
+        snapshot("key " + key_name(key));
+        s.empty_polls = 0;
+    }
+    return key;
+}
+
+// Blocking key read for INPUT; empty at end of input.
+std::string wait_key() {
+    HostState& s = state();
+    for (;;) {
+        if (!s.keys.empty()) {
+            std::string key = s.keys.pop();
+            if (s.console) snapshot("key " + key_name(key));
+            return key;
+        }
+        if (s.console) s.console->flush();
+        if (!poll_keys(100) && s.keys.empty()) return {};
+    }
+}
+
+// A line from the keyboard: edited on the console, or read from stdin.
+std::string keyboard_line() {
+    HostState& s = state();
+    if (s.console) {
+        rt::Console& con = *s.console;
+        std::string line;
+        for (;;) {
+            std::string key = wait_key();
+            if (key.empty()) {
+                if (line.empty()) rt::raise(62);
+                break;
+            }
+            if (key == "\r") break;
+            if (key == "\b") {
+                if (!line.empty()) {
+                    line.pop_back();
+                    con.locate(con.csrlin(), std::max<std::int64_t>(1, con.pos() - 1), -1);
+                    con.write(" ");
+                    con.locate(con.csrlin(), std::max<std::int64_t>(1, con.pos() - 1), -1);
+                }
+                continue;
+            }
+            if (key.size() == 1 && static_cast<unsigned char>(key[0]) >= 32) {
+                line += key;
+                con.write(key);
+            }
+        }
+        con.write("\n");
+        return line;
+    }
+    php_output_flush_all();
+    std::string line;
+    char c;
+    bool any = false;
+    while (::read(0, &c, 1) == 1) {
+        any = true;
+        if (c == '\n') break;
+        line += c;
+    }
+    if (!any) rt::raise(62);
+    if (!line.empty() && line.back() == '\r') line.pop_back();
+    s.screen.write("\r");  // the echoed line ended; column back to 0
+    return line;
+}
+
+rt::TextOutput& output(zend_long chan) {
+    HostState& s = state();
+    if (chan == 0) {
+        if (s.console) return *s.console;
+        return s.screen;
+    }
+    if (chan == -1) {
+        if (!s.printer_sink) {
+            const char* path = PASIC_G(lpt1);
+            if (!path || !*path) rt::raise(25, "no printer (set pasic.lpt1)");
+            php_stream* st = php_stream_open_wrapper(const_cast<char*>(path), "ab", 0, nullptr);
+            if (!st) rt::raise(25, path);
+            s.printer_sink = std::make_unique<StreamSink>(std::make_unique<PhpStream>(st));
+            s.printer.set_sink(s.printer_sink.get());
+        }
+        return s.printer;
+    }
+    return s.files.get(chan);
+}
+
+void throw_basic_error(const rt::BasicError& e) {
+    std::string message(rt::error_message(e.code));
+    if (!e.detail.empty()) message += ": " + e.detail;
+    zend_throw_exception(pasic_error_ce, message.c_str(), e.code);
+}
+
+zval* deref(zval* z) {
+    ZVAL_DEREF(z);
+    return z;
+}
+
+void set_string(zval* target, std::string_view s) {
+    zval tmp;
+    ZVAL_STRINGL(&tmp, s.data(), s.size());
+    zend_assign_to_variable(target, &tmp, IS_TMP_VAR, false);
+}
+
+// Copies the record buffer of a file into its FIELD variables.
+void refresh_fields(std::int64_t number) {
+    HostState& s = state();
+    auto it = s.fields.find(number);
+    if (it == s.fields.end()) return;
+    const std::string& buf = s.files.get(number).buffer();
+    for (const FieldBinding& b : it->second) {
+        zval* z = &b.ref->val;
+        zval old;
+        ZVAL_COPY_VALUE(&old, z);
+        ZVAL_STRINGL(z, buf.data() + b.offset, static_cast<std::size_t>(b.width));
+        zval_ptr_dtor(&old);
+    }
+}
+
+void release_fields(std::int64_t number) {
+    HostState& s = state();
+    for (auto it = s.fields.begin(); it != s.fields.end();) {
+        if (number == 0 || it->first == number) {
+            for (auto& b : it->second) release_ref(b.ref);
+            it = s.fields.erase(it);
+        } else {
+            ++it;
+        }
+    }
+}
+
+std::string_view sv(zend_string* s) { return {ZSTR_VAL(s), ZSTR_LEN(s)}; }
+
+// Builds the record value described by a spec ("NAME=s20,N=i,R=(...)").
+void build_record(std::string_view spec, zval* out) {
+    array_init(out);
+    std::size_t i = 0;
+    while (i < spec.size()) {
+        std::size_t eq = spec.find('=', i);
+        std::string name(spec.substr(i, eq - i));
+        i = eq + 1;
+        zval v;
+        if (spec[i] == '(') {
+            int depth = 0;
+            std::size_t j = i;
+            for (; j < spec.size(); ++j) {
+                if (spec[j] == '(') ++depth;
+                if (spec[j] == ')' && --depth == 0) break;
+            }
+            build_record(spec.substr(i + 1, j - i - 1), &v);
+            i = j + 1;
+        } else {
+            std::size_t end = spec.find(',', i);
+            if (end == std::string_view::npos) end = spec.size();
+            std::string_view t = spec.substr(i, end - i);
+            if (t == "i") {
+                ZVAL_LONG(&v, 0);
+            } else if (t == "d") {
+                ZVAL_DOUBLE(&v, 0.0);
+            } else {
+                std::size_t n = std::stoul(std::string(t.substr(1)));
+                ZVAL_STR(&v, zend_string_alloc(n, 0));
+                std::memset(Z_STRVAL(v), 0, n + 1);
+            }
+            i = end;
+        }
+        add_assoc_zval_ex(out, name.data(), name.size(), &v);
+        if (i < spec.size() && spec[i] == ',') ++i;
+    }
+}
+
+rt::DosMemory& dos() {
+    auto& d = state().dos;
+    if (!d) d = std::make_unique<rt::DosMemory>();
+    return *d;
+}
+
+}  // namespace
+
+// --------------------------------------------- runtime helper functions
+// Called by generated code (zend_backend.cpp: runtime_function_name).
+// They are internal to PASIC and may change without notice.
+
+ZEND_BEGIN_ARG_INFO_EX(arginfo_pasic_any, 0, 0, 0)
+    ZEND_ARG_VARIADIC_INFO(0, args)
+ZEND_END_ARG_INFO()
+
+ZEND_BEGIN_ARG_INFO_EX(arginfo_pasic_field, 0, 0, 4)
+    ZEND_ARG_INFO(0, number)
+    ZEND_ARG_INFO(0, offset)
+    ZEND_ARG_INFO(0, width)
+    ZEND_ARG_INFO(1, var)
+ZEND_END_ARG_INFO()
+
+ZEND_BEGIN_ARG_INFO_EX(arginfo_pasic_lset, 0, 0, 2)
+    ZEND_ARG_INFO(1, var)
+    ZEND_ARG_INFO(0, value)
+ZEND_END_ARG_INFO()
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(arginfo_pasic_version, 0, 0, IS_STRING, 0)
+ZEND_END_ARG_INFO()
+
+#define RT_FUNCTION(name) static PHP_FUNCTION(pasic_rt_##name)
+#define GUARD_BEGIN try {
+#define GUARD_END                         \
+    }                                     \
+    catch (const rt::BasicError& e) {     \
+        throw_basic_error(e);             \
+        RETURN_THROWS();                  \
+    }
+#define RETURN_STD_STRING(s)                  \
+    do {                                      \
+        std::string r_ = (s);                 \
+        RETURN_STRINGL(r_.data(), r_.size()); \
+    } while (0)
+#define ARGS(...) \
+    if (zend_parse_parameters(ZEND_NUM_ARGS(), __VA_ARGS__) == FAILURE) RETURN_THROWS()
+#define FAIL(code)                     \
+    do {                               \
+        throw_basic_error({code, {}}); \
+        RETURN_THROWS();               \
+    } while (0)
+
+// ---- output
+
+RT_FUNCTION(print_string) {
+    zend_long chan;
+    zend_string* s;
+    ARGS("lS", &chan, &s);
+    GUARD_BEGIN rt::print::string(output(chan), sv(s)); GUARD_END
+}
+RT_FUNCTION(print_integer) {
+    zend_long chan, v;
+    ARGS("ll", &chan, &v);
+    GUARD_BEGIN rt::print::integer(output(chan), v); GUARD_END
+}
+RT_FUNCTION(print_double) {
+    zend_long chan;
+    double v;
+    ARGS("ld", &chan, &v);
+    GUARD_BEGIN rt::print::number(output(chan), v); GUARD_END
+}
+RT_FUNCTION(print_zone) {
+    zend_long chan;
+    ARGS("l", &chan);
+    GUARD_BEGIN rt::print::zone(output(chan)); GUARD_END
+}
+RT_FUNCTION(print_newline) {
+    zend_long chan;
+    ARGS("l", &chan);
+    GUARD_BEGIN rt::print::newline(output(chan)); GUARD_END
+}
+RT_FUNCTION(print_tab) {
+    zend_long chan, n;
+    ARGS("ll", &chan, &n);
+    GUARD_BEGIN rt::print::tab(output(chan), n); GUARD_END
+}
+RT_FUNCTION(print_spc) {
+    zend_long chan, n;
+    ARGS("ll", &chan, &n);
+    GUARD_BEGIN rt::print::spc(output(chan), n); GUARD_END
+}
+RT_FUNCTION(using_begin) {
+    zend_long chan;
+    zend_string* f;
+    ARGS("lS", &chan, &f);
+    state().using_.begin(std::string(sv(f)));
+}
+RT_FUNCTION(using_number) {
+    zend_long chan;
+    double v;
+    ARGS("ld", &chan, &v);
+    GUARD_BEGIN output(chan).write(state().using_.number(v)); GUARD_END
+}
+RT_FUNCTION(using_string) {
+    zend_long chan;
+    zend_string* s;
+    ARGS("lS", &chan, &s);
+    GUARD_BEGIN output(chan).write(state().using_.string(sv(s))); GUARD_END
+}
+RT_FUNCTION(using_end) {
+    zend_long chan;
+    ARGS("l", &chan);
+    GUARD_BEGIN output(chan).write(state().using_.end()); GUARD_END
+}
+RT_FUNCTION(write_string) {
+    zend_long chan;
+    zend_string* s;
+    ARGS("lS", &chan, &s);
+    GUARD_BEGIN output(chan).write(rt::write_string(sv(s))); GUARD_END
+}
+RT_FUNCTION(write_number) {
+    zend_long chan;
+    double v;
+    ARGS("ld", &chan, &v);
+    GUARD_BEGIN output(chan).write(rt::write_number(v)); GUARD_END
+}
+RT_FUNCTION(write_separator) {
+    zend_long chan;
+    ARGS("l", &chan);
+    GUARD_BEGIN output(chan).write(","); GUARD_END
+}
+
+// ---- input
+
+RT_FUNCTION(input_begin) {
+    zend_string* prompt;
+    zend_long question;
+    ARGS("Sl", &prompt, &question);
+    GUARD_BEGIN
+    rt::TextOutput& out = output(0);
+    out.write(sv(prompt));
+    if (question) out.write("? ");
+    state().input.emplace(keyboard_line());
+    GUARD_END
+}
+
+namespace {
+std::string next_input_field(zend_long chan, bool number) {
+    HostState& s = state();
+    if (chan == 0) {
+        if (!s.input) s.input.emplace(keyboard_line());
+        auto f = s.input->next_string();
+        return f ? *f : std::string();
+    }
+    rt::OpenFile& file = s.files.get(chan);
+    auto f = rt::read_input_field([&] { return file.peek(); }, [&] { return file.get(); }, number);
+    if (!f) rt::raise(62);
+    return *f;
+}
+}  // namespace
+
+RT_FUNCTION(input_number) {
+    zend_long chan;
+    ARGS("l", &chan);
+    GUARD_BEGIN
+    auto v = rt::parse_number(next_input_field(chan, true));
+    RETURN_DOUBLE(v ? *v : 0.0);
+    GUARD_END
+}
+RT_FUNCTION(input_string) {
+    zend_long chan;
+    ARGS("l", &chan);
+    GUARD_BEGIN RETURN_STD_STRING(next_input_field(chan, false)); GUARD_END
+}
+RT_FUNCTION(line_input) {
+    zend_long chan;
+    ARGS("l", &chan);
+    GUARD_BEGIN
+    if (chan == 0) RETURN_STD_STRING(keyboard_line());
+    RETURN_STD_STRING(state().files.get(chan).line());
+    GUARD_END
+}
+
+// ---- numbers
+
+RT_FUNCTION(cint) {
+    double v;
+    ARGS("d", &v);
+    auto r = rt::cint(v);
+    if (!r) FAIL(6);
+    RETURN_LONG(*r);
+}
+RT_FUNCTION(int) { double v; ARGS("d", &v); RETURN_DOUBLE(std::floor(v)); }
+RT_FUNCTION(fix) { double v; ARGS("d", &v); RETURN_DOUBLE(std::trunc(v)); }
+RT_FUNCTION(abs) {
+    zval* v;
+    ARGS("z", &v);
+    if (Z_TYPE_P(v) == IS_LONG) RETURN_LONG(Z_LVAL_P(v) < 0 ? -Z_LVAL_P(v) : Z_LVAL_P(v));
+    RETURN_DOUBLE(std::fabs(zval_get_double(v)));
+}
+RT_FUNCTION(sgn) { double v; ARGS("d", &v); RETURN_LONG(v > 0 ? 1 : v < 0 ? -1 : 0); }
+RT_FUNCTION(sqr) {
+    double v;
+    ARGS("d", &v);
+    if (v < 0) FAIL(5);
+    RETURN_DOUBLE(std::sqrt(v));
+}
+RT_FUNCTION(sin) { double v; ARGS("d", &v); RETURN_DOUBLE(std::sin(v)); }
+RT_FUNCTION(cos) { double v; ARGS("d", &v); RETURN_DOUBLE(std::cos(v)); }
+RT_FUNCTION(tan) { double v; ARGS("d", &v); RETURN_DOUBLE(std::tan(v)); }
+RT_FUNCTION(atn) { double v; ARGS("d", &v); RETURN_DOUBLE(std::atan(v)); }
+RT_FUNCTION(exp) {
+    double v;
+    ARGS("d", &v);
+    double r = std::exp(v);
+    if (std::isinf(r)) FAIL(6);
+    RETURN_DOUBLE(r);
+}
+RT_FUNCTION(log) {
+    double v;
+    ARGS("d", &v);
+    if (v <= 0) FAIL(5);
+    RETURN_DOUBLE(std::log(v));
+}
+RT_FUNCTION(rnd) {
+    double n;
+    ARGS("d", &n);
+    HostState& s = state();
+    if (n < 0) s.rng.seed(static_cast<std::uint32_t>(static_cast<std::int64_t>(n * 1000003)));
+    if (n != 0) s.last_rnd = std::uniform_real_distribution<double>(0.0, 1.0)(s.rng);
+    RETURN_DOUBLE(s.last_rnd);
+}
+RT_FUNCTION(randomize) {
+    double n;
+    ARGS("d", &n);
+    state().rng.seed(static_cast<std::uint32_t>(static_cast<std::int64_t>(n * 65536)));
+}
+RT_FUNCTION(timer) {
+    ZEND_PARSE_PARAMETERS_NONE();
+    auto now = std::chrono::system_clock::now();
+    std::time_t t = std::chrono::system_clock::to_time_t(now);
+    std::tm tm{};
+    localtime_r(&t, &tm);
+    double frac = std::chrono::duration<double>(now.time_since_epoch()).count();
+    frac -= std::floor(frac);
+    RETURN_DOUBLE(tm.tm_hour * 3600 + tm.tm_min * 60 + tm.tm_sec + frac);
+}
+
+// ---- strings
+
+RT_FUNCTION(len) {
+    zend_string* s;
+    ARGS("S", &s);
+    RETURN_LONG(static_cast<zend_long>(ZSTR_LEN(s)));
+}
+RT_FUNCTION(chr) {
+    zend_long c;
+    ARGS("l", &c);
+    if (c < 0 || c > 255) FAIL(5);
+    RETURN_CHAR(static_cast<unsigned char>(c));
+}
+RT_FUNCTION(asc) {
+    zend_string* s;
+    ARGS("S", &s);
+    if (ZSTR_LEN(s) == 0) FAIL(5);
+    RETURN_LONG(static_cast<unsigned char>(ZSTR_VAL(s)[0]));
+}
+RT_FUNCTION(space) {
+    zend_long n;
+    ARGS("l", &n);
+    if (n < 0 || n > 0x7fffffff) FAIL(5);
+    RETURN_STD_STRING(std::string(static_cast<std::size_t>(n), ' '));
+}
+RT_FUNCTION(string_chr) {
+    zend_long n, c;
+    ARGS("ll", &n, &c);
+    if (n < 0 || n > 0x7fffffff || c < 0 || c > 255) FAIL(5);
+    RETURN_STD_STRING(std::string(static_cast<std::size_t>(n), static_cast<char>(c)));
+}
+RT_FUNCTION(string_str) {
+    zend_long n;
+    zend_string* s;
+    ARGS("lS", &n, &s);
+    if (n < 0 || n > 0x7fffffff || ZSTR_LEN(s) == 0) FAIL(5);
+    RETURN_STD_STRING(std::string(static_cast<std::size_t>(n), ZSTR_VAL(s)[0]));
+}
+RT_FUNCTION(str_integer) { zend_long v; ARGS("l", &v); RETURN_STD_STRING(rt::format_integer(v)); }
+RT_FUNCTION(str_double) { double v; ARGS("d", &v); RETURN_STD_STRING(rt::format_double(v)); }
+RT_FUNCTION(val) { zend_string* s; ARGS("S", &s); RETURN_DOUBLE(rt::val(sv(s))); }
+RT_FUNCTION(left) {
+    zend_string* s;
+    zend_long n;
+    ARGS("Sl", &s, &n);
+    if (n < 0) FAIL(5);
+    RETURN_STD_STRING(std::string(sv(s).substr(0, static_cast<std::size_t>(n))));
+}
+RT_FUNCTION(right) {
+    zend_string* s;
+    zend_long n;
+    ARGS("Sl", &s, &n);
+    if (n < 0) FAIL(5);
+    std::string_view v = sv(s);
+    auto k = std::min<std::size_t>(v.size(), static_cast<std::size_t>(n));
+    RETURN_STD_STRING(std::string(v.substr(v.size() - k)));
+}
+RT_FUNCTION(mid) {
+    zend_string* s;
+    zend_long start, n;
+    ARGS("Sll", &s, &start, &n);
+    GUARD_BEGIN RETURN_STD_STRING(rt::mid(sv(s), start, n)); GUARD_END
+}
+RT_FUNCTION(ltrim) { zend_string* s; ARGS("S", &s); RETURN_STD_STRING(rt::ltrim(sv(s))); }
+RT_FUNCTION(rtrim) { zend_string* s; ARGS("S", &s); RETURN_STD_STRING(rt::rtrim(sv(s))); }
+RT_FUNCTION(ucase) { zend_string* s; ARGS("S", &s); RETURN_STD_STRING(rt::ucase(sv(s))); }
+RT_FUNCTION(lcase) { zend_string* s; ARGS("S", &s); RETURN_STD_STRING(rt::lcase(sv(s))); }
+RT_FUNCTION(instr) {
+    zend_long start;
+    zend_string *s, *f;
+    ARGS("lSS", &start, &s, &f);
+    GUARD_BEGIN RETURN_LONG(rt::instr(start, sv(s), sv(f))); GUARD_END
+}
+RT_FUNCTION(hex) { zend_long v; ARGS("l", &v); RETURN_STD_STRING(rt::hex(v)); }
+RT_FUNCTION(oct) { zend_long v; ARGS("l", &v); RETURN_STD_STRING(rt::oct(v)); }
+RT_FUNCTION(fixstr) {
+    zend_string* s;
+    zend_long n;
+    ARGS("Sl", &s, &n);
+    if (static_cast<zend_long>(ZSTR_LEN(s)) == n) RETURN_STR_COPY(s);
+    RETURN_STD_STRING(rt::fixstr(sv(s), n));
+}
+RT_FUNCTION(mkd) { double v; ARGS("d", &v); RETURN_STD_STRING(rt::mkd(v)); }
+RT_FUNCTION(mks) { double v; ARGS("d", &v); RETURN_STD_STRING(rt::mks(v)); }
+RT_FUNCTION(mki) { zend_long v; ARGS("l", &v); GUARD_BEGIN RETURN_STD_STRING(rt::mki(v)); GUARD_END }
+RT_FUNCTION(mkl) { zend_long v; ARGS("l", &v); GUARD_BEGIN RETURN_STD_STRING(rt::mkl(v)); GUARD_END }
+RT_FUNCTION(cvd) { zend_string* s; ARGS("S", &s); GUARD_BEGIN RETURN_DOUBLE(rt::cvd(sv(s))); GUARD_END }
+RT_FUNCTION(cvs) { zend_string* s; ARGS("S", &s); GUARD_BEGIN RETURN_DOUBLE(rt::cvs(sv(s))); GUARD_END }
+RT_FUNCTION(cvi) { zend_string* s; ARGS("S", &s); GUARD_BEGIN RETURN_LONG(rt::cvi(sv(s))); GUARD_END }
+RT_FUNCTION(cvl) { zend_string* s; ARGS("S", &s); GUARD_BEGIN RETURN_LONG(rt::cvl(sv(s))); GUARD_END }
+
+namespace {
+std::string local_time(const char* format) {
+    std::time_t t = std::time(nullptr);
+    std::tm tm{};
+    localtime_r(&t, &tm);
+    char buf[32];
+    std::strftime(buf, sizeof buf, format, &tm);
+    return buf;
+}
+}  // namespace
+
+RT_FUNCTION(date) { ZEND_PARSE_PARAMETERS_NONE(); RETURN_STD_STRING(local_time("%m-%d-%Y")); }
+RT_FUNCTION(time) { ZEND_PARSE_PARAMETERS_NONE(); RETURN_STD_STRING(local_time("%H:%M:%S")); }
+
+// ---- arrays and records
+// An array is a PHP array: key 0 holds the bounds [lower1, upper1, ...],
+// keys 1.. the elements in row-major order.
+
+RT_FUNCTION(dim) {
+    zval* args;
+    int argc;
+    ZEND_PARSE_PARAMETERS_START(3, -1)
+        Z_PARAM_VARIADIC('+', args, argc)
+    ZEND_PARSE_PARAMETERS_END();
+    constexpr zend_long kMax = 16 * 1024 * 1024;
+    zend_long count = 1;
+    zval bounds;
+    array_init_size(&bounds, static_cast<uint32_t>(argc - 1));
+    for (int i = 1; i + 1 < argc; i += 2) {
+        zend_long lo = zval_get_long(&args[i]);
+        zend_long hi = zval_get_long(&args[i + 1]);
+        if (hi < lo || hi - lo + 1 > kMax || (count *= hi - lo + 1) > kMax) {
+            zval_ptr_dtor(&bounds);
+            FAIL(hi < lo ? 9 : 7);
+        }
+        add_next_index_long(&bounds, lo);
+        add_next_index_long(&bounds, hi);
+    }
+    array_init_size(return_value, static_cast<uint32_t>(count + 1));
+    add_next_index_zval(return_value, &bounds);
+    for (zend_long i = 0; i < count; ++i) {
+        Z_TRY_ADDREF(args[0]);
+        add_next_index_zval(return_value, &args[0]);
+    }
+}
+
+RT_FUNCTION(index) {
+    zval* args;
+    int argc;
+    ZEND_PARSE_PARAMETERS_START(2, -1)
+        Z_PARAM_VARIADIC('+', args, argc)
+    ZEND_PARSE_PARAMETERS_END();
+    zval* arr = deref(&args[0]);
+    zval* bounds = Z_TYPE_P(arr) == IS_ARRAY ? zend_hash_index_find(Z_ARRVAL_P(arr), 0) : nullptr;
+    if (!bounds || Z_TYPE_P(bounds) != IS_ARRAY ||
+        zend_hash_num_elements(Z_ARRVAL_P(bounds)) != static_cast<uint32_t>(2 * (argc - 1))) {
+        FAIL(9);
+    }
+    zend_long offset = 0;
+    for (int i = 1; i < argc; ++i) {
+        zend_long lo = Z_LVAL_P(zend_hash_index_find(Z_ARRVAL_P(bounds), 2 * (i - 1)));
+        zend_long hi = Z_LVAL_P(zend_hash_index_find(Z_ARRVAL_P(bounds), 2 * (i - 1) + 1));
+        zend_long v = zval_get_long(&args[i]);
+        if (v < lo || v > hi) FAIL(9);
+        offset = offset * (hi - lo + 1) + (v - lo);
+    }
+    RETURN_LONG(offset + 1);
+}
+
+namespace {
+void bound(INTERNAL_FUNCTION_PARAMETERS, bool upper) {
+    zval* arr;
+    zend_long dim;
+    ARGS("zl", &arr, &dim);
+    arr = deref(arr);
+    zval* bounds = Z_TYPE_P(arr) == IS_ARRAY ? zend_hash_index_find(Z_ARRVAL_P(arr), 0) : nullptr;
+    zval* b = bounds && Z_TYPE_P(bounds) == IS_ARRAY && dim >= 1
+                  ? zend_hash_index_find(Z_ARRVAL_P(bounds), 2 * (dim - 1) + (upper ? 1 : 0))
+                  : nullptr;
+    if (!b) FAIL(9);
+    RETURN_LONG(Z_LVAL_P(b));
+}
+}  // namespace
+
+RT_FUNCTION(lbound) { bound(INTERNAL_FUNCTION_PARAM_PASSTHRU, false); }
+RT_FUNCTION(ubound) { bound(INTERNAL_FUNCTION_PARAM_PASSTHRU, true); }
+
+RT_FUNCTION(record_new) {
+    zend_string* spec;
+    ARGS("S", &spec);
+    auto& templates = state().record_templates;
+    std::string key(sv(spec));
+    auto it = templates.find(key);
+    if (it == templates.end()) {
+        zval z;
+        build_record(key, &z);
+        it = templates.emplace(key, z).first;
+    }
+    RETURN_COPY(&it->second);
+}
+
+// ---- DATA
+
+RT_FUNCTION(read_number) {
+    ZEND_PARSE_PARAMETERS_NONE();
+    GUARD_BEGIN RETURN_DOUBLE(state().data.read_number()); GUARD_END
+}
+RT_FUNCTION(read_string) {
+    ZEND_PARSE_PARAMETERS_NONE();
+    GUARD_BEGIN RETURN_STD_STRING(state().data.read_string()); GUARD_END
+}
+RT_FUNCTION(restore) {
+    zend_long i;
+    ARGS("l", &i);
+    state().data.restore(i);
+}
+
+// ---- files
+
+RT_FUNCTION(open) {
+    zend_string* path;
+    zend_long mode, number, reclen;
+    ARGS("Slll", &path, &mode, &number, &reclen);
+    GUARD_BEGIN
+    state().files.open(std::string(sv(path)), static_cast<rt::FileMode>(mode), number, reclen);
+    GUARD_END
+}
+RT_FUNCTION(close) {
+    zend_long number;
+    ARGS("l", &number);
+    GUARD_BEGIN
+    release_fields(number);
+    state().files.close(number);
+    GUARD_END
+}
+RT_FUNCTION(field) {
+    zend_long number, offset, width;
+    zval* var;
+    ARGS("lllz", &number, &offset, &width, &var);
+    GUARD_BEGIN
+    rt::OpenFile& file = state().files.get(number);
+    if (file.mode() != rt::FileMode::Random) rt::raise(54);
+    if (offset < 0 || width < 0 || offset + width > file.record_length()) rt::raise(50, "FIELD overflow");
+    if (!Z_ISREF_P(var)) rt::raise(51);
+    zend_reference* ref = Z_REF_P(var);
+    auto& list = state().fields[number];
+    bool found = false;
+    for (auto& b : list) {
+        if (b.ref == ref) {
+            b.offset = offset;
+            b.width = width;
+            found = true;
+        }
+    }
+    if (!found) {
+        GC_ADDREF(ref);
+        list.push_back(FieldBinding{ref, offset, width});
+    }
+    set_string(var, std::string_view(file.buffer()).substr(static_cast<std::size_t>(offset), static_cast<std::size_t>(width)));
+    GUARD_END
+}
+RT_FUNCTION(get) {
+    zend_long number, record;
+    ARGS("ll", &number, &record);
+    GUARD_BEGIN
+    state().files.get(number).get_record(record);
+    refresh_fields(number);
+    GUARD_END
+}
+RT_FUNCTION(put) {
+    zend_long number, record;
+    ARGS("ll", &number, &record);
+    GUARD_BEGIN state().files.get(number).put_record(record); GUARD_END
+}
+
+namespace {
+void set_field(INTERNAL_FUNCTION_PARAMETERS, bool right) {
+    zval* var;
+    zend_string* value;
+    ARGS("zS", &var, &value);
+    GUARD_BEGIN
+    auto place = [&](std::string_view v, std::size_t width) {
+        std::string s(v.substr(0, width));
+        if (right) return std::string(width - s.size(), ' ') + s;
+        s.resize(width, ' ');
+        return s;
+    };
+    if (Z_ISREF_P(var)) {
+        for (auto& [number, list] : state().fields) {
+            for (const auto& b : list) {
+                if (b.ref != Z_REF_P(var)) continue;
+                std::string& buf = state().files.get(number).buffer();
+                buf.replace(static_cast<std::size_t>(b.offset), static_cast<std::size_t>(b.width),
+                            place(sv(value), static_cast<std::size_t>(b.width)));
+                refresh_fields(number);
+                return;
+            }
+        }
+    }
+    zval* target = deref(var);
+    std::size_t width = Z_TYPE_P(target) == IS_STRING ? Z_STRLEN_P(target) : 0;
+    set_string(var, place(sv(value), width));
+    GUARD_END
+}
+}  // namespace
+
+RT_FUNCTION(lset) { set_field(INTERNAL_FUNCTION_PARAM_PASSTHRU, false); }
+RT_FUNCTION(rset) { set_field(INTERNAL_FUNCTION_PARAM_PASSTHRU, true); }
+
+RT_FUNCTION(eof) {
+    zend_long number;
+    ARGS("l", &number);
+    GUARD_BEGIN RETURN_LONG(state().files.get(number).eof() ? -1 : 0); GUARD_END
+}
+RT_FUNCTION(lof) {
+    zend_long number;
+    ARGS("l", &number);
+    GUARD_BEGIN RETURN_LONG(state().files.get(number).lof()); GUARD_END
+}
+RT_FUNCTION(freefile) {
+    ZEND_PARSE_PARAMETERS_NONE();
+    GUARD_BEGIN RETURN_LONG(state().files.free_file()); GUARD_END
+}
+RT_FUNCTION(kill) {
+    zend_string* path;
+    ARGS("S", &path);
+    GUARD_BEGIN
+    php_stream_wrapper* w = php_stream_locate_url_wrapper(ZSTR_VAL(path), nullptr, 0);
+    if (!w || !w->wops->unlink || !w->wops->unlink(w, ZSTR_VAL(path), 0, nullptr)) rt::raise(53, std::string(sv(path)));
+    GUARD_END
+}
+
+// ---- errors and program control
+
+RT_FUNCTION(program_init) {
+    zend_string *handler, *data;
+    ARGS("SS", &handler, &data);
+    HostState& s = state();
+    s.handler = std::string(sv(handler));
+    s.handler_entry = 0;
+    s.in_handler = false;
+    s.err = s.erl = 0;
+    s.data.load(sv(data));
+}
+RT_FUNCTION(on_error_goto) {
+    zend_long entry;
+    ARGS("l", &entry);
+    HostState& s = state();
+    s.handler_entry = entry;
+    // Inside a handler, ON ERROR GOTO 0 re-raises the current error.
+    if (entry == 0 && s.in_handler && s.err) FAIL(static_cast<int>(s.err));
+}
+RT_FUNCTION(raise) {
+    zend_long code;
+    ARGS("l", &code);
+    if (code < 1 || code > 255) code = 5;
+    FAIL(static_cast<int>(code));
+}
+RT_FUNCTION(err) { ZEND_PARSE_PARAMETERS_NONE(); RETURN_LONG(state().err); }
+RT_FUNCTION(erl) { ZEND_PARSE_PARAMETERS_NONE(); RETURN_LONG(state().erl); }
+RT_FUNCTION(err_description) { ZEND_PARSE_PARAMETERS_NONE(); RETURN_STD_STRING(state().err_description); }
+RT_FUNCTION(end_program) {
+    ZEND_PARSE_PARAMETERS_NONE();
+    zend_throw_unwind_exit();
+}
+
+// Called from the catch block of a function that traps errors. Runs the
+// active ON ERROR handler and returns its resume mode (0 RESUME, 1 RESUME
+// NEXT, 2+k RESUME label k), or -1 to rethrow the exception.
+RT_FUNCTION(error_trap) {
+    zval* exc;
+    ARGS("z", &exc);
+    HostState& s = state();
+    if (s.handler.empty() || s.handler_entry == 0 || s.in_handler || Z_TYPE_P(exc) != IS_OBJECT) RETURN_LONG(-1);
+    zend_object* obj = Z_OBJ_P(exc);
+    zend_long code = 255;
+    zend_class_entry* base = instanceof_function(obj->ce, zend_ce_exception) ? zend_ce_exception : zend_ce_error;
+    if (instanceof_function(obj->ce, pasic_error_ce)) {
+        zval rv;
+        code = zval_get_long(zend_read_property_ex(base, obj, ZSTR_KNOWN(ZEND_STR_CODE), 1, &rv));
+    } else if (instanceof_function(obj->ce, zend_ce_division_by_zero_error)) {
+        code = 11;
+    } else if (instanceof_function(obj->ce, zend_ce_arithmetic_error)) {
+        code = 6;
+    }
+    zval rv1, rv2;
+    zval* line = zend_read_property_ex(base, obj, ZSTR_KNOWN(ZEND_STR_LINE), 1, &rv1);
+    zval* message = zend_read_property_ex(base, obj, ZSTR_KNOWN(ZEND_STR_MESSAGE), 1, &rv2);
+    s.err = code;
+    s.erl = zval_get_long(line);
+    s.err_description = Z_TYPE_P(message) == IS_STRING ? std::string(Z_STRVAL_P(message), Z_STRLEN_P(message)) : "";
+
+    auto* fn = static_cast<zend_function*>(zend_hash_str_find_ptr(EG(function_table), s.handler.data(), s.handler.size()));
+    if (!fn) RETURN_LONG(-1);
+    zval arg, result;
+    ZVAL_LONG(&arg, s.handler_entry);
+    ZVAL_UNDEF(&result);
+    zend_fcall_info fci{};
+    fci.size = sizeof fci;
+    fci.retval = &result;
+    fci.params = &arg;
+    fci.param_count = 1;
+    ZVAL_UNDEF(&fci.function_name);
+    zend_fcall_info_cache fcc{};
+    fcc.function_handler = fn;
+    s.in_handler = true;
+    zend_call_function(&fci, &fcc);
+    s.in_handler = false;
+    if (EG(exception)) {
+        // An error inside the handler ends the program.
+        s.handler_entry = 0;
+        zval_ptr_dtor(&result);
+        RETURN_THROWS();
+    }
+    s.err = 0;
+    zend_long mode = zval_get_long(&result);
+    zval_ptr_dtor(&result);
+    RETURN_LONG(mode);
+}
+
+// ---- console (registered in the CLI only)
+
+RT_FUNCTION(cls) { zend_long m; ARGS("l", &m); GUARD_BEGIN console().cls(m); GUARD_END }
+RT_FUNCTION(locate) {
+    zend_long row, col, cursor;
+    ARGS("lll", &row, &col, &cursor);
+    GUARD_BEGIN console().locate(row, col, cursor); GUARD_END
+}
+RT_FUNCTION(color) {
+    zend_long fg, bg;
+    ARGS("ll", &fg, &bg);
+    GUARD_BEGIN console().color(fg, bg); GUARD_END
+}
+RT_FUNCTION(screen) { zend_long m; ARGS("l", &m); GUARD_BEGIN console().screen(m); GUARD_END }
+RT_FUNCTION(width) {
+    zend_long cols, rows;
+    ARGS("ll", &cols, &rows);
+    GUARD_BEGIN console().width(cols, rows); GUARD_END
+}
+RT_FUNCTION(view_print) {
+    zend_long top, bottom;
+    ARGS("ll", &top, &bottom);
+    GUARD_BEGIN console().view_print(top, bottom); GUARD_END
+}
+RT_FUNCTION(beep) {
+    ZEND_PARSE_PARAMETERS_NONE();
+    GUARD_BEGIN
+    rt::Speaker& sp = speaker();
+    if (state().audible) {
+        sp.beep();
+    } else {
+        console().beep();
+    }
+    GUARD_END
+}
+RT_FUNCTION(play) {
+    zend_string* music;
+    ARGS("S", &music);
+    GUARD_BEGIN speaker().play(std::string_view(ZSTR_VAL(music), ZSTR_LEN(music))); GUARD_END
+}
+RT_FUNCTION(sound) {
+    double frequency, ticks;
+    ARGS("dd", &frequency, &ticks);
+    GUARD_BEGIN speaker().sound(frequency, ticks); GUARD_END
+}
+RT_FUNCTION(play_count) {
+    zend_long n;
+    ARGS("l", &n);
+    GUARD_BEGIN RETURN_LONG(speaker().queued_notes()); GUARD_END
+}
+RT_FUNCTION(inkey) {
+    ZEND_PARSE_PARAMETERS_NONE();
+    std::string k = inkey();
+    if (EG(exception)) RETURN_THROWS();
+    RETURN_STD_STRING(k);
+}
+RT_FUNCTION(csrlin) {
+    ZEND_PARSE_PARAMETERS_NONE();
+    RETURN_LONG(state().console ? state().console->csrlin() : 1);
+}
+RT_FUNCTION(pos) {
+    ZEND_PARSE_PARAMETERS_NONE();
+    HostState& s = state();
+    RETURN_LONG(s.console ? s.console->pos() : static_cast<zend_long>(s.screen.column() + 1));
+}
+RT_FUNCTION(peek) { zend_long a; ARGS("l", &a); GUARD_BEGIN RETURN_LONG(dos().peek(a)); GUARD_END }
+RT_FUNCTION(poke) {
+    zend_long a, v;
+    ARGS("ll", &a, &v);
+    GUARD_BEGIN dos().poke(a, v); GUARD_END
+}
+RT_FUNCTION(def_seg) { zend_long seg; ARGS("l", &seg); GUARD_BEGIN dos().def_seg(seg); GUARD_END }
+RT_FUNCTION(varseg) {
+    zend_string* name;
+    zend_long key;
+    ARGS("Sl", &name, &key);
+    GUARD_BEGIN RETURN_LONG(dos().varseg(std::string(sv(name)))); GUARD_END
+}
+RT_FUNCTION(varptr) {
+    zend_string* name;
+    zend_long key, size;
+    ARGS("Sll", &name, &key, &size);
+    RETURN_LONG(rt::DosMemory::varptr(key, size));
+}
+RT_FUNCTION(call_absolute) {
+    zend_long offset;
+    ARGS("l", &offset);
+    GUARD_BEGIN dos().call_absolute(offset, state().console.get()); GUARD_END
+}
+
+PHP_FUNCTION(pasic_version) {
+    ZEND_PARSE_PARAMETERS_NONE();
+    RETURN_STRING(PHP_PASIC_VERSION);
+}
+
+#define RT_ENTRY(name) ZEND_NS_FALIAS("PASIC\\Runtime", name, pasic_rt_##name, arginfo_pasic_any)
+
+static const zend_function_entry pasic_functions[] = {
+    RT_ENTRY(print_string) RT_ENTRY(print_integer) RT_ENTRY(print_double) RT_ENTRY(print_zone)
+    RT_ENTRY(print_newline) RT_ENTRY(print_tab) RT_ENTRY(print_spc) RT_ENTRY(using_begin)
+    RT_ENTRY(using_number) RT_ENTRY(using_string) RT_ENTRY(using_end) RT_ENTRY(write_string)
+    RT_ENTRY(write_number) RT_ENTRY(write_separator)
+    RT_ENTRY(input_begin) RT_ENTRY(input_number) RT_ENTRY(input_string) RT_ENTRY(line_input)
+    RT_ENTRY(cint) RT_ENTRY(int) RT_ENTRY(fix) RT_ENTRY(abs) RT_ENTRY(sgn) RT_ENTRY(sqr) RT_ENTRY(sin)
+    RT_ENTRY(cos) RT_ENTRY(tan) RT_ENTRY(atn) RT_ENTRY(exp) RT_ENTRY(log) RT_ENTRY(rnd) RT_ENTRY(randomize)
+    RT_ENTRY(timer)
+    RT_ENTRY(len) RT_ENTRY(chr) RT_ENTRY(asc) RT_ENTRY(space) RT_ENTRY(string_chr) RT_ENTRY(string_str)
+    RT_ENTRY(str_integer) RT_ENTRY(str_double) RT_ENTRY(val) RT_ENTRY(left) RT_ENTRY(right) RT_ENTRY(mid)
+    RT_ENTRY(ltrim) RT_ENTRY(rtrim) RT_ENTRY(ucase) RT_ENTRY(lcase) RT_ENTRY(instr) RT_ENTRY(hex)
+    RT_ENTRY(oct) RT_ENTRY(fixstr) RT_ENTRY(mkd) RT_ENTRY(cvd) RT_ENTRY(mks) RT_ENTRY(cvs) RT_ENTRY(mki)
+    RT_ENTRY(cvi) RT_ENTRY(mkl) RT_ENTRY(cvl) RT_ENTRY(date) RT_ENTRY(time)
+    RT_ENTRY(dim) RT_ENTRY(index) RT_ENTRY(lbound) RT_ENTRY(ubound) RT_ENTRY(record_new)
+    RT_ENTRY(read_number) RT_ENTRY(read_string) RT_ENTRY(restore)
+    RT_ENTRY(open) RT_ENTRY(close)
+    ZEND_NS_FALIAS("PASIC\\Runtime", field, pasic_rt_field, arginfo_pasic_field)
+    RT_ENTRY(get) RT_ENTRY(put)
+    ZEND_NS_FALIAS("PASIC\\Runtime", lset, pasic_rt_lset, arginfo_pasic_lset)
+    ZEND_NS_FALIAS("PASIC\\Runtime", rset, pasic_rt_rset, arginfo_pasic_lset)
+    RT_ENTRY(eof) RT_ENTRY(lof) RT_ENTRY(freefile) RT_ENTRY(kill)
+    RT_ENTRY(program_init) RT_ENTRY(on_error_goto) RT_ENTRY(raise) RT_ENTRY(err) RT_ENTRY(erl)
+    RT_ENTRY(err_description) RT_ENTRY(end_program) RT_ENTRY(error_trap)
+    PHP_FE(pasic_version, arginfo_pasic_version)
+    PHP_FE_END
+};
+
+// Console capability: registered only when the SAPI is the CLI.
+static const zend_function_entry pasic_console_functions[] = {
+    RT_ENTRY(cls) RT_ENTRY(locate) RT_ENTRY(color) RT_ENTRY(screen) RT_ENTRY(width) RT_ENTRY(view_print)
+    RT_ENTRY(beep) RT_ENTRY(inkey) RT_ENTRY(csrlin) RT_ENTRY(pos) RT_ENTRY(peek) RT_ENTRY(poke)
+    RT_ENTRY(def_seg) RT_ENTRY(varseg) RT_ENTRY(varptr) RT_ENTRY(call_absolute)
+    RT_ENTRY(play) RT_ENTRY(sound) RT_ENTRY(play_count)
+    PHP_FE_END
+};
+
+// ------------------------------------------------------------- module
+
+namespace {
 
 bool is_pasic_file(const zend_string* filename) {
     std::string_view name(ZSTR_VAL(filename), ZSTR_LEN(filename));
@@ -53,125 +1334,48 @@ zend_op_array* pasic_compile_file(zend_file_handle* file_handle, int type) {
     file_handle->in_list = 1;
 
     zend_string* path = file_handle->opened_path ? file_handle->opened_path : file_handle->filename;
-    return pasic::zend_backend::compile(std::string_view(buf, len), path);
+    pasic::ir::LowerOptions options;
+    options.console = console_capability();
+    return pasic::zend_backend::compile(std::string_view(buf, len), path, options);
 }
 
-// ------------------------------------------------------------- PHP host
-
-class PhpOutput final : public pasic::runtime::OutputSink {
-public:
-    void write(std::string_view bytes) override { php_output_write(bytes.data(), bytes.size()); }
-};
-
-pasic::runtime::PrintState& print_state() { return *PASIC_G(print_state); }
+// Leaves the alternate screen before PHP prints an error.
+void pasic_error_cb(int type, zend_string* file, const uint32_t line, zend_string* message) {
+    if (rt::terminal::active() &&
+        (type & (E_ERROR | E_CORE_ERROR | E_COMPILE_ERROR | E_USER_ERROR | E_RECOVERABLE_ERROR | E_PARSE))) {
+        shutdown_console();
+    }
+    previous_error_cb(type, file, line, message);
+}
 
 }  // namespace
 
-// --------------------------------------------- runtime helper functions
-// Called by generated code (zend_backend.cpp: runtime_function_name).
-// They are internal to PASIC and may change without notice.
-
-ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(arginfo_print_string, 0, 1, IS_VOID, 0)
-    ZEND_ARG_TYPE_INFO(0, value, IS_STRING, 0)
-ZEND_END_ARG_INFO()
-
-ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(arginfo_print_integer, 0, 1, IS_VOID, 0)
-    ZEND_ARG_TYPE_INFO(0, value, IS_LONG, 0)
-ZEND_END_ARG_INFO()
-
-ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(arginfo_print_double, 0, 1, IS_VOID, 0)
-    ZEND_ARG_TYPE_INFO(0, value, IS_DOUBLE, 0)
-ZEND_END_ARG_INFO()
-
-ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(arginfo_print_void, 0, 0, IS_VOID, 0)
-ZEND_END_ARG_INFO()
-
-ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(arginfo_cint, 0, 1, IS_LONG, 0)
-    ZEND_ARG_TYPE_INFO(0, value, IS_DOUBLE, 0)
-ZEND_END_ARG_INFO()
-
-ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(arginfo_pasic_version, 0, 0, IS_STRING, 0)
-ZEND_END_ARG_INFO()
-
-static PHP_FUNCTION(pasic_print_string) {
-    zend_string* s;
-    ZEND_PARSE_PARAMETERS_START(1, 1)
-        Z_PARAM_STR(s)
-    ZEND_PARSE_PARAMETERS_END();
-    PhpOutput out;
-    print_state().print_string(out, std::string_view(ZSTR_VAL(s), ZSTR_LEN(s)));
-}
-
-static PHP_FUNCTION(pasic_print_integer) {
-    zend_long v;
-    ZEND_PARSE_PARAMETERS_START(1, 1)
-        Z_PARAM_LONG(v)
-    ZEND_PARSE_PARAMETERS_END();
-    PhpOutput out;
-    print_state().print_integer(out, v);
-}
-
-static PHP_FUNCTION(pasic_print_double) {
-    double v;
-    ZEND_PARSE_PARAMETERS_START(1, 1)
-        Z_PARAM_DOUBLE(v)
-    ZEND_PARSE_PARAMETERS_END();
-    PhpOutput out;
-    print_state().print_double(out, v);
-}
-
-static PHP_FUNCTION(pasic_print_zone) {
-    ZEND_PARSE_PARAMETERS_NONE();
-    PhpOutput out;
-    print_state().zone(out);
-}
-
-static PHP_FUNCTION(pasic_print_newline) {
-    ZEND_PARSE_PARAMETERS_NONE();
-    PhpOutput out;
-    print_state().newline(out);
-}
-
-static PHP_FUNCTION(pasic_cint) {
-    double v;
-    ZEND_PARSE_PARAMETERS_START(1, 1)
-        Z_PARAM_DOUBLE(v)
-    ZEND_PARSE_PARAMETERS_END();
-    auto r = pasic::runtime::cint(v);
-    if (!r) {
-        // TODO(errors): become PASIC runtime error 6 once ON ERROR exists.
-        zend_throw_error(zend_ce_arithmetic_error, "Overflow");
-        RETURN_THROWS();
-    }
-    RETURN_LONG(*r);
-}
-
-PHP_FUNCTION(pasic_version) {
-    ZEND_PARSE_PARAMETERS_NONE();
-    RETURN_STRING(PHP_PASIC_VERSION);
-}
-
-static const zend_function_entry pasic_functions[] = {
-    ZEND_NS_FALIAS("PASIC\\Runtime", print_string, pasic_print_string, arginfo_print_string)
-    ZEND_NS_FALIAS("PASIC\\Runtime", print_integer, pasic_print_integer, arginfo_print_integer)
-    ZEND_NS_FALIAS("PASIC\\Runtime", print_double, pasic_print_double, arginfo_print_double)
-    ZEND_NS_FALIAS("PASIC\\Runtime", print_zone, pasic_print_zone, arginfo_print_void)
-    ZEND_NS_FALIAS("PASIC\\Runtime", print_newline, pasic_print_newline, arginfo_print_void)
-    ZEND_NS_FALIAS("PASIC\\Runtime", cint, pasic_cint, arginfo_cint)
-    PHP_FE(pasic_version, arginfo_pasic_version)
-    PHP_FE_END
-};
-
-// ------------------------------------------------------------- module
+PHP_INI_BEGIN()
+    STD_PHP_INI_ENTRY("pasic.console", "auto", PHP_INI_ALL, OnUpdateString, console, zend_pasic_globals, pasic_globals)
+    STD_PHP_INI_ENTRY("pasic.lpt1", "", PHP_INI_ALL, OnUpdateString, lpt1, zend_pasic_globals, pasic_globals)
+    STD_PHP_INI_ENTRY("pasic.audio", "auto", PHP_INI_ALL, OnUpdateString, audio, zend_pasic_globals, pasic_globals)
+PHP_INI_END()
 
 static PHP_GINIT_FUNCTION(pasic) {
 #if defined(COMPILE_DL_PASIC) && defined(ZTS)
     ZEND_TSRMLS_CACHE_UPDATE();
 #endif
-    pasic_globals->print_state = nullptr;
+    pasic_globals->state = nullptr;
+    pasic_globals->console = nullptr;
+    pasic_globals->lpt1 = nullptr;
+    pasic_globals->audio = nullptr;
 }
 
 static PHP_MINIT_FUNCTION(pasic) {
+    REGISTER_INI_ENTRIES();
+    zend_class_entry ce;
+    INIT_CLASS_ENTRY(ce, "PasicError", nullptr);
+    pasic_error_ce = zend_register_internal_class_ex(&ce, zend_ce_error);
+    if (is_cli()) {
+        zend_register_functions(nullptr, pasic_console_functions, nullptr, type);
+        previous_error_cb = zend_error_cb;
+        zend_error_cb = pasic_error_cb;
+    }
     previous_compile_file = zend_compile_file;
     zend_compile_file = pasic_compile_file;
     return SUCCESS;
@@ -179,6 +1383,8 @@ static PHP_MINIT_FUNCTION(pasic) {
 
 static PHP_MSHUTDOWN_FUNCTION(pasic) {
     if (zend_compile_file == pasic_compile_file) zend_compile_file = previous_compile_file;
+    if (zend_error_cb == pasic_error_cb) zend_error_cb = previous_error_cb;
+    UNREGISTER_INI_ENTRIES();
     return SUCCESS;
 }
 
@@ -186,13 +1392,15 @@ static PHP_RINIT_FUNCTION(pasic) {
 #if defined(COMPILE_DL_PASIC) && defined(ZTS)
     ZEND_TSRMLS_CACHE_UPDATE();
 #endif
-    PASIC_G(print_state) = new pasic::runtime::PrintState();
+    PASIC_G(state) = new HostState();
     return SUCCESS;
 }
 
 static PHP_RSHUTDOWN_FUNCTION(pasic) {
-    delete PASIC_G(print_state);
-    PASIC_G(print_state) = nullptr;
+    shutdown_speaker();
+    shutdown_console();
+    delete PASIC_G(state);
+    PASIC_G(state) = nullptr;
     return SUCCESS;
 }
 
@@ -200,7 +1408,10 @@ static PHP_MINFO_FUNCTION(pasic) {
     php_info_print_table_start();
     php_info_print_table_row(2, "PASIC support", "enabled");
     php_info_print_table_row(2, "Version", PHP_PASIC_VERSION);
+    php_info_print_table_row(2, "Console capability", console_capability() ? "yes" : "no");
+    php_info_print_table_row(2, "Audio library", rt::audio_library().c_str());
     php_info_print_table_end();
+    DISPLAY_INI_ENTRIES();
 }
 
 zend_module_entry pasic_module_entry = {

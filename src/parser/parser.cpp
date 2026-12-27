@@ -386,13 +386,46 @@ Result<ExprList> Parser::parse_expression_list() {
     return list;
 }
 
-Result<std::unique_ptr<NameExpr>> Parser::parse_lvalue() {
+Result<ExprPtr> Parser::parse_lvalue() {
     PASIC_TRY(Token name, expect_name("variable name"));
     auto e = make_node<NameExpr>(name.loc);
     e->name = name.text;
     e->suffix = name.suffix;
     PASIC_CHECK(parse_call_args(e->has_parens, e->args));
-    return e;
+    return parse_members(std::move(e));
+}
+
+Result<ExprPtr> Parser::parse_members(ExprPtr base) {
+    while (check(TokenKind::Dot)) {
+        const Token& dot = advance();
+        PASIC_TRY(Token field, expect(TokenKind::Identifier, "field name after '.'"));
+        auto m = make_node<MemberExpr>(dot.loc);
+        m->base = std::move(base);
+        m->field = field.text;
+        m->suffix = field.suffix;
+        base = std::move(m);
+    }
+    return base;
+}
+
+Result<ExprList> Parser::parse_optional_args() {
+    ExprList args;
+    if (at_statement_end()) return args;
+    for (;;) {
+        if (check(TokenKind::Comma)) {
+            args.push_back(nullptr);
+        } else {
+            PASIC_TRY(ExprPtr e, parse_expression());
+            args.push_back(std::move(e));
+            if (at_statement_end()) break;
+        }
+        PASIC_CHECK(expect(TokenKind::Comma, "','"));
+        if (at_statement_end()) {
+            args.push_back(nullptr);
+            break;
+        }
+    }
+    return args;
 }
 
 Result<void> Parser::parse_call_args(bool& has_parens, ExprList& args) {
@@ -531,7 +564,9 @@ Result<ExprPtr> Parser::parse_primary() {
         case TokenKind::Backslash:
             return parse_php_name();
         case TokenKind::Identifier: {
-            if (is_reserved(t)) {
+            // PLAY(n) is a function as well as a statement.
+            bool function_form = t.is_keyword("PLAY") && check(TokenKind::LParen, 1);
+            if (is_reserved(t) && !function_form) {
                 return error_at(t, std::format("expected expression, found reserved word {}", describe(t)));
             }
             advance();
@@ -539,7 +574,7 @@ Result<ExprPtr> Parser::parse_primary() {
             e->name = t.text;
             e->suffix = t.suffix;
             PASIC_CHECK(parse_call_args(e->has_parens, e->args));
-            return e;
+            return parse_members(std::move(e));
         }
         default:
             return error_at(t, std::format("expected expression, found {}", describe(t)));

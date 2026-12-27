@@ -44,3 +44,28 @@ endif()
 add_executable(registry_test unit/registry_test.cpp)
 target_link_libraries(registry_test PRIVATE pasic_frontend)
 add_test(NAME unit/registry COMMAND registry_test)
+
+# QBasic's MONEY.BAS end to end (console capability). The program is not in
+# the repository: tests/money/fetch.sh downloads it; without it the test is
+# skipped.
+if(PASIC_HAVE_PHP)
+    add_test(NAME money/MONEY.BAS
+        COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/money/money_test.sh ${PHP_EXECUTABLE} ${PASIC_PHP_EXTENSION})
+    set_tests_properties(money/MONEY.BAS PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 120)
+endif()
+
+add_executable(sound_test unit/sound_test.cpp)
+target_link_libraries(sound_test PRIVATE pasic_frontend)
+add_test(NAME unit/sound COMMAND sound_test)
+
+# Vendored third-party code matches the SBOM (DEPENDENCIES.md).
+add_test(NAME deps/sbom COMMAND ${CMAKE_COMMAND} -DROOT=${PROJECT_SOURCE_DIR} -P ${CMAKE_CURRENT_SOURCE_DIR}/check_sbom.cmake)
+
+# QBasic's NIBBLES.BAS end to end (console capability, PLAY, STATIC). Not in
+# the repository: tests/nibbles/fetch.sh downloads it; without it the test is
+# skipped.
+if(PASIC_HAVE_PHP)
+    add_test(NAME nibbles/NIBBLES.BAS
+        COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/nibbles/nibbles_test.sh ${PHP_EXECUTABLE} ${PASIC_PHP_EXTENSION})
+    set_tests_properties(nibbles/NIBBLES.BAS PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 180)
+endif()

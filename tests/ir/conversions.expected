@@ -1,4 +1,5 @@
-vars: A%:int B%:int X#:dbl C#:dbl I%:int D#:dbl E%:int F%:int S$:str T$:str G%:int
+MAIN <main>
+vars: A%:int(global) B%:int(global) X#:dbl(global) C#:dbl(global) I%:int(global) D#:dbl(global) E%:int(global) F%:int(global) S$:str(global) T$:str(global) G%:int(global)
 temps: 11
   A%:int = assign 2
   t0:int = call cint(X#:dbl)
@@ -17,14 +18,14 @@ temps: 11
   S$:str = assign t7:str
   t8:int = call strcmp(S$:str, "a")
   t9:bool = eq t8:int, 0
-  jumpif.false t9:bool -> L1
+  jumpif.false t9:bool -> L2
   t10:int = not G%:int
   G%:int = assign t10:int
-  jump -> L0
+  jump -> L1
+L2:
 L1:
-L0:
-  call print_integer(4)
-  call print_integer(-4)
-  call print_newline()
+  call print_integer(0, 4)
+  call print_integer(0, -4)
+  call print_newline(0)
   end
 exit: 0

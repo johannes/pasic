@@ -1,0 +1,69 @@
+{
+  "bomFormat": "CycloneDX",
+  "specVersion": "1.6",
+  "version": 1,
+  "metadata": {
+    "timestamp": "2026-12-27T00:00:00Z",
+    "component": {
+      "type": "library",
+      "bom-ref": "pasic",
+      "name": "pasic",
+      "version": "0.1.0-dev",
+      "description": "QuickBASIC-style BASIC compiler to Zend opcodes, as a PHP extension"
+    }
+  },
+  "components": [
+    {
+      "type": "library",
+      "bom-ref": "miniaudio",
+      "name": "miniaudio",
+      "version": "0.11.26",
+      "author": "David Reid",
+      "description": "Single-file audio playback library; vendored, compiled into pasic.so for PLAY, SOUND, and BEEP",
+      "scope": "required",
+      "licenses": [{ "expression": "Unlicense OR MIT-0" }],
+      "purl": "pkg:github/mackron/miniaudio@0.11.26",
+      "hashes": [
+        { "alg": "SHA-256", "content": "6b376c7fbb1352ba1e0e432ab66069b335ea9405e45cb6c30b97ef0f3c9c3e0e" }
+      ],
+      "externalReferences": [
+        { "type": "vcs", "url": "https://github.com/mackron/miniaudio", "comment": "tag 0.11.26, commit 877ea4a7c2601c7b0f2a44e83dfac42e6470fea6" },
+        { "type": "website", "url": "https://miniaud.io" },
+        { "type": "license", "url": "https://github.com/mackron/miniaudio/blob/0.11.26/LICENSE" }
+      ],
+      "evidence": {
+        "occurrences": [
+          { "location": "third_party/miniaudio/miniaudio.h" },
+          { "location": "third_party/miniaudio/LICENSE" }
+        ]
+      },
+      "properties": [
+        { "name": "pasic:vendored-file", "value": "third_party/miniaudio/miniaudio.h" },
+        { "name": "pasic:license-file-sha256", "value": "457f1b500e0adf6bc059edddfa78a2f62012e7c3bb43476c20e0bd23b25ba0eb" },
+        { "name": "pasic:modified", "value": "false" }
+      ]
+    },
+    {
+      "type": "platform",
+      "bom-ref": "php",
+      "name": "php",
+      "version": "8.4",
+      "description": "Host runtime; headers used at build time (php8.4-dev), loads pasic.so at run time; not distributed with pasic",
+      "scope": "required",
+      "licenses": [{ "license": { "id": "PHP-3.01" } }],
+      "purl": "pkg:generic/php@8.4",
+      "externalReferences": [{ "type": "website", "url": "https://www.php.net" }]
+    },
+    {
+      "type": "library",
+      "bom-ref": "system-audio",
+      "name": "system audio libraries",
+      "description": "Loaded at run time with dlopen() by miniaudio when present: PipeWire/PulseAudio (libpulse), ALSA (libasound), JACK, sndio, OSS on Linux/BSD; CoreAudio on macOS; WASAPI/DirectSound/WinMM on Windows. Not linked or distributed.",
+      "scope": "optional"
+    }
+  ],
+  "dependencies": [
+    { "ref": "pasic", "dependsOn": ["miniaudio", "php"] },
+    { "ref": "miniaudio", "dependsOn": ["system-audio"] }
+  ]
+}

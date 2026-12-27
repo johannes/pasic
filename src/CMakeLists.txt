@@ -8,12 +8,33 @@ add_library(pasic_frontend STATIC
     parser/core_statements.cpp
     ir/ir_print.cpp
     ir/lower.cpp
+    ir/lower_intrinsics.cpp
+    ir/lower_statements.cpp
     ir/pipeline.cpp
     runtime/runtime.cpp
+    runtime/files.cpp
+    runtime/console.cpp
+    runtime/terminal.cpp
+    runtime/sound.cpp
 )
 target_include_directories(pasic_frontend PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 # Linked into the PHP extension, a shared object.
 set_target_properties(pasic_frontend PROPERTIES POSITION_INDEPENDENT_CODE ON)
+
+# Audio device output (miniaudio). miniaudio loads the platform's audio
+# libraries at runtime, so only threads and dlopen are linked.
+find_package(Threads REQUIRED)
+add_library(pasic_audio STATIC
+    runtime/audio_device.cpp
+    runtime/miniaudio_impl.cpp
+)
+target_include_directories(pasic_audio PRIVATE ${PROJECT_SOURCE_DIR}/third_party/miniaudio)
+target_link_libraries(pasic_audio PUBLIC pasic_frontend Threads::Threads ${CMAKE_DL_LIBS})
+if(UNIX AND NOT APPLE)
+    target_link_libraries(pasic_audio PUBLIC m)
+endif()
+set_target_properties(pasic_audio PROPERTIES POSITION_INDEPENDENT_CODE ON)
+set_source_files_properties(runtime/miniaudio_impl.cpp PROPERTIES COMPILE_OPTIONS "-w")
 
 add_executable(pasic main.cpp)
 target_link_libraries(pasic PRIVATE pasic_frontend)
@@ -35,7 +56,7 @@ if(PHP_CONFIG)
         -Wno-pedantic -Wno-unused-parameter -Wno-missing-field-initializers
         -Wno-c99-designator -Wno-deprecated-enum-enum-conversion)
     target_compile_definitions(pasic_php PRIVATE COMPILE_DL_PASIC HAVE_CONFIG_H)
-    target_link_libraries(pasic_php PRIVATE pasic_frontend)
+    target_link_libraries(pasic_php PRIVATE pasic_frontend pasic_audio)
     set_target_properties(pasic_php PROPERTIES PREFIX "" OUTPUT_NAME pasic)
     set(PASIC_PHP_EXTENSION $<TARGET_FILE:pasic_php> PARENT_SCOPE)
     set(PASIC_HAVE_PHP ON PARENT_SCOPE)
