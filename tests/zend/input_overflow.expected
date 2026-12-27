@@ -1,0 +1,13 @@
+Name, age? Redo from start
+Name, age? Redo from start
+Name, age? Ann 42 
+? Redo from start
+?  7 
+ 9223372036854775806 
+error 6 at 11 
+resumed 0 
+error 6 at 13 
+error 6 at 14 
+error 6 at 15 
+-1 
+exit: 0

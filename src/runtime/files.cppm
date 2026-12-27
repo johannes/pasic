@@ -49,8 +49,23 @@ public:
     void get_record(std::int64_t record);  // -1: next
     void put_record(std::int64_t record);
 
+    // GET/PUT with a variable. RANDOM: `pos` is the record (-1: next) and
+    // the bytes are the start of the record; BINARY: `pos` is the byte
+    // position (1-based, -1: current). Reading past the end gives NULs.
+    std::string get_bytes(std::int64_t pos, std::int64_t count);
+    void put_bytes(std::int64_t pos, std::string_view bytes);
+    // INPUT$(n, #file): the next `count` characters; error 62 at the end.
+    std::string read_chars(std::int64_t count);
+
+    // SEEK #file, pos / SEEK(file) / LOC(file): records for RANDOM files,
+    // bytes (1-based) otherwise.
+    void seek(std::int64_t pos);
+    std::int64_t position();
+    std::int64_t loc();
+
 private:
     void fill();
+    std::int64_t byte_position();  // stream position, minus unread read-ahead
     std::unique_ptr<Stream> stream_;
     FileMode mode_;
     std::int64_t record_length_;

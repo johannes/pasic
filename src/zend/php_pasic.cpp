@@ -17,6 +17,7 @@
 
 #include "zend/php_includes.hpp"
 #include "zend/zend_backend.hpp"
+#include "zend/interop.hpp"
 #include "SAPI.h"
 #include "main/php_streams.h"
 #include "main/php_output.h"
@@ -632,12 +633,21 @@ RT_FUNCTION(write_separator) {
 RT_FUNCTION(input_begin) {
     zend_string* prompt;
     zend_long question;
-    ARGS("Sl", &prompt, &question);
+    zend_string* fields;
+    ARGS("SlS", &prompt, &question, &fields);
     GUARD_BEGIN
-    rt::TextOutput& out = output(0);
-    out.write(sv(prompt));
-    if (question) out.write("? ");
-    state().input.emplace(keyboard_line());
+    for (;;) {
+        rt::TextOutput& out = output(0);
+        out.write(sv(prompt));
+        if (question) out.write("? ");
+        std::string line = keyboard_line();
+        if (rt::input_line_matches(line, sv(fields))) {
+            state().input.emplace(std::move(line));
+            break;
+        }
+        // Wrong number of fields or an invalid number: ask again.
+        output(0).write("Redo from start\n");
+    }
     GUARD_END
 }
 
@@ -818,6 +828,12 @@ RT_FUNCTION(instr) {
 }
 RT_FUNCTION(hex) { zend_long v; ARGS("l", &v); RETURN_STD_STRING(rt::hex(v)); }
 RT_FUNCTION(oct) { zend_long v; ARGS("l", &v); RETURN_STD_STRING(rt::oct(v)); }
+RT_FUNCTION(mid_assign) {
+    zend_string *s, *repl;
+    zend_long start, length;
+    ARGS("SllS", &s, &start, &length, &repl);
+    GUARD_BEGIN RETURN_STD_STRING(rt::mid_assign(std::string(sv(s)), start, length, sv(repl))); GUARD_END
+}
 RT_FUNCTION(fixstr) {
     zend_string* s;
     zend_long n;
@@ -855,11 +871,12 @@ RT_FUNCTION(time) { ZEND_PARSE_PARAMETERS_NONE(); RETURN_STD_STRING(local_time("
 RT_FUNCTION(dim) {
     zval* args;
     int argc;
-    ZEND_PARSE_PARAMETERS_START(3, -1)
+    ZEND_PARSE_PARAMETERS_START(1, -1)
         Z_PARAM_VARIADIC('+', args, argc)
     ZEND_PARSE_PARAMETERS_END();
     constexpr zend_long kMax = 16 * 1024 * 1024;
-    zend_long count = 1;
+    // Without bounds: an erased dynamic array, which no subscript fits.
+    zend_long count = argc == 1 ? 0 : 1;
     zval bounds;
     array_init_size(&bounds, static_cast<uint32_t>(argc - 1));
     for (int i = 1; i + 1 < argc; i += 2) {
@@ -877,6 +894,74 @@ RT_FUNCTION(dim) {
     for (zend_long i = 0; i < count; ++i) {
         Z_TRY_ADDREF(args[0]);
         add_next_index_zval(return_value, &args[0]);
+    }
+}
+
+namespace {
+// Bounds of a PASIC array: [lower1, upper1, lower2, upper2, ...].
+std::vector<zend_long> array_bounds(zval* arr) {
+    std::vector<zend_long> out;
+    arr = deref(arr);
+    zval* b = Z_TYPE_P(arr) == IS_ARRAY ? zend_hash_index_find(Z_ARRVAL_P(arr), 0) : nullptr;
+    if (!b || Z_TYPE_P(b) != IS_ARRAY) return out;
+    zval* v;
+    ZEND_HASH_FOREACH_VAL(Z_ARRVAL_P(b), v) { out.push_back(zval_get_long(v)); }
+    ZEND_HASH_FOREACH_END();
+    return out;
+}
+}  // namespace
+
+// REDIM PRESERVE: copies the elements of `old` whose subscripts exist in `fresh`.
+RT_FUNCTION(array_preserve) {
+    zval *old, *fresh;
+    ARGS("zz", &old, &fresh);
+    old = deref(old);
+    std::vector<zend_long> ob = array_bounds(old), nb = array_bounds(fresh);
+    RETVAL_COPY(fresh);
+    if (ob.size() != nb.size() || ob.empty()) return;
+    std::size_t dims = nb.size() / 2;
+    std::vector<zend_long> sub(dims);
+    for (std::size_t d = 0; d < dims; ++d) sub[d] = nb[2 * d];
+    SEPARATE_ARRAY(return_value);
+    for (zend_long key = 1;; ++key) {
+        bool inside = true;
+        zend_long offset = 0;
+        for (std::size_t d = 0; d < dims; ++d) {
+            if (sub[d] < ob[2 * d] || sub[d] > ob[2 * d + 1]) inside = false;
+            offset = offset * (ob[2 * d + 1] - ob[2 * d] + 1) + (sub[d] - ob[2 * d]);
+        }
+        if (inside) {
+            if (zval* v = zend_hash_index_find(Z_ARRVAL_P(old), offset + 1)) {
+                Z_TRY_ADDREF_P(v);
+                zend_hash_index_update(Z_ARRVAL_P(return_value), key, v);
+            }
+        }
+        // Next subscript, row-major (last dimension fastest).
+        std::size_t d = dims;
+        while (d > 0) {
+            --d;
+            if (++sub[d] <= nb[2 * d + 1]) break;
+            sub[d] = nb[2 * d];
+            if (d == 0) return;
+        }
+    }
+}
+
+// ERASE of a static array: same bounds, every element the default.
+RT_FUNCTION(array_reset) {
+    zval *arr, *def;
+    ARGS("zz", &arr, &def);
+    arr = deref(arr);
+    if (Z_TYPE_P(arr) != IS_ARRAY) FAIL(9);
+    zval* bounds = zend_hash_index_find(Z_ARRVAL_P(arr), 0);
+    if (!bounds) FAIL(9);
+    uint32_t count = zend_hash_num_elements(Z_ARRVAL_P(arr)) - 1;
+    array_init_size(return_value, count + 1);
+    Z_TRY_ADDREF_P(bounds);
+    add_next_index_zval(return_value, bounds);
+    for (uint32_t i = 0; i < count; ++i) {
+        Z_TRY_ADDREF_P(def);
+        add_next_index_zval(return_value, def);
     }
 }
 
@@ -1008,6 +1093,59 @@ RT_FUNCTION(put) {
     ARGS("ll", &number, &record);
     GUARD_BEGIN state().files.get(number).put_record(record); GUARD_END
 }
+RT_FUNCTION(get_bytes) {
+    zend_long number, pos, count;
+    ARGS("lll", &number, &pos, &count);
+    GUARD_BEGIN
+    rt::OpenFile& f = state().files.get(number);
+    std::string bytes = f.get_bytes(pos, count);
+    if (f.mode() == rt::FileMode::Random) refresh_fields(number);  // the record buffer changed
+    RETURN_STD_STRING(bytes);
+    GUARD_END
+}
+RT_FUNCTION(put_bytes) {
+    zend_long number, pos;
+    zend_string* bytes;
+    ARGS("llS", &number, &pos, &bytes);
+    GUARD_BEGIN
+    rt::OpenFile& f = state().files.get(number);
+    f.put_bytes(pos, sv(bytes));
+    if (f.mode() == rt::FileMode::Random) refresh_fields(number);
+    GUARD_END
+}
+RT_FUNCTION(seek) {
+    zend_long number, pos;
+    ARGS("ll", &number, &pos);
+    GUARD_BEGIN state().files.get(number).seek(pos); GUARD_END
+}
+RT_FUNCTION(seek_position) {
+    zend_long number;
+    ARGS("l", &number);
+    GUARD_BEGIN RETURN_LONG(state().files.get(number).position()); GUARD_END
+}
+RT_FUNCTION(loc) {
+    zend_long number;
+    ARGS("l", &number);
+    GUARD_BEGIN RETURN_LONG(state().files.get(number).loc()); GUARD_END
+}
+// INPUT$(n[, #file]); from the keyboard (console only) without echo.
+RT_FUNCTION(input_chars) {
+    zend_long count, number;
+    ARGS("ll", &count, &number);
+    GUARD_BEGIN
+    if (count < 1 || count > 32767) rt::raise(5);
+    if (number != 0) RETURN_STD_STRING(state().files.get(number).read_chars(count));
+    console();
+    std::string out;
+    while (static_cast<zend_long>(out.size()) < count) {
+        std::string key = wait_key();
+        if (key.empty()) rt::raise(62);
+        out += key;
+    }
+    out.resize(static_cast<std::size_t>(count));
+    RETURN_STD_STRING(out);
+    GUARD_END
+}
 
 namespace {
 void set_field(INTERNAL_FUNCTION_PARAMETERS, bool right) {
@@ -1116,6 +1254,10 @@ RT_FUNCTION(error_trap) {
         code = zval_get_long(zend_read_property_ex(base, obj, ZSTR_KNOWN(ZEND_STR_CODE), 1, &rv));
     } else if (instanceof_function(obj->ce, zend_ce_division_by_zero_error)) {
         code = 11;
+    } else if (instanceof_function(obj->ce, zend_ce_type_error) && !instanceof_function(obj->ce, zend_ce_argument_count_error)) {
+        code = 13;  // a PHP function rejected an argument
+    } else if (instanceof_function(obj->ce, zend_ce_argument_count_error) || instanceof_function(obj->ce, zend_ce_value_error)) {
+        code = 5;   // Illegal function call
     } else if (instanceof_function(obj->ce, zend_ce_arithmetic_error)) {
         code = 6;
     }
@@ -1263,13 +1405,14 @@ static const zend_function_entry pasic_functions[] = {
     RT_ENTRY(len) RT_ENTRY(chr) RT_ENTRY(asc) RT_ENTRY(space) RT_ENTRY(string_chr) RT_ENTRY(string_str)
     RT_ENTRY(str_integer) RT_ENTRY(str_double) RT_ENTRY(val) RT_ENTRY(left) RT_ENTRY(right) RT_ENTRY(mid)
     RT_ENTRY(ltrim) RT_ENTRY(rtrim) RT_ENTRY(ucase) RT_ENTRY(lcase) RT_ENTRY(instr) RT_ENTRY(hex)
-    RT_ENTRY(oct) RT_ENTRY(fixstr) RT_ENTRY(mkd) RT_ENTRY(cvd) RT_ENTRY(mks) RT_ENTRY(cvs) RT_ENTRY(mki)
+    RT_ENTRY(oct) RT_ENTRY(mid_assign) RT_ENTRY(fixstr) RT_ENTRY(mkd) RT_ENTRY(cvd) RT_ENTRY(mks) RT_ENTRY(cvs) RT_ENTRY(mki)
     RT_ENTRY(cvi) RT_ENTRY(mkl) RT_ENTRY(cvl) RT_ENTRY(date) RT_ENTRY(time)
-    RT_ENTRY(dim) RT_ENTRY(index) RT_ENTRY(lbound) RT_ENTRY(ubound) RT_ENTRY(record_new)
+    RT_ENTRY(dim) RT_ENTRY(array_preserve) RT_ENTRY(array_reset) RT_ENTRY(index) RT_ENTRY(lbound) RT_ENTRY(ubound) RT_ENTRY(record_new)
     RT_ENTRY(read_number) RT_ENTRY(read_string) RT_ENTRY(restore)
     RT_ENTRY(open) RT_ENTRY(close)
     ZEND_NS_FALIAS("PASIC\\Runtime", field, pasic_rt_field, arginfo_pasic_field)
-    RT_ENTRY(get) RT_ENTRY(put)
+    RT_ENTRY(get) RT_ENTRY(put) RT_ENTRY(get_bytes) RT_ENTRY(put_bytes) RT_ENTRY(seek)
+    RT_ENTRY(seek_position) RT_ENTRY(loc) RT_ENTRY(input_chars)
     ZEND_NS_FALIAS("PASIC\\Runtime", lset, pasic_rt_lset, arginfo_pasic_lset)
     ZEND_NS_FALIAS("PASIC\\Runtime", rset, pasic_rt_rset, arginfo_pasic_lset)
     RT_ENTRY(eof) RT_ENTRY(lof) RT_ENTRY(freefile) RT_ENTRY(kill)
@@ -1322,7 +1465,8 @@ zend_op_array* pasic_compile_file(zend_file_handle* file_handle, int type) {
     zend_string* path = file_handle->opened_path ? file_handle->opened_path : file_handle->filename;
     pasic::ir::LowerOptions options;
     options.console = console_capability();
-    return pasic::zend_backend::compile(std::string_view(buf, len), path, options);
+    options.php_constant = pasic::zend_host::compile_time_constant;
+    return pasic::zend_backend::compile(std::string_view(buf, len), path, options, pasic::zend_host::source_reader());
 }
 
 // Leaves the alternate screen before PHP prints an error.
@@ -1357,6 +1501,9 @@ static PHP_MINIT_FUNCTION(pasic) {
     zend_class_entry ce;
     INIT_CLASS_ENTRY(ce, "PasicError", nullptr);
     pasic_error_ce = zend_register_internal_class_ex(&ce, zend_ce_error);
+    pasic::zend_host::error_class = pasic_error_ce;
+    pasic::zend_host::register_interop_classes();
+    zend_register_functions(nullptr, pasic::zend_host::interop_functions, nullptr, type);
     if (is_cli()) {
         zend_register_functions(nullptr, pasic_console_functions, nullptr, type);
         previous_error_cb = zend_error_cb;

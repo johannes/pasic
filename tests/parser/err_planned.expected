@@ -1,8 +1,6 @@
-err_planned.bas:1:1: error: ERASE is not supported yet; planned for V2
-err_planned.bas:2:10: error: ON ERROR RESUME NEXT is not supported yet; planned for V2
-err_planned.bas:3:4: error: ON LOCAL ERROR is not supported yet; planned for V2
-err_planned.bas:4:10: error: BYVAL is not supported; parenthesize the argument at the call site to pass by value
-err_planned.bas:6:7: error: REDIM PRESERVE is not supported
-err_planned.bas:7:1: error: TYPE has no fields
-err_planned.bas:9:19: error: string length must be 1 to 32767
+err_planned.bas:1:10: error: ON ERROR RESUME NEXT is not supported yet; planned for V2
+err_planned.bas:2:4: error: ON LOCAL ERROR is not supported yet; planned for V2
+err_planned.bas:3:10: error: BYVAL is not supported; parenthesize the argument at the call site to pass by value
+err_planned.bas:5:1: error: TYPE has no fields
+err_planned.bas:7:19: error: string length must be 1 to 32767
 exit: 1

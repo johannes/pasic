@@ -5,6 +5,10 @@
 #   parser/*.bas  pasic --ast
 #   ir/*.bas      pasic --ir
 #   zend/*.bas, zend/*.php   php with the pasic extension (if PHP was found)
+#   interp/<case>   zend/*.bas again, run by the IR interpreter (pasic --run)
+#                   and compared with the same expected output: both
+#                   backends must behave alike. Cases that need PHP or the
+#                   console are excluded.
 #
 # To regenerate expected files after an intended change, run ctest with
 # PASIC_UPDATE_GOLDEN=1 in the environment (`make update-golden`).
@@ -12,14 +16,23 @@
 set(PASIC_GOLDEN_SCRIPT ${CMAKE_CURRENT_SOURCE_DIR}/run_golden.cmake)
 
 # runner: command and arguments, separated by '|'
+# Options: DIR <directory of the cases> (default: the suite name),
+# BAS_ONLY (skip *.php cases), EXCLUDE <case names>.
 function(pasic_golden_suite suite runner)
-    file(GLOB cases CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/${suite}/*.bas
-                                      ${CMAKE_CURRENT_SOURCE_DIR}/${suite}/*.php)
+    cmake_parse_arguments(PARSE_ARGV 2 opt "BAS_ONLY" "DIR" "EXCLUDE")
+    if(NOT opt_DIR)
+        set(opt_DIR ${suite})
+    endif()
+    set(patterns ${CMAKE_CURRENT_SOURCE_DIR}/${opt_DIR}/*.bas)
+    if(NOT opt_BAS_ONLY)
+        list(APPEND patterns ${CMAKE_CURRENT_SOURCE_DIR}/${opt_DIR}/*.php)
+    endif()
+    file(GLOB cases CONFIGURE_DEPENDS ${patterns})
     foreach(case ${cases})
         get_filename_component(name ${case} NAME_WE)
         get_filename_component(file ${case} NAME)
         # *.inc.bas files are only included by other cases.
-        if(file MATCHES "\\.inc\\.")
+        if(file MATCHES "\\.inc\\." OR name IN_LIST opt_EXCLUDE)
             continue()
         endif()
         add_test(NAME ${suite}/${name}
@@ -27,7 +40,7 @@ function(pasic_golden_suite suite runner)
                 "-DRUNNER=${runner}"
                 -DCASE=${name}
                 -DFILE=${file}
-                -DDIR=${CMAKE_CURRENT_SOURCE_DIR}/${suite}
+                -DDIR=${CMAKE_CURRENT_SOURCE_DIR}/${opt_DIR}
                 -P ${PASIC_GOLDEN_SCRIPT})
     endforeach()
 endfunction()
@@ -35,6 +48,10 @@ endfunction()
 pasic_golden_suite(lexer "$<TARGET_FILE:pasic>|--tokens")
 pasic_golden_suite(parser "$<TARGET_FILE:pasic>|--ast")
 pasic_golden_suite(ir "$<TARGET_FILE:pasic>|--ir")
+# Cross-backend: PHP's error messages, php:// streams, PHP interop, and the
+# console make these Zend-only.
+pasic_golden_suite(interp "$<TARGET_FILE:pasic>|--run" DIR zend BAS_ONLY
+    EXCLUDE compile_error runtime_error on_error files interop console play)
 
 if(PASIC_HAVE_PHP)
     find_program(PHP_EXECUTABLE NAMES php8.4 php REQUIRED)

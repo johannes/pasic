@@ -25,15 +25,32 @@ namespace {
 // Name with suffix, upper case: "MID$", "LEN".
 std::string intrinsic_key(const NameExpr& n) { return to_upper(n.name) + std::string(lexer::suffix_text(n.suffix)); }
 
+// GLOBAL$, GET%, ... (DESIGN.md section 11): source number by name.
+const std::map<std::string, std::int64_t, std::less<>>& superglobal_sources() {
+    static const std::map<std::string, std::int64_t, std::less<>> sources{
+        {"GLOBAL", 0}, {"GET", 1}, {"POST", 2}, {"COOKIE", 3}, {"SERVER", 4}, {"ENVIRON", 5}};
+    return sources;
+}
+
 const std::set<std::string, std::less<>>& intrinsic_names() {
-    static const std::set<std::string, std::less<>> names{
+    static const std::set<std::string, std::less<>> names = [] {
+        std::set<std::string, std::less<>> out{
         "LEN",    "CHR$",  "ASC",   "SPACE$", "STRING$", "STR$",   "VAL",    "LEFT$",   "RIGHT$",  "MID$",
         "LTRIM$", "RTRIM$", "UCASE$", "LCASE$", "INSTR",  "HEX$",   "OCT$",   "MKD$",    "CVD",     "MKS$",
         "CVS",    "MKI$",  "CVI",   "MKL$",   "CVL",     "DATE$",  "TIME$",  "TIMER",   "INT",     "FIX",
         "ABS",    "SGN",   "SQR",   "SIN",    "COS",     "TAN",    "ATN",    "EXP",     "LOG",     "RND",
         "CINT",   "CLNG",  "CDBL",  "CSNG",   "ERR",     "ERL",    "ERR$",   "EOF",     "LOF",     "FREEFILE",
-        "LBOUND", "UBOUND", "INKEY$", "CSRLIN", "POS", "PLAY",    "PEEK",   "VARPTR", "VARSEG",
-    };
+        "LBOUND", "UBOUND", "INKEY$", "CSRLIN", "POS", "PLAY", "INPUT$", "SEEK", "LOC",    "PEEK",   "VARPTR", "VARSEG",
+        "COMMAND$",
+        };
+        for (const auto& [name, source] : superglobal_sources()) {
+            for (const char* suffix : {"$", "%", "&", "!", "#", "@"}) {
+                if (source == 5 && std::string_view(suffix) == "@") continue;  // ENVIRON values are strings
+                out.insert(name + suffix);
+            }
+        }
+        return out;
+    }();
     return names;
 }
 
@@ -82,7 +99,7 @@ std::optional<Result<Value>> Lowerer::intrinsic(const NameExpr& n) {
     auto dbl = [&](std::size_t i) { return expression_as(*n.args[i], Type::Double); };
     auto num = [&](std::size_t i) -> Result<Value> {
         PASIC_TRY(Value v, expression(*n.args[i]));
-        if (v.type == Type::String) return make_error(n.args[i]->loc, "type mismatch");
+        if (v.type == Type::String || v.type == Type::Opaque) return make_error(n.args[i]->loc, "type mismatch");
         if (v.type == Type::Bool) return to_integer(std::move(v), n.args[i]->loc);
         return v;
     };
@@ -103,9 +120,39 @@ std::optional<Result<Value>> Lowerer::intrinsic(const NameExpr& n) {
         return {};
     };
 
+    // ---- PHP environment (DESIGN.md section 11)
+    if (key == "COMMAND$") {
+        PASIC_CHECK(none());
+        return emit_call(RuntimeFn::Command, Type::String, {}, loc);
+    }
+    if (auto source = superglobal_sources().find(to_upper(n.name)); source != superglobal_sources().end()) {
+        if (argc < 1 || argc > 2) return arity(n, "a name and an optional default");
+        PASIC_TRY(Type type, type_of_suffix(n.suffix, loc));
+        PASIC_TRY(Value name, arg(0));
+        if (source->second == 5 && argc == 1 && name.type != Type::String) {
+            // ENVIRON$(n): the nth environment entry, "NAME=value".
+            if (type != Type::String) return make_error(loc, "ENVIRON$(n) returns a string");
+            PASIC_TRY(name, to_integer(std::move(name), n.args[0]->loc));
+            return emit_call(RuntimeFn::EnvironIndex, Type::String, {std::move(name)}, loc);
+        }
+        if (name.type != Type::String) return make_error(n.args[0]->loc, "type mismatch");
+        Value fallback = Value::null();
+        if (argc == 2) {
+            PASIC_TRY(fallback, expression_as(*n.args[1], type));
+            if (type == Type::Opaque && fallback.type != Type::Opaque) return make_error(n.args[1]->loc, "type mismatch");
+            fallback.type = Type::Opaque;  // passed as is
+        }
+        return emit_call(RuntimeFn::Superglobal, type,
+                         {Value::of_int(source->second), std::move(name), Value::of_int(php_kind(type)), std::move(fallback)}, loc);
+    }
+
     // ---- strings
     if (key == "LEN") {
         PASIC_CHECK(one("one string"));
+        // LEN of a numeric or record variable: its size in a file.
+        if (auto t = variable_type(*n.args[0]); t && t->type != Type::String) {
+            if (auto size = byte_size(*t)) return Value::of_int(*size);
+        }
         return call1(RuntimeFn::Len, Type::Integer, str(0));
     }
     if (key == "CHR$") { PASIC_CHECK(one("one number")); return call1(RuntimeFn::Chr, Type::String, integer(0)); }
@@ -228,6 +275,21 @@ std::optional<Result<Value>> Lowerer::intrinsic(const NameExpr& n) {
         PASIC_CHECK(none());
         PASIC_CHECK(require_console(loc, "INKEY$"));
         return emit_call(RuntimeFn::Inkey, Type::String, {}, loc);
+    }
+    if (key == "INPUT$") {
+        if (argc != 1 && argc != 2) return arity(n, "a count and an optional file number");
+        PASIC_TRY(Value count, integer(0));
+        Value file = Value::of_int(0);
+        if (argc == 2) {
+            PASIC_TRY(file, integer(1));
+        } else {
+            PASIC_CHECK(require_console(loc, "INPUT$ from the keyboard"));
+        }
+        return emit_call(RuntimeFn::InputChars, Type::String, {count, file}, loc);
+    }
+    if (key == "SEEK" || key == "LOC") {
+        PASIC_CHECK(one("a file number"));
+        return call1(key == "SEEK" ? RuntimeFn::SeekPosition : RuntimeFn::Loc, Type::Integer, integer(0));
     }
     if (key == "PLAY") {
         PASIC_CHECK(one("a dummy argument"));

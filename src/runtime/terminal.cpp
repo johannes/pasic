@@ -1,10 +1,24 @@
+// Terminal handling: POSIX here; on Windows the functions forward to
+// terminal_windows.cpp.
+
 module;
+#ifdef _WIN32
+#include <stddef.h>
+extern "C" {
+int pasic_terminal_is_tty(int fd);
+void pasic_terminal_enter(const char* enter, size_t enter_len, const char* leave, size_t leave_len);
+void pasic_terminal_restore();
+int pasic_terminal_active();
+int pasic_terminal_read(char* buf, size_t cap, size_t* got, int timeout_ms);
+}
+#else
 #include <errno.h>
 
 #include <poll.h>
 #include <signal.h>
 #include <termios.h>
 #include <unistd.h>
+#endif
 
 module pasic.runtime;
 
@@ -13,6 +27,24 @@ import std;
 import :terminal;
 
 namespace pasic::runtime::terminal {
+
+#ifdef _WIN32
+
+bool is_tty(int fd) { return pasic_terminal_is_tty(fd) != 0; }
+void enter(std::string_view enter_seq, std::string_view leave) {
+    pasic_terminal_enter(enter_seq.data(), enter_seq.size(), leave.data(), leave.size());
+}
+void restore() { pasic_terminal_restore(); }
+bool active() { return pasic_terminal_active() != 0; }
+bool read(std::string& out, int timeout_ms) {
+    char buf[256];
+    size_t got = 0;
+    int more = pasic_terminal_read(buf, sizeof buf, &got, timeout_ms);
+    out.append(buf, got);
+    return more != 0;
+}
+
+#else
 
 namespace {
 
@@ -90,5 +122,7 @@ bool read(std::string& out, int timeout_ms) {
     out.append(buf, static_cast<std::size_t>(n));
     return true;
 }
+
+#endif  // _WIN32
 
 }  // namespace pasic::runtime::terminal

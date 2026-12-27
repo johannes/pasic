@@ -6,7 +6,8 @@ import std;
 namespace pasic {
 
 std::string format_diagnostic(std::string_view file, const Diagnostic& d) {
-    return std::format("{}:{}:{}: error: {}", file, d.loc.line, d.loc.column, d.message);
+    return std::format("{}:{}:{}: error: {}", d.file.empty() ? file : std::string_view(d.file), d.loc.line, d.loc.column,
+                       d.message);
 }
 
 static char ascii_upper(char c) {

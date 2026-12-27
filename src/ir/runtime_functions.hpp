@@ -23,7 +23,9 @@
     X(WriteNumber, "write_number")    /* (chan, d) */                                      \
     X(WriteSeparator, "write_separator") /* (chan) ',' */                                  \
     /* INPUT, LINE INPUT */                                                                \
-    X(InputBegin, "input_begin")      /* (prompt, question_mark) keyboard: read a line */  \
+    X(InputBegin, "input_begin")      /* (prompt, question_mark, fields) keyboard: read a  \
+                                         line with one field per character of `fields` ('n'  \
+                                         number, 's' string), else "Redo from start" */      \
     X(InputNumber, "input_number")    /* (chan) -> d */                                    \
     X(InputString, "input_string")    /* (chan) -> s */                                    \
     X(LineInput, "line_input")        /* (chan) -> s */                                    \
@@ -58,6 +60,7 @@
     X(Left, "left")                   /* (s, n) -> s */                                    \
     X(Right, "right")                 /* (s, n) -> s */                                    \
     X(Mid, "mid")                     /* (s, start, len or -1) -> s */                     \
+    X(MidAssign, "mid_assign")        /* (s, start, len or -1, replacement) -> s  MID$ stmt */ \
     X(LTrim, "ltrim")                 /* (s) -> s */                                       \
     X(RTrim, "rtrim")                 /* (s) -> s */                                       \
     X(UCase, "ucase")                 /* (s) -> s */                                       \
@@ -82,6 +85,8 @@
     X(LBound, "lbound")               /* (array, dim) -> i */                              \
     X(UBound, "ubound")               /* (array, dim) -> i */                              \
     X(RecordNew, "record_new")        /* (spec) -> record */                               \
+    X(ArrayPreserve, "array_preserve") /* (old, new) -> new with common elements copied */  \
+    X(ArrayReset, "array_reset")      /* (array, default) -> same bounds, all default */   \
     /* DATA */                                                                             \
     X(ReadNumber, "read_number")      /* () -> d */                                        \
     X(ReadString, "read_string")      /* () -> s */                                        \
@@ -98,9 +103,26 @@
     X(Lof, "lof")                     /* (number) -> i */                                  \
     X(FreeFile, "freefile")           /* () -> i */                                        \
     X(Kill, "kill")                   /* (path) */                                         \
+    X(GetBytes, "get_bytes")          /* (number, record/position or -1, count) -> s */    \
+    X(PutBytes, "put_bytes")          /* (number, record/position or -1, s) */             \
+    X(Seek, "seek")                   /* (number, record/position)  SEEK statement */      \
+    X(SeekPosition, "seek_position")  /* (number) -> i  SEEK() */                          \
+    X(Loc, "loc")                     /* (number) -> i */                                  \
+    X(InputChars, "input_chars")      /* (count, number) -> s  INPUT$; 0: keyboard */      \
     /* errors and program control */                                                       \
     X(OnErrorGoto, "on_error_goto")   /* (entry) 0: disable */                             \
     X(Raise, "raise")                 /* (code) ERROR n */                                 \
+    /* PHP interop (DESIGN.md sections 6.2, 8, 9, 11, 16). Kind: 0 integer,  \
+       1 double, 2 string, 3 opaque. */                                        \
+    X(FromPhp, "from_php")            /* (value, kind) -> converted PHP call result */     \
+    X(PhpConstant, "php_constant")    /* (name, kind) -> value of a PHP constant */        \
+    X(Superglobal, "superglobal")     /* (source, key, kind, default or null) -> value;    \
+                                         source 0 GLOBAL 1 GET 2 POST 3 COOKIE 4 SERVER     \
+                                         5 ENVIRON */                                       \
+    X(EnvironIndex, "environ_index")  /* (n) -> "NAME=value" of the nth variable, or "" */ \
+    X(Command, "command")             /* () -> COMMAND$ */                                 \
+    X(LoadPhp, "load_php")            /* (path) LOAD "x.php": require once */              \
+    X(ArrayObject, "array_object")    /* (&array, kind, length) -> PasicArray (opaque) */  \
     X(Err, "err")                     /* () -> i */                                        \
     X(Erl, "erl")                     /* () -> i */                                        \
     X(ErrDescription, "err_description") /* () -> s  ERR$ */                               \

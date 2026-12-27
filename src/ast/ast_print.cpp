@@ -335,7 +335,7 @@ void ConstStmt::print(Printer& p) const {
 }
 
 void DimStmt::print(Printer& p) const {
-    std::string line = redim ? "REDIM" : "DIM";
+    std::string line = redim ? (preserve ? "REDIM PRESERVE" : "REDIM") : "DIM";
     if (shared) line += " SHARED";
     for (std::size_t i = 0; i < vars.size(); ++i) {
         const auto& v = vars[i];
@@ -438,7 +438,8 @@ void FieldStmt::print(Printer& p) const {
 
 void RecordIoStmt::print(Printer& p) const {
     std::string line = std::format("{} #{}", put ? "PUT" : "GET", expr_str(number.get()));
-    if (record) line += ", " + expr_str(record.get());
+    if (record || variable) line += ", " + (record ? expr_str(record.get()) : std::string());
+    if (variable) line += ", " + expr_str(variable.get());
     p.line(line);
 }
 

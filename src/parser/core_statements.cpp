@@ -395,9 +395,7 @@ Result<StmtPtr> parse_const(Parser& p, const Token& kw) {
 Result<StmtPtr> parse_dim(Parser& p, const Token& kw) {
     auto stmt = make_node<DimStmt>(kw.loc);
     stmt->redim = kw.is_keyword("REDIM");
-    if (stmt->redim && p.check_keyword("PRESERVE")) {
-        return p.error_at(p.peek(), "REDIM PRESERVE is not supported");
-    }
+    stmt->preserve = stmt->redim && p.accept_keyword("PRESERVE");
     stmt->shared = p.accept_keyword("SHARED");
     do {
         PASIC_TRY(Token name, p.expect_name("variable name"));
@@ -594,10 +592,22 @@ Result<StmtPtr> parse_record_io(Parser& p, const Token& kw) {
         if (!p.check(TokenKind::Comma)) {
             PASIC_TRY(stmt->record, p.parse_expression());
         }
-        if (p.check(TokenKind::Comma)) {
-            return p.error_at(p.peek(), std::format("{} with a variable is not supported; use FIELD", to_upper(kw.text)));
+        if (p.accept(TokenKind::Comma)) {
+            PASIC_TRY(stmt->variable, p.parse_lvalue());
         }
     }
+    return stmt;
+}
+
+// SEEK [#]n, position
+Result<StmtPtr> parse_seek(Parser& p, const Token& kw) {
+    auto stmt = make_node<CommandStmt>(kw.loc);
+    stmt->keyword = "SEEK";
+    PASIC_TRY(ExprPtr number, parse_file_number(p));
+    PASIC_CHECK(p.expect(TokenKind::Comma, "','"));
+    PASIC_TRY(ExprPtr pos, p.parse_expression());
+    stmt->args.push_back(std::move(number));
+    stmt->args.push_back(std::move(pos));
     return stmt;
 }
 
@@ -938,13 +948,6 @@ StatementType excluded(std::string keyword, std::string reason) {
             {}};
 }
 
-StatementType planned(std::string keyword) {
-    return {keyword,
-            [keyword](Parser& p, const Token& kw) -> Result<StmtPtr> {
-                return p.error_at(kw, std::format("{} is not supported yet; planned for V2", keyword));
-            },
-            {}};
-}
 
 }  // namespace
 
@@ -1024,8 +1027,8 @@ void register_core_statements(StatementRegistry& r) {
     for (std::string kw : {"SHELL", "CHAIN", "COMMON", "RUN"}) r.add(excluded(kw, "DOS process model; use LOAD or PHP functions"));
     r.add(excluded("SLEEP", "would block a web worker; call \\USLEEP explicitly"));
 
-    // Planned for V2 (DESIGN.md section 14.2).
-    r.add(planned("ERASE"));
+    r.add({"ERASE", parse_command, {}});
+    r.add({"SEEK", parse_seek, {}});
 }
 
 }  // namespace pasic::parser

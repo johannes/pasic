@@ -116,7 +116,7 @@ private:
     Result<ast::ExprPtr> parse_power_operand();
     Result<ast::ExprPtr> parse_primary();
     Result<ast::ExprPtr> parse_php_name();
-    Result<void> parse_call_args(bool& has_parens, ast::ExprList& args);
+    Result<void> parse_call_args(bool& has_parens, ast::ExprList& args, bool file_numbers = false);
     Result<ast::ExprPtr> parse_members(ast::ExprPtr base);
 
     std::vector<Token> tokens_;

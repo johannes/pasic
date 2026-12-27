@@ -75,6 +75,7 @@ void for_each_body(const Statement& s, Fn&& fn) {
 }
 
 bool less_loc(const Diagnostic& a, const Diagnostic& b) {
+    if (a.loc.file != b.loc.file) return a.loc.file < b.loc.file;
     return a.loc.line != b.loc.line ? a.loc.line < b.loc.line : a.loc.column < b.loc.column;
 }
 
@@ -88,14 +89,42 @@ Result<Type> type_of_suffix(Suffix suffix, SourceLocation loc) {
         case Suffix::Double:
         case Suffix::Single:  // SINGLE is stored as double (DESIGN.md section 5)
         case Suffix::None: return Type::Double;
-        case Suffix::Opaque: return make_error(loc, "opaque '@' values are not supported by the compiler yet");
+        case Suffix::Opaque: return Type::Opaque;
     }
     return make_error(loc, "invalid type suffix");
 }
 
-Lowerer::Lowerer(LowerOptions options) : options_(options) {
-    deftype_.fill(Type::Double);
+std::int64_t php_kind(Type t) {
+    switch (t) {
+        case Type::Integer: return 0;
+        case Type::Double: return 1;
+        case Type::String: return 2;
+        default: return 3;
+    }
+}
+
+Lowerer::Lowerer(LowerOptions options) : options_(std::move(options)) {
     register_core_lowerings(*this);
+}
+
+Lowerer::DefTypes& Lowerer::deftypes(std::uint32_t file) {
+    while (deftypes_.size() <= file) {
+        DefTypes d;
+        d.type.fill(Type::Double);
+        d.bytes.fill(4);  // QuickBASIC's default type is SINGLE
+        deftypes_.push_back(d);
+    }
+    return deftypes_[file];
+}
+
+const Lowerer::DefTypes& Lowerer::deftypes(std::uint32_t file) const {
+    static const DefTypes fallback = [] {
+        DefTypes d;
+        d.type.fill(Type::Double);
+        d.bytes.fill(4);
+        return d;
+    }();
+    return file < deftypes_.size() ? deftypes_[file] : fallback;
 }
 
 void Lowerer::register_statement(std::type_index type, StatementFn fn) { lowerings_[type] = std::move(fn); }
@@ -109,7 +138,7 @@ Result<void> Lowerer::require_console(SourceLocation loc, std::string_view what)
 void Lowerer::report(Diagnostic d) {
     // The handler pass lowers module-level code a second time; report each
     // problem once.
-    if (reported_.emplace(d.loc.line * 1000 + d.loc.column, d.message).second) {
+    if (reported_.emplace((static_cast<std::uint64_t>(d.loc.file) << 40) | (std::uint64_t{d.loc.line} * 1000 + d.loc.column), d.message).second) {
         diagnostics_.push_back(std::move(d));
     }
 }
@@ -164,6 +193,16 @@ void Lowerer::emit_call_void(RuntimeFn fn, std::vector<Value> args, SourceLocati
     emit(std::move(in));
 }
 
+Value Lowerer::emit_call_ref(RuntimeFn fn, Type type, std::vector<Arg> args, SourceLocation loc) {
+    Value result = new_temp(type);
+    Instr in(Op::Call, loc);
+    in.result = result;
+    in.fn = fn;
+    in.args = std::move(args);
+    emit(std::move(in));
+    return result;
+}
+
 void Lowerer::emit_call_args(RuntimeFn fn, std::vector<Arg> args, SourceLocation loc) {
     Instr in(Op::Call, loc);
     in.fn = fn;
@@ -189,13 +228,64 @@ void Lowerer::remark() {
 
 bool Lowerer::is_constant(std::string_view name) const {
     std::string key = to_upper(name);
-    return constants_.contains(key) || module_constants_.contains(key);
+    return constants_.contains(key) || module_constants_.contains(key) || php_constants_.contains(key) ||
+           module_php_constants_.contains(key);
+}
+
+Result<void> Lowerer::define_php_constant(std::string_view name, Suffix suffix, const PhpNameExpr& php, SourceLocation loc) {
+    if (php.has_parens) return make_error(php.loc, "CONST value must be a constant expression, not a PHP call");
+    if (php.suffix != Suffix::None) {
+        return make_error(php.loc, std::format("PHP constant \\{} takes no type suffix; give it to the CONST name", php.name));
+    }
+    // \Ns\Class::class is the class name, as written (PHP resolves it
+    // without loading the class).
+    if (auto sep = php.name.find("::"); sep != std::string_view::npos && iequals(php.name.substr(sep + 2), "class")) {
+        if (suffix != Suffix::None && suffix != Suffix::String) {
+            return make_error(php.loc, std::format("type mismatch: \\{} is a string", php.name));
+        }
+        return define_constant(name, suffix, Value::of_string(std::string(php.name.substr(0, sep))), loc);
+    }
+    // Constants fixed for the PHP build are folded, like PHP does itself.
+    if (options_.php_constant) {
+        if (auto c = options_.php_constant(php.name)) {
+            Value v = std::visit(
+                [](const auto& x) -> Value {
+                    using T = std::decay_t<decltype(x)>;
+                    if constexpr (std::is_same_v<T, std::int64_t>) return Value::of_int(x);
+                    else if constexpr (std::is_same_v<T, double>) return Value::of_double(x);
+                    else return Value::of_string(x);
+                },
+                c->value);
+            if (suffix != Suffix::None) {
+                PASIC_TRY(Type t, type_of_suffix(suffix, loc));
+                if (t == Type::Opaque) {
+                    return make_error(loc, std::format("CONST {} cannot be opaque ('@')", name));
+                }
+                if ((t == Type::String) != (v.type == Type::String)) {
+                    return make_error(php.loc, std::format("type mismatch: \\{} is a {}", php.name,
+                                                           v.type == Type::String ? "string" : "number"));
+                }
+            }
+            return define_constant(name, suffix, std::move(v), loc);
+        }
+    }
+    // Otherwise it is looked up when used; the name's suffix (or DEFtype)
+    // gives its type.
+    PASIC_TRY(TypeInfo t, type_of(name, suffix, loc));
+    if (t.type == Type::Opaque) return make_error(loc, std::format("CONST {} cannot be opaque ('@')", name));
+    std::string key = to_upper(name);
+    auto& table = mode_ == Mode::Procedure ? php_constants_ : module_php_constants_;
+    if (table.contains(key) || is_constant(name)) return make_error(loc, std::format("duplicate constant {}", name));
+    table.emplace(std::move(key), PhpConstant{std::string(php.name), t.type});
+    return {};
 }
 
 Result<void> Lowerer::define_constant(std::string_view name, Suffix suffix, Value value, SourceLocation loc) {
     std::string key = to_upper(name);
     auto& table = mode_ == Mode::Procedure ? constants_ : module_constants_;
-    if (table.contains(key)) return make_error(loc, std::format("duplicate constant {}", name));
+    if (table.contains(key) || php_constants_.contains(key) || module_php_constants_.contains(key)) {
+        return make_error(loc, std::format("duplicate constant {}", name));
+    }
     if (suffix != Suffix::None) {
         PASIC_TRY(Type type, type_of_suffix(suffix, loc));
         PASIC_TRY(value, convert(std::move(value), type, loc));
@@ -232,8 +322,10 @@ Result<std::int64_t> Lowerer::data_index(const LabelRef& label) const {
 
 Result<TypeInfo> Lowerer::type_ref(const TypeRef& ref) {
     std::string name = to_upper(ref.name);
-    if (name == "INTEGER" || name == "LONG") return TypeInfo{Type::Integer};
-    if (name == "DOUBLE" || name == "SINGLE") return TypeInfo{Type::Double};
+    if (name == "INTEGER") return TypeInfo{Type::Integer};
+    if (name == "LONG") return TypeInfo{Type::Integer, -1, 0, 4};
+    if (name == "DOUBLE") return TypeInfo{Type::Double};
+    if (name == "SINGLE") return TypeInfo{Type::Double, -1, 0, 4};
     if (name == "STRING") return TypeInfo{Type::String, -1, ref.string_length};
     auto it = record_index_.find(name);
     if (it == record_index_.end()) return make_error(ref.loc, std::format("type not defined: {}", ref.name));
@@ -260,7 +352,7 @@ std::string Lowerer::record_spec(const RecordType& r) const {
 Result<TypeInfo> Lowerer::type_of(std::string_view name, Suffix suffix, SourceLocation loc) const {
     if (suffix != Suffix::None) {
         PASIC_TRY(Type t, type_of_suffix(suffix, loc));
-        return TypeInfo{t};
+        return TypeInfo{t, -1, 0, suffix == Suffix::Long || suffix == Suffix::Single ? 4 : 0};
     }
     std::string key = to_upper(name);
     if (auto it = declared_.find(key); it != declared_.end()) return it->second;
@@ -272,7 +364,9 @@ Result<TypeInfo> Lowerer::type_of(std::string_view name, Suffix suffix, SourceLo
     }
     char first = key.empty() ? 'A' : key[0];
     if (first < 'A' || first > 'Z') first = 'A';
-    return TypeInfo{deftype_[static_cast<std::size_t>(first - 'A')]};
+    auto letter = static_cast<std::size_t>(first - 'A');
+    const DefTypes& d = deftypes(loc.file);
+    return TypeInfo{d.type[letter], -1, 0, d.bytes[letter]};
 }
 
 Result<void> Lowerer::collect(const StmtList& body, bool module_level) {
@@ -284,8 +378,12 @@ Result<void> Lowerer::collect(const StmtList& body, bool module_level) {
                 Type t = kw == "DEFINT" || kw == "DEFLNG" ? Type::Integer
                          : kw == "DEFSTR"                 ? Type::String
                                                           : Type::Double;
+                int bytes = kw == "DEFLNG" || kw == "DEFSNG" ? 4 : 0;
                 for (auto [from, to] : d->ranges) {
-                    for (char c = from; c <= to; ++c) deftype_[static_cast<std::size_t>(c - 'A')] = t;
+                    for (char c = from; c <= to; ++c) {
+                        deftypes(d->loc.file).type[static_cast<std::size_t>(c - 'A')] = t;
+                        deftypes(d->loc.file).bytes[static_cast<std::size_t>(c - 'A')] = bytes;
+                    }
                 }
             } else if (auto* o = dynamic_cast<const OptionBaseStmt*>(s.get())) {
                 option_base_ = o->base;
@@ -496,6 +594,7 @@ Result<Value> Lowerer::default_value(const TypeInfo& t, SourceLocation loc) {
         case Type::Record:
             return emit_call(RuntimeFn::RecordNew, Type::Record,
                              {Value::of_string(records_[static_cast<std::size_t>(t.record)].spec)}, loc);
+        case Type::Opaque: return Value::null();
         default: return make_error(loc, "internal error: no default value");
     }
 }
@@ -604,6 +703,19 @@ Result<Value> Lowerer::to_integer(Value v, SourceLocation loc) {
 
 Result<Value> Lowerer::convert(Value v, Type target, SourceLocation loc) {
     if (v.type == target) return v;
+    // Opaque values convert by the PHP call result rules at run time; any
+    // scalar can be stored in an opaque variable.
+    if (v.type == Type::Opaque && (is_numeric(target) || target == Type::String)) {
+        return emit_call(RuntimeFn::FromPhp, target, {std::move(v), Value::of_int(php_kind(target))}, loc);
+    }
+    if (target == Type::Opaque) {
+        if (v.type == Type::Bool) v = emit_op(Op::BoolToInt, Type::Integer, std::move(v), {}, loc);
+        if (v.type == Type::Integer || v.type == Type::Double || v.type == Type::String) {
+            v.type = Type::Opaque;
+            return v;
+        }
+        return type_mismatch(loc);
+    }
     if (target == Type::String || v.type == Type::String) return type_mismatch(loc);
     if (!is_numeric(v.type) || !is_numeric(target)) return type_mismatch(loc);
     if (target == Type::Integer) return to_integer(std::move(v), loc);
@@ -639,15 +751,76 @@ Result<Value> Lowerer::expression(const Expression& e) {
     }
     if (auto* u = dynamic_cast<const UnaryExpr*>(&e)) return unary(*u);
     if (auto* b = dynamic_cast<const BinaryExpr*>(&e)) return binary(*b);
-    if (dynamic_cast<const PhpNameExpr*>(&e)) {
-        return make_error(e.loc, "PHP calls and constants are not supported by the compiler yet");
-    }
+    if (auto* p = dynamic_cast<const PhpNameExpr*>(&e)) return php_call(*p, true);
     return make_error(e.loc, "expression not supported by the compiler yet");
+}
+
+// \NAME%(args): a PHP function call (DESIGN.md section 8).
+Result<Value> Lowerer::php_call(const PhpNameExpr& p, bool want_result) {
+    if (want_result && !p.has_parens) {
+        return make_error(p.loc, std::format("PHP constant \\{} must be imported with CONST", p.name));
+    }
+    Type result_type = Type::Opaque;
+    if (want_result) {
+        if (p.suffix == Suffix::None) {
+            return make_error(p.loc, std::format("PHP call \\{} needs a type suffix for its result (%, &, !, #, $, or @)", p.name));
+        }
+        PASIC_TRY(result_type, type_of_suffix(p.suffix, p.loc));
+    }
+    std::vector<Arg> args;
+    for (const auto& a : p.args) {
+        Arg arg;
+        auto* n = dynamic_cast<const NameExpr*>(a.get());
+        if (n && n->has_parens && n->args.empty() && !is_intrinsic(*n) && !find_procedure(n->name)) {
+            // A whole array: passed as a PasicArray sharing its storage.
+            PASIC_TRY(LValue arr, array_variable(n->name, n->suffix, n->loc, -1));
+            Arg ref;
+            ref.ref = arr.place;
+            arg.value = emit_call_ref(RuntimeFn::ArrayObject, Type::Opaque,
+                                      {std::move(ref), Arg{Value::of_int(arr.type.type == Type::Record ? 4 : php_kind(arr.type.type))},
+                                       Arg{Value::of_int(arr.type.length)}},
+                                      a->loc);
+            args.push_back(std::move(arg));
+            continue;
+        }
+        if (n && !n->has_parens && n->suffix == Suffix::Opaque && !is_constant(n->name) && !find_procedure(n->name)) {
+            // An opaque variable: PHP may write to it (by-reference parameters).
+            PASIC_TRY(LValue lv, lvalue(*a));
+            arg.ref = lv.place;
+            args.push_back(std::move(arg));
+            continue;
+        }
+        PASIC_TRY(Value v, expression(*a));
+        if (v.type == Type::Bool) v = emit_op(Op::BoolToInt, Type::Integer, std::move(v), {}, a->loc);
+        if (v.type == Type::Record || v.type == Type::Array) {
+            return make_error(a->loc, "records cannot be passed to PHP functions");
+        }
+        arg.value = std::move(v);
+        args.push_back(std::move(arg));
+    }
+    Instr call(Op::CallPhp, p.loc);
+    call.a = Value::of_string(std::string(p.name));
+    call.args = std::move(args);
+    Value raw;
+    if (want_result) {
+        raw = new_temp(Type::Opaque);
+        call.result = raw;
+    }
+    emit(std::move(call));
+    if (!want_result || result_type == Type::Opaque) return raw;
+    return emit_call(RuntimeFn::FromPhp, result_type, {std::move(raw), Value::of_int(php_kind(result_type))}, p.loc);
 }
 
 Result<Value> Lowerer::name_expression(const NameExpr& n) {
     if (!n.has_parens) {
         std::string key = to_upper(n.name);
+        const PhpConstant* pc = nullptr;
+        if (auto it = php_constants_.find(key); it != php_constants_.end()) pc = &it->second;
+        else if (auto it2 = module_php_constants_.find(key); it2 != module_php_constants_.end()) pc = &it2->second;
+        if (pc) {
+            return emit_call(RuntimeFn::PhpConstant, pc->type,
+                             {Value::of_string(pc->name), Value::of_int(php_kind(pc->type))}, n.loc);
+        }
         auto c = constants_.find(key);
         if (c == constants_.end()) c = module_constants_.find(key);
         if (c != constants_.end() && c != module_constants_.end()) {
@@ -1091,7 +1264,14 @@ Result<void> Lowerer::declare(const DimStmt& s) {
                 return make_error(s.loc, std::format("array already dimensioned: {}", v.name));
             }
         }
-        arrays_[key] = ArrayInfo{t, static_cast<int>(v.bounds.size())};
+        auto previous = arrays_.find(key);
+        if (s.preserve) {
+            if (previous == arrays_.end()) return make_error(s.loc, std::format("REDIM PRESERVE of undefined array {}()", v.name));
+            if (previous->second.dims >= 0 && previous->second.dims != static_cast<int>(v.bounds.size())) {
+                return make_error(s.loc, std::format("wrong number of dimensions for {}()", v.name));
+            }
+        }
+        arrays_[key] = ArrayInfo{t, static_cast<int>(v.bounds.size()), !is_static};
         Value var = variable_by_key(key, Type::Array, t.type);
         if (mode_ == Mode::Handler && is_static) continue;  // allocated by module-level code
 
@@ -1117,6 +1297,8 @@ Result<void> Lowerer::declare(const DimStmt& s) {
             args.push_back(std::move(hi));
         }
         Value arr = emit_call(RuntimeFn::Dim, Type::Array, std::move(args), s.loc);
+        // REDIM PRESERVE: elements whose subscripts exist in both arrays are kept.
+        if (s.preserve) arr = emit_call(RuntimeFn::ArrayPreserve, Type::Array, {var, std::move(arr)}, s.loc);
         Instr in(Op::Assign, s.loc);
         in.result = var;
         in.a = std::move(arr);
@@ -1124,6 +1306,135 @@ Result<void> Lowerer::declare(const DimStmt& s) {
         in_prologue_ = saved;
         to_static_prologue_ = false;
     }
+    return {};
+}
+
+// ------------------------------------------------------- binary layout
+
+std::optional<std::int64_t> Lowerer::byte_size(const TypeInfo& t) const {
+    switch (t.type) {
+        case Type::Integer: return t.bytes == 4 ? 4 : 2;
+        case Type::Double: return t.bytes == 4 ? 4 : 8;
+        case Type::String:
+            if (t.length > 0) return t.length;
+            return std::nullopt;
+        case Type::Record: {
+            std::int64_t total = 0;
+            for (const auto& f : records_[static_cast<std::size_t>(t.record)].fields) total += byte_size(f.type).value_or(0);
+            return total;
+        }
+        default: return std::nullopt;
+    }
+}
+
+std::optional<TypeInfo> Lowerer::variable_type(const Expression& e) const {
+    if (auto* m = dynamic_cast<const MemberExpr*>(&e)) {
+        auto base = variable_type(*m->base);
+        if (!base || base->type != Type::Record) return std::nullopt;
+        const RecordType& rec = records_[static_cast<std::size_t>(base->record)];
+        std::string field = to_upper(m->field);
+        for (const auto& f : rec.fields) {
+            if (f.name == field) return f.type;
+        }
+        return std::nullopt;
+    }
+    auto* n = dynamic_cast<const NameExpr*>(&e);
+    if (!n || find_procedure(n->name) || is_constant(n->name)) return std::nullopt;
+    if (n->has_parens && is_intrinsic(*n)) return std::nullopt;
+    std::string upper = to_upper(n->name);
+    if (n->has_parens) {
+        // Array element: an unsuffixed array may be declared AS type.
+        if (n->suffix == Suffix::None) {
+            if (auto it = declared_.find(upper + "()"); it != declared_.end()) return it->second;
+            if (auto it = module_declared_.find(upper + "()"); it != module_declared_.end()) return it->second;
+        }
+    }
+    auto t = type_of(n->name, n->suffix, n->loc);
+    if (!t) return std::nullopt;
+    return *t;
+}
+
+LValue Lowerer::stable(LValue lv) {
+    for (auto& v : lv.place.path) v = keep(std::move(v), "sub");
+    return lv;
+}
+
+Result<Value> Lowerer::storage_size(const LValue& lv, SourceLocation loc) {
+    if (auto n = byte_size(lv.type)) return Value::of_int(*n);
+    return emit_call(RuntimeFn::Len, Type::Integer, {load(lv, loc)}, loc);
+}
+
+Result<Value> Lowerer::encode_bytes(const LValue& lv, SourceLocation loc) {
+    switch (lv.type.type) {
+        case Type::Integer:
+            return emit_call(lv.type.bytes == 4 ? RuntimeFn::Mkl : RuntimeFn::Mki, Type::String, {load(lv, loc)}, loc);
+        case Type::Double:
+            return emit_call(lv.type.bytes == 4 ? RuntimeFn::Mks : RuntimeFn::Mkd, Type::String, {load(lv, loc)}, loc);
+        case Type::String: return load(lv, loc);
+        case Type::Record: {
+            Value out;
+            for (const auto& f : records_[static_cast<std::size_t>(lv.type.record)].fields) {
+                LValue field = lv;
+                field.place.path.push_back(Value::of_string(f.name));
+                field.type = f.type;
+                PASIC_TRY(Value part, encode_bytes(field, loc));
+                out = out.is_none() ? std::move(part) : emit_op(Op::Concat, Type::String, std::move(out), std::move(part), loc);
+            }
+            if (out.is_none()) return Value::of_string("");
+            return out;
+        }
+        default: return make_error(loc, "type mismatch");
+    }
+}
+
+Result<void> Lowerer::decode_bytes(const LValue& lv, Value data, std::int64_t offset, SourceLocation loc) {
+    if (lv.type.type == Type::Record) {
+        for (const auto& f : records_[static_cast<std::size_t>(lv.type.record)].fields) {
+            LValue field = lv;
+            field.place.path.push_back(Value::of_string(f.name));
+            field.type = f.type;
+            PASIC_CHECK(decode_bytes(field, data, offset, loc));
+            offset += byte_size(f.type).value_or(0);
+        }
+        return {};
+    }
+    auto size = byte_size(lv.type);
+    Value piece = size ? emit_call(RuntimeFn::Mid, Type::String, {data, Value::of_int(offset + 1), Value::of_int(*size)}, loc)
+                       : data;  // variable-length string: all of it
+    Value v;
+    switch (lv.type.type) {
+        case Type::Integer:
+            v = emit_call(lv.type.bytes == 4 ? RuntimeFn::Cvl : RuntimeFn::Cvi, Type::Integer, {std::move(piece)}, loc);
+            break;
+        case Type::Double:
+            v = emit_call(lv.type.bytes == 4 ? RuntimeFn::Cvs : RuntimeFn::Cvd, Type::Double, {std::move(piece)}, loc);
+            break;
+        case Type::String: v = std::move(piece); break;
+        default: return make_error(loc, "type mismatch");
+    }
+    return store(lv, std::move(v), loc);
+}
+
+Result<LValue> Lowerer::whole_array(const Expression& e) {
+    auto* n = dynamic_cast<const NameExpr*>(&e);
+    if (!n || !n->args.empty()) return make_error(e.loc, "expected an array name");
+    return array_variable(n->name, n->suffix, n->loc, -1);
+}
+
+Result<void> Lowerer::erase(const Expression& e) {
+    PASIC_TRY(LValue arr, whole_array(e));
+    auto* n = static_cast<const NameExpr*>(&e);
+    auto info = find_array(array_key(n->name, arr.type));
+    PASIC_TRY(Value def, default_value(arr.type, e.loc));
+    // A static array keeps its bounds and is reset; a dynamic array is freed
+    // until the next REDIM (an array without dimensions: any subscript
+    // raises error 9).
+    Value fresh = info && info->dynamic ? emit_call(RuntimeFn::Dim, Type::Array, {std::move(def)}, e.loc)
+                                        : emit_call(RuntimeFn::ArrayReset, Type::Array, {arr.place.base, std::move(def)}, e.loc);
+    Instr in(Op::Assign, e.loc);
+    in.result = arr.place.base;
+    in.a = std::move(fresh);
+    emit(std::move(in));
     return {};
 }
 
@@ -1175,6 +1486,7 @@ void Lowerer::begin_function(Function::Kind kind, std::string name, Mode mode) {
     fixed_length_.clear();
     local_shared_.clear();
     constants_.clear();
+    php_constants_.clear();
     labels_.clear();
     loops_.clear();
     current_stmt_.reset();

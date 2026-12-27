@@ -1,0 +1,3 @@
+err_php_names.bas:1:7: error: \Foo::create() is a static method; PHP calls take functions only
+err_php_names.bas:2:11: error: \Foo::make() is a static method; PHP calls take functions only
+exit: 1

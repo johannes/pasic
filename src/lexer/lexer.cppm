@@ -24,7 +24,7 @@ export namespace pasic::lexer {
 //  - Numbers: 12, 1.5, .5, 1E3, 2D-4, &H1F, &O17, optional type suffix.
 class Lexer {
 public:
-    explicit Lexer(std::string_view source) : src_(source) {}
+    explicit Lexer(std::string_view source, std::uint32_t file = 0) : src_(source), file_(file) {}
 
     // Returns all tokens, terminated by an Eof token, or the first lexical error.
     Result<std::vector<Token>> tokenize();
@@ -43,12 +43,13 @@ private:
         return pos_ + ahead < src_.size() ? src_[pos_ + ahead] : '\0';
     }
     void advance(std::size_t n = 1);
-    SourceLocation here() const { return {line_, column_}; }
+    SourceLocation here() const { return {line_, column_, file_}; }
     // Skips spaces, tabs, and `_` line continuations.
     Result<void> skip_blanks();
 
     std::string_view src_;
     std::size_t pos_ = 0;
+    std::uint32_t file_ = 0;
     std::uint32_t line_ = 1;
     std::uint32_t column_ = 1;
     bool line_start_ = true;

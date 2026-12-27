@@ -127,6 +127,8 @@ Planned backends:
 
 The IR interpreter is a test and reference tool, not a production execution path. It has no PHP host, so PHP interop features (`\` calls, `@` values, superglobal helpers, `LOAD "*.php"`) are unavailable there.
 
+*Current state:* the interpreter (`src/interp/`, module `pasic.interp`) runs with `pasic --run file.bas [arguments]`. Its host offers standard input and output, files through C stdio, `ENVIRON$`, and `COMMAND$`. It has no console capability, so programs are compiled with `LowerOptions::console = false`, and console statements are compile errors. PHP interop compiles but raises error 73 (`Advanced feature unavailable`) when it runs. Its values mirror the Zend representation: arrays carry their bounds and store elements at key 1 + row-major offset, records map upper-case field names, and both are copied on write. Arguments are by reference: variables share their storage, and array elements and record fields are copied in and back out. The golden suite runs the Zend cases through it as well (`interp/…`) and compares them with the same expected output, except cases that need PHP or the console.
+
 The IR must stay backend-neutral: no Zend opcode numbers, zval layouts, or other backend details may leak into it.
 
 ### 3.4 Zend backend
@@ -259,6 +261,10 @@ COUNT% = 10
 PRICE# = 19.95
 ```
 
+### 5.2 Integer overflow
+
+Integer `+`, `-`, `*`, and negation raise error 6 (`Overflow`) when the result does not fit the native 64-bit integer, as QuickBASIC does for its 16- and 32-bit types. `INTEGER` and `LONG` share that native range; their QuickBASIC widths only matter in files (section 14.2). On Zend the check is a `TYPE_CHECK` on the result (PHP turns an overflowing integer operation into a float) followed by a call to raise error 6.
+
 ## 6. Variables and constants
 
 Variable names are case-insensitive.
@@ -294,6 +300,8 @@ The PHP constant expression must be fully qualified.
 Once imported, the alias is an immutable PASIC constant. PHP constants cannot be referenced directly elsewhere in PASIC source.
 
 The PHP integration layer resolves imported constants during compilation, preparation, or execution, according to the implementation's loading model.
+
+*Current state:* constants whose value is fixed for the PHP build (persistent internal constants such as `PHP_INT_MAX`, `PHP_EOL`, `E_ALL`) are folded at compile time, as PHP folds them; the alias then takes the constant's type (`true`/`false` become -1/0). Any other constant, for example one a loaded PHP file defines, is looked up each time the alias is used, with the type of the alias's suffix or `DEFtype`; an undefined constant raises error 5. Namespaced constants (`\NS\NAME`) and class constants (`\Cls::NAME`, `\NS\Cls::NAME`, written without blanks) work the same way; `\Cls::class` is the class name as a string, folded at compile time. Enum cases are objects, so they cannot be imported. `\Cls::name()` is a compile error: PHP calls take functions only (see docs/proposals/METHOD.md for static methods). An alias cannot be opaque (`@`).
 
 ## 7. Procedures: FUNCTION and SUB
 
@@ -371,6 +379,14 @@ Void-returning PHP functions can be called as statements, but cannot be used as 
 
 PHP exceptions raised during calls must be handled by the PASIC runtime integration. Where appropriate, they become PASIC runtime errors while preserving the original PHP exception and source context.
 
+*Current state (Zend):*
+
+- `\NAME(args)` compiles to `INIT_FCALL_BY_NAME`, so functions are resolved at run time (functions from a later `LOAD "x.php"` work); an unknown function raises PHP's `Error`.
+- Arguments are sent by value, so PHP cannot change the type of a typed PASIC variable. The exception is an `@` variable, which PHP may receive by reference (`SEND_VAR_EX`), for example the `$matches` of `preg_match`. A whole array `a()` is passed as a `PasicArray` sharing its storage (section 12.1). Records cannot be passed.
+- The result conversion is strict: `null` becomes 0 or `""`; `true`/`false` become -1/0; integers convert to doubles and strings; a double converts to an integer only when it is integral and in range; a numeric string converts to a number; arrays, objects, and resources convert only to `@`, except objects with `__toString` to strings. Everything else raises error 13 with a description of the value.
+- A call used as a value needs a suffix. `\NAME` without parentheses outside `CONST` is a compile error.
+- Exceptions propagate as usual. Under `ON ERROR` they are trapped like PASIC errors: `ERR` is 13 for a `TypeError`, 5 for an `ArgumentCountError` or `ValueError`, 11 for a `DivisionByZeroError`, 6 for another `ArithmeticError`, and 255 for any other exception; `ERR$` is the exception's message.
+
 ## 9. Opaque PHP values (`@`)
 
 The `@` type represents an opaque PHP value.
@@ -422,6 +438,8 @@ The implementation must correctly handle:
 - Garbage collection integration
 
 An opaque value is not synonymous with a PHP object. It can contain any PHP value.
+
+*Current state:* `@` is a type of its own in the IR (`Type::Opaque`); on Zend the variable simply holds the zval, so PHP's reference counting, copy-on-write, and garbage collection apply unchanged. `@` variables start as `null`, can be assigned any scalar or another `@` value, passed to and returned from `SUB`/`FUNCTION`, stored in `@` arrays, and assigned to typed variables (converted by the rules of section 8.1). Arithmetic, comparisons, and `PRINT` of `@` values are compile errors (type mismatch).
 
 ## 10. PHP classes and methods
 
@@ -501,6 +519,8 @@ Unsupported conversions, including implicit conversion of PHP arrays or objects 
 
 Opaque `@` values remain available when a PHP value must be preserved without conversion.
 
+*Current state:* the helpers take `$`, `%`, `&`, `!`, `#`, and `@` suffixes (`ENVIRON` not `@`). A missing key or `null` gives the default, or 0, `""`, `null` without one; so does an empty string requested as a number. Other values convert by the rules of section 8.1, so an array requested as a string, or a non-numeric string requested as a number, raises error 13. `GLOBAL` reads the global symbol table; `GET`, `POST`, `COOKIE`, and `SERVER` read the superglobal arrays, arming PHP's just-in-time auto globals first. `ENVIRON` uses the SAPI's environment, then `getenv()` (open decision 5: `$_ENV` is not used, because `variables_order` usually leaves it empty). `ENVIRON$(n)` returns the nth `NAME=value` entry, or `""` past the end. `COMMAND$` returns the CLI arguments after the script, separated by spaces, with their case kept (unlike QuickBASIC), and `""` on other SAPIs.
+
 ## 12. PASIC arrays
 
 PASIC arrays are distinct from native PHP arrays.
@@ -543,7 +563,14 @@ $array->set(42, 2, 3);
 
 PHP's `$array[2, 3]` syntax is not used for multidimensional indexing.
 
-Current state of the Zend backend: arrays are stored as plain PHP arrays with the bounds at key 0 (`[lower1, upper1, lower2, upper2, …]`) and the elements at keys `1 + row-major offset`. The runtime's `index()` maps subscripts to keys and raises error 9 for out-of-range subscripts. Records (`TYPE`) are PHP arrays keyed by the upper-case field name. The `PasicArray` wrapper above is still to be built on top of this representation for PHP-visible arrays.
+Current state of the Zend backend: arrays are stored as plain PHP arrays with the bounds at key 0 (`[lower1, upper1, lower2, upper2, …]`) and the elements at keys `1 + row-major offset`. The runtime's `index()` maps subscripts to keys and raises error 9 for out-of-range subscripts. Records (`TYPE`) are PHP arrays keyed by the upper-case field name.
+
+`PasicArray` (final, not constructible from PHP) wraps a reference to the PASIC array variable, so PHP sees and makes changes in place, and a later `REDIM` or `ERASE` in PASIC is visible through the object:
+
+- `get(...$subscripts)`, `set($value, ...$subscripts)`; `$a[$i]` for one-dimensional arrays. Values written are converted to the element type by the rules of section 8.1, and fixed-length strings are padded. Out-of-range subscripts raise error 9 (`PasicError`). Appending and `unset()` are rejected: the bounds are fixed. Elements of record arrays are read-only from PHP.
+- `count()` (number of elements), `dimensions()`, `lbound($dim = 1)`, `ubound($dim = 1)`.
+- `toArray()` and iteration: `[subscript => value]`, nested per dimension.
+- The object keeps the array alive and takes part in cycle collection.
 
 ### 12.2 Array declarations and bounds
 
@@ -577,11 +604,11 @@ The valid indices are `1` through `10`.
 
 ### 12.3 Later array features
 
-The following are reserved for V2:
+Implemented (V2):
 
 - `REDIM`
-- `REDIM PRESERVE`
-- `ERASE`
+- `REDIM PRESERVE`: keeps the elements whose subscripts exist in both the old and the new bounds, matched by subscript, not by position. The number of dimensions cannot change.
+- `ERASE`: resets every element of a static array (constant bounds in `DIM`) to its default; frees a dynamic array (`REDIM`, or `DIM` with variable bounds), so every subscript raises error 9 until the next `REDIM`.
 
 Array literal initialization using `{}` is not part of the design. Arrays are initialized through assignments and classic BASIC mechanisms such as `DATA` and `READ`.
 
@@ -647,14 +674,16 @@ Implemented:
 
 - `TYPE … END TYPE` user-defined record types with `STRING * n`, numeric, and nested record fields; `DIM x AS type`, arrays of records, `AS INTEGER`/`LONG`/`DOUBLE`/`SINGLE`/`STRING [* n]` on `DIM` and parameters; record assignment copies the value; member access `a(i).field`
 - Fixed-length strings (`STRING * n`): start as NUL bytes, assignments pad with spaces or truncate
-- `REDIM` (without `PRESERVE`)
-- File I/O: `OPEN … FOR INPUT|OUTPUT|APPEND|RANDOM AS #n [LEN = n]`, `CLOSE`, `PRINT #`, `PRINT # USING`, `WRITE #`, `INPUT #`, `LINE INPUT #`, `KILL`; random access with `FIELD`, `LSET`, `RSET`, `GET`, `PUT`; `EOF`, `LOF`, `FREEFILE`, `MKI$`/`MKL$`/`MKS$`/`MKD$` and `CVI`/`CVL`/`CVS`/`CVD`. Several `FIELD` statements on one file may describe overlapping layouts of the same record buffer, as in QuickBASIC.
+- `REDIM`, `REDIM PRESERVE`, `ERASE` (section 12.3)
+- The `MID$` statement: `MID$(s$, start[, length]) = replacement` overwrites in place and never changes the length of `s$`
+- File I/O: `OPEN … FOR INPUT|OUTPUT|APPEND|RANDOM|BINARY AS #n [LEN = n]`, `CLOSE`, `PRINT #`, `PRINT # USING`, `WRITE #`, `INPUT #`, `LINE INPUT #`, `KILL`; random access with `FIELD`, `LSET`, `RSET`, `GET`, `PUT`; `EOF`, `LOF`, `FREEFILE`, `MKI$`/`MKL$`/`MKS$`/`MKD$` and `CVI`/`CVL`/`CVS`/`CVD`. Several `FIELD` statements on one file may describe overlapping layouts of the same record buffer, as in QuickBASIC.
+
+  `GET`/`PUT #n, [position], variable` read and write a variable's binary image: `INTEGER` takes 2 bytes, `LONG` and `SINGLE` 4 (`MKL$`/`MKS$`), `DOUBLE` 8, `STRING * n` n bytes, a variable-length string its current length, and a record its fields in order. For `RANDOM` files the position is the record number and the image may not exceed the record length (error 59); for `BINARY` files it is the 1-based byte position, and reading past the end gives NUL bytes. Omitting the position continues at the current one. `SEEK #n, position`, `SEEK(n)`, `LOC(n)`, and `INPUT$(n, #file)` complete byte-oriented access; `LEN` of a numeric or record variable is its size in bytes. Values themselves are always native integers and doubles: the sizes only matter in files.
 
   File access is pluggable: the runtime library sees files only through a stream interface and an opener supplied by the host (section 20.1). The Zend host opens PHP streams, so `php://memory`, stream wrappers, and `open_basedir` apply.
 
 Still planned:
 
-- `REDIM PRESERVE`, `ERASE`, `OPEN … FOR BINARY` with byte-oriented `GET`/`PUT`
 - `ON ERROR RESUME NEXT` and `ON LOCAL ERROR GOTO` (QuickBASIC 7 PDS / VB-DOS extensions)
 
 ### 14.3 PRINT and WRITE
@@ -673,7 +702,7 @@ All formatting lives in the runtime library, so it is identical on every backend
 
 `INPUT` and `LINE INPUT` read from the host input stream.
 
-- CLI host: standard input. The prompt goes to the output stream, as in QuickBASIC. An invalid numeric entry re-prompts with `Redo from start`.
+- CLI host: standard input. The prompt goes to the output stream, as in QuickBASIC. A line with the wrong number of fields or an invalid number prints `Redo from start` and asks again (the compiler passes the field kinds to the runtime).
 - Web host: the input stream is empty by default, and reading at end of stream raises error 62 (`Input past end of file`). An embedding application can supply an input stream (for example the request body) through the host API.
 
 ### 14.5 IF, SELECT CASE, and branches
@@ -736,7 +765,7 @@ The screen is an 80×25 shadow buffer of CP437 characters with attributes. `PRIN
 `pasic.console` selects the rendering:
 
 - `auto` (default): `ansi` when standard output is a terminal, otherwise `snapshot`.
-- `ansi`: the buffer is rendered to the terminal with ANSI escape sequences in the alternate screen, CP437 converted to UTF-8, CGA colors mapped to ANSI colors. The keyboard is read in raw mode. The terminal is restored at the end of the request, before PHP prints a fatal error, and on SIGINT/SIGTERM.
+- `ansi`: the buffer is rendered to the terminal with ANSI escape sequences in the alternate screen, CP437 converted to UTF-8, CGA colors mapped to ANSI colors. The keyboard is read in raw mode. The terminal is restored at the end of the request, before PHP prints a fatal error, and on SIGINT/SIGTERM. On Windows (`src/runtime/terminal_windows.cpp`) the console is switched to virtual-terminal mode in both directions, with UTF-8 code pages: output takes the same ANSI sequences, and keys arrive as the same escape sequences, so the key decoder is shared; Ctrl-C/Break/close restore the console. The Windows terminal code has only been compiled with mingw-w64, not run; the Zend host itself (`usleep`, POSIX `read`) does not build on Windows yet.
 - `snapshot`: nothing is rendered; the screen text is printed whenever `INKEY$` returns a key and at the end. Keys come from standard input. To emulate typing, a key is delivered only after the program polled an empty keyboard twice, so loops that clear the keyboard buffer do not swallow keys typed ahead. At the end of input the program ends. This mode makes console programs testable (`tests/zend/console.bas`, `tests/money`).
 - `off`: no console capability.
 
@@ -851,6 +880,15 @@ The following details require explicit specification:
 - Missing-file behavior
 - How declarations and labels from loaded BASIC files are exposed
 - The scope and lifetime of loaded program state
+
+*Current state (open decision 4):*
+
+- `LOAD` loads each file once; a repeated `LOAD` of the same file does nothing.
+- `LOAD "x.php"` runs when the statement is reached, like `require_once`, in the scope of the `LOAD` statement (module level: the global scope of a top-level program). The path is resolved relative to the directory of the executing file, then along `include_path`. A missing file raises error 53, and PHP exceptions from the file propagate.
+- `LOAD "x.bas"` is resolved at compile time and must be at module level, outside blocks. The file is a library: it may contain only `SUB`, `FUNCTION`, `DECLARE`, `TYPE`, `CONST`, `DEFtype`, `DIM SHARED`, and further `LOAD`s. Its declarations are spliced in at the `LOAD` statement and share one name space with the loading program: procedures, types, constants, and shared variables are visible on both sides, and duplicates are errors. `DEFtype` applies per file, as in QuickBASIC modules. Circular loads and a missing file are compile errors.
+- Errors in loaded files name that file. Procedures from a loaded file report it as their PHP file name, so runtime errors and stack traces point at it.
+- Loaded `.bas` files are read through PHP streams on Zend and directly by the CLI tool.
+- Because a library has no executable module-level code, all of its code runs in its own procedures. A library has no DATA and no labels at module level.
 
 Loading PHP files executes PHP code with the privileges of the hosting process. PASIC is not a security sandbox.
 
@@ -1019,7 +1057,7 @@ The code base is modern C++23. It relies on:
 
 The code is organized in C++20 named modules, and the standard library is used through `import std;`:
 
-- One module per directory (`pasic.common`, `pasic.lexer`, `pasic.ast`, `pasic.parser`, `pasic.ir`, `pasic.runtime`, `pasic.audio`); a directory with several interface files has a primary interface `module.cppm` that re-exports its partitions (`pasic.ir:lower`, `pasic.runtime:console`, ...). Implementation files are module implementation units (`module pasic.ir;`).
+- One module per directory (`pasic.common`, `pasic.lexer`, `pasic.ast`, `pasic.parser`, `pasic.ir`, `pasic.runtime`, `pasic.audio`, `pasic.interp`); a directory with several interface files has a primary interface `module.cppm` that re-exports its partitions (`pasic.ir:lower`, `pasic.runtime:console`, ...). Implementation files are module implementation units (`module pasic.ir;`).
 - Interfaces `export import` the modules their declarations use, so importing `pasic.ir` also makes `pasic.ast` and `pasic.common` available.
 - Macros cannot be exported from modules. The few that exist live in plain headers: `common/macros.hpp` (`PASIC_TRY`, `PASIC_CHECK`) and `ir/runtime_functions.hpp` (the runtime function X-macro). C macros such as `errno` and `INT32_MAX` likewise need their C header (`<errno.h>`, `<stdint.h>`) next to `import std;`.
 - Code that includes C headers (POSIX, PHP, miniaudio) does so in the global module fragment or, outside modules, before its `import` declarations. PHP's macros therefore never reach PASIC's modules.
@@ -1039,8 +1077,9 @@ Everything lives under the `pasic` namespace. The PHP-independent front end (lex
 | `src/parser/` | `pasic::parser` (`pasic.parser`) | Parser core, statement registry, core statements |
 | `src/ir/` | `pasic::ir` (`pasic.ir`) | IR, AST-to-IR lowering and semantic checks, front-end pipeline |
 | `src/runtime/` | `pasic::runtime` (`pasic.runtime`; `pasic.audio` for the audio device) | Runtime library: formatting, files, console, terminal, sound, host interfaces |
-| `src/zend/` | `pasic::zend_backend` (no module: includes PHP's C headers, imports the others) | PHP extension: compile hook, Zend backend (IR to op_array), PHP host for the runtime library |
-| `tests/` | — | Golden tests (`lexer/`, `parser/`, `ir/`, `zend/`), unit tests (`unit/`), MONEY and NIBBLES end-to-end tests |
+| `src/interp/` | `pasic::interp` (`pasic.interp`) | IR interpreter and its test host (`pasic --run`); linked into the CLI tool only |
+| `src/zend/` | `pasic::zend_backend`, `pasic::zend_host` (no module: includes PHP's C headers, imports the others) | PHP extension: compile hook, Zend backend (IR to op_array), PHP host for the runtime library, PHP interop and `PasicArray` (`interop.cpp`) |
+| `tests/` | — | Golden tests (`lexer/`, `parser/`, `ir/`, `zend/`, and `interp/` running the Zend cases on the interpreter), unit tests (`unit/`), MONEY and NIBBLES end-to-end tests |
 
 The front end, IR, and runtime library build as the static library `pasic_frontend`. When `php-config` is found, the PHP extension builds as `build/src/pasic.so`. Zend-specific code goes in its own namespace and directory, so that the front end can be built without PHP headers.
 
@@ -1133,14 +1172,14 @@ The following areas require explicit specification before implementation:
 
 1. Exact PHP 8 minor-version support and Zend compilation compatibility. *Current state:* PHP 8.4 only (enforced at build time). Version-specific opcode details are confined to `src/zend/zend_backend.cpp`, which becomes the compatibility layer when more versions are supported.
 2. The compiler integration strategy for loading `.bas` files. *Current state:* the extension wraps `zend_compile_file` and compiles files ending in `.bas`, passing everything else to the previous handler. So `php prog.bas`, `include`, `require`, and `*_once` work. The hook is chained, not replaced: opcache wraps it, caches PASIC op_arrays like PHP ones, and the JIT compiles them. Compile errors are thrown as `ParseError` carrying the `.bas` file and line.
-3. The lifetime and scope of PASIC variables and program state across requests (none persists, by default) and across loaded files. *Current state:* module-level variables compile to compiled variables (CVs) of the file's op_array. They are therefore visible as PHP variables of the including scope (for example `${'COUNT%'}`), and a top-level `.bas` file's variables are PHP globals. This needs a decision: either isolate them in a runtime-owned frame, or define the exposure as intended interop.
-4. The precise semantics of `LOAD`, including repeated loads, load-once behavior, and how DATA, labels, `SHARED` variables, and procedures from several `.bas` files combine in the shared runtime.
-5. The exact source of `ENVIRON$` values (`getenv()` vs. `$_ENV`).
+3. The lifetime and scope of PASIC variables and program state across requests (none persists, by default) and across loaded files. *Decided:* module-level variables compile to compiled variables (CVs) of the file's op_array. They are therefore visible as PHP variables of the including scope (for example `${'COUNT%'}`), and a top-level `.bas` file's variables are PHP globals. This exposure is intended interop: PHP code included with `LOAD "x.php"` and `GLOBAL$()` see the same variables. Hidden compiler variables have names that are not valid PHP identifiers (`.stmt`, `.ovf`), so they cannot collide.
+4. The precise semantics of `LOAD`, including repeated loads, load-once behavior, and how DATA, labels, `SHARED` variables, and procedures from several `.bas` files combine in the shared runtime. *Decided:* section 16.
+5. The exact source of `ENVIRON$` values (`getenv()` vs. `$_ENV`). *Decided:* the SAPI environment, then `getenv()` (section 11).
 6. The PHP-visible naming and registration strategy for V2 PASIC functions.
 7. Whether PHP calls to PASIC functions share state with an already loaded PASIC program or create an independent execution context.
 8. The exact conversion and error rules for PHP-to-PASIC calls, including by-reference parameters.
-9. The runtime representation and ownership rules for PASIC arrays and opaque zvals.
-10. The IR's exact form (instruction set, control-flow graph, typing) and the capability model shared by backends. *Current state:* linear, typed three-address code with labels (`src/ir/ir.hpp`). All QuickBASIC type decisions are made during lowering, temporaries are single-use, and runtime operations are named abstractly (`RuntimeFn`). A basic-block view can be derived from it when optimizations need one. The capability model does not exist yet.
+9. The runtime representation and ownership rules for PASIC arrays and opaque zvals. *Decided:* sections 9 (current state) and 12.1.
+10. The IR's exact form (instruction set, control-flow graph, typing) and the capability model shared by backends. *Current state:* linear, typed three-address code with labels (`src/ir/ir.cppm`). All QuickBASIC type decisions are made during lowering, temporaries are single-use, and runtime operations are named abstractly (`RuntimeFn`); PHP calls are an operation of their own (`CallPhp`). A basic-block view can be derived from it when optimizations need one. The capability model is the backend's `LowerOptions`: `console` (rejected at compile time when absent) and a PHP constant resolver; PHP interop is always compiled, and a host without PHP raises error 73 at run time.
 11. How by-reference argument passing to `SUB`/`FUNCTION` lowers to Zend (`SEND_REF` vs. runtime-managed slots).
 12. The host API through which an embedder supplies input streams on web SAPIs.
 13. The full error-number table, including PASIC-specific numbers.

@@ -346,6 +346,7 @@ struct DimVar {
 
 struct DimStmt : Statement {
     bool redim = false;
+    bool preserve = false;  // REDIM PRESERVE
     bool shared = false;
     std::vector<DimVar> vars;
     void print(Printer& p) const override;
@@ -458,7 +459,8 @@ struct FieldStmt : Statement {
 struct RecordIoStmt : Statement {
     bool put = false;
     ExprPtr number;
-    ExprPtr record;  // may be null: next record
+    ExprPtr record;    // may be null: next record (RANDOM) or current position (BINARY)
+    ExprPtr variable;  // may be null: the FIELD buffer
     void print(Printer& p) const override;
 };
 

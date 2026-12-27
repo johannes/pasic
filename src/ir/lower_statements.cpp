@@ -42,7 +42,28 @@ Result<Value> optional_int(Lowerer& l, const ExprPtr& e, std::int64_t fallback) 
 
 Result<void> lower_label(Lowerer& l, const LabelStmt& s) { return l.define_label(s.name, s.loc); }
 
+// MID$(target$, start[, length]) = replacement
+Result<void> lower_mid_assign(Lowerer& l, const NameExpr& mid, const Expression& value, SourceLocation loc) {
+    if (mid.args.size() < 2 || mid.args.size() > 3) return make_error(mid.loc, "MID$ statement expects a variable, a start, and an optional length");
+    PASIC_TRY(LValue target, l.lvalue(*mid.args[0]));
+    if (target.type.type != Type::String) return make_error(mid.args[0]->loc, "MID$ statement needs a string variable");
+    target = l.stable(std::move(target));
+    PASIC_TRY(Value start, l.expression_as(*mid.args[1], Type::Integer));
+    Value length = Value::of_int(-1);
+    if (mid.args.size() == 3) {
+        PASIC_TRY(length, l.expression_as(*mid.args[2], Type::Integer));
+    }
+    PASIC_TRY(Value repl, l.expression_as(value, Type::String));
+    Value old = l.load(target, loc);
+    Value result = l.emit_call(RuntimeFn::MidAssign, Type::String, {std::move(old), std::move(start), std::move(length), std::move(repl)}, loc);
+    return l.store(target, std::move(result), loc);
+}
+
 Result<void> lower_assign(Lowerer& l, const AssignStmt& s) {
+    if (auto* n = dynamic_cast<const NameExpr*>(s.target.get());
+        n && n->has_parens && n->suffix == lexer::Suffix::String && iequals(n->name, "MID")) {
+        return lower_mid_assign(l, *n, *s.value, s.loc);
+    }
     PASIC_TRY(LValue target, l.lvalue(*s.target));
     if (target.type.type == Type::Record) {
         PASIC_TRY(LValue source, l.lvalue(*s.value));
@@ -164,9 +185,15 @@ Result<void> lower_input(Lowerer& l, const InputStmt& s) {
     } else if (s.line_input) {
         if (s.prompt) l.emit_call_void(RuntimeFn::PrintString, {Value::of_int(0), Value::of_string(std::string(*s.prompt))}, s.loc);
     } else {
+        // The field kinds let the host check the line ("Redo from start").
+        std::string fields;
+        for (const auto& t : s.targets) {
+            PASIC_TRY(LValue lv, l.lvalue(*t));
+            fields += lv.type.type == Type::String ? 's' : 'n';
+        }
         l.emit_call_void(RuntimeFn::InputBegin,
                          {Value::of_string(s.prompt ? std::string(*s.prompt) : std::string()),
-                          Value::of_int(s.question_mark ? 1 : 0)},
+                          Value::of_int(s.question_mark ? 1 : 0), Value::of_string(std::move(fields))},
                          s.loc);
     }
     for (const auto& t : s.targets) PASIC_CHECK(input_into(l, *t, chan, s.line_input));
@@ -435,6 +462,10 @@ Result<void> lower_exit(Lowerer& l, const ExitStmt& s) {
 Result<void> lower_const(Lowerer& l, const ConstStmt& s) {
     if (l.mode() == Lowerer::Mode::Handler) return {};  // defined by the module-level pass
     for (const auto& def : s.defs) {
+        if (auto* php = dynamic_cast<const PhpNameExpr*>(def.value.get())) {
+            PASIC_CHECK(l.define_php_constant(def.name, def.suffix, *php, s.loc));
+            continue;
+        }
         PASIC_TRY(Value v, l.expression(*def.value));
         if (!v.is_constant()) {
             return make_error(def.value->loc, "CONST value must be a constant expression");
@@ -446,6 +477,25 @@ Result<void> lower_const(Lowerer& l, const ConstStmt& s) {
 
 Result<void> lower_dim(Lowerer& l, const DimStmt& s) { return l.declare(s); }
 Result<void> lower_scope(Lowerer& l, const ScopeStmt& s) { return l.declare_shared(s); }
+
+Result<void> lower_php_call(Lowerer& l, const PhpCallStmt& s) {
+    auto* call = static_cast<const PhpNameExpr*>(s.call.get());
+    return l.php_call(*call, false).transform([](Value) {});
+}
+
+// LOAD "x.php" runs the file (once) when the statement is reached. LOAD
+// "x.bas" is resolved before lowering (pipeline), so one that is left here
+// is not at module level.
+Result<void> lower_load(Lowerer& l, const LoadStmt& s) {
+    std::string lower;
+    for (char c : s.path) lower += static_cast<char>(c >= 'A' && c <= 'Z' ? c + 32 : c);
+    if (lower.ends_with(".bas")) {
+        return make_error(s.loc, "LOAD of a .bas file must be at module level, outside blocks and procedures");
+    }
+    if (!lower.ends_with(".php")) return make_error(s.loc, "LOAD expects a .bas or .php file");
+    l.emit_call_void(RuntimeFn::LoadPhp, {Value::of_string(std::string(s.path))}, s.loc);
+    return {};
+}
 
 Result<void> lower_procedure_def(Lowerer& l, const ProcedureStmt& s) {
     if (l.mode() == Lowerer::Mode::Procedure) return make_error(s.loc, "SUB and FUNCTION definitions cannot be nested");
@@ -560,8 +610,24 @@ Result<void> lower_field(Lowerer& l, const FieldStmt& s) {
 Result<void> lower_record_io(Lowerer& l, const RecordIoStmt& s) {
     PASIC_TRY(Value number, l.channel(*s.number));
     PASIC_TRY(Value record, optional_int(l, s.record, -1));
-    l.emit_call_void(s.put ? RuntimeFn::Put : RuntimeFn::Get, {std::move(number), std::move(record)}, s.loc);
-    return {};
+    if (!s.variable) {
+        l.emit_call_void(s.put ? RuntimeFn::Put : RuntimeFn::Get, {std::move(number), std::move(record)}, s.loc);
+        return {};
+    }
+    // GET/PUT #n, [record or position], variable: the variable's binary
+    // image (MKI$/MKD$/... of each field) is read or written.
+    PASIC_TRY(LValue var, l.lvalue(*s.variable));
+    var = l.stable(std::move(var));
+    if (s.put) {
+        PASIC_TRY(Value data, l.encode_bytes(var, s.loc));
+        l.emit_call_void(RuntimeFn::PutBytes, {std::move(number), std::move(record), std::move(data)}, s.loc);
+        return {};
+    }
+    number = l.keep(std::move(number), "file");
+    record = l.keep(std::move(record), "pos");
+    PASIC_TRY(Value size, l.storage_size(var, s.loc));
+    Value data = l.keep(l.emit_call(RuntimeFn::GetBytes, Type::String, {number, record, std::move(size)}, s.loc), "data");
+    return l.decode_bytes(var, std::move(data), 0, s.loc);
 }
 
 Result<void> lower_lset(Lowerer& l, const LsetStmt& s) {
@@ -586,6 +652,20 @@ Result<void> lower_command(Lowerer& l, const CommandStmt& s) {
         if (s.args.size() > n) return make_error(s.loc, std::format("too many arguments for {}", kw));
         return {};
     };
+    if (kw == "ERASE") {
+        if (s.args.empty()) return make_error(s.loc, "ERASE expects array names");
+        for (const auto& a : s.args) {
+            if (!a) return make_error(s.loc, "ERASE expects array names");
+            PASIC_CHECK(l.erase(*a));
+        }
+        return {};
+    }
+    if (kw == "SEEK") {
+        PASIC_TRY(Value number, l.channel(*s.args[0]));
+        PASIC_TRY(Value pos, l.expression_as(*s.args[1], Type::Integer));
+        l.emit_call_void(RuntimeFn::Seek, {std::move(number), std::move(pos)}, s.loc);
+        return {};
+    }
     if (kw == "KILL") {
         if (s.args.size() != 1 || !s.args[0]) return make_error(s.loc, "KILL expects a file name");
         PASIC_TRY(Value path, l.expression(*s.args[0]));
@@ -683,6 +763,8 @@ void register_core_lowerings(Lowerer& l) {
     add<DimStmt>(l, lower_dim);
     add<ScopeStmt>(l, lower_scope);
     add<ProcedureStmt>(l, lower_procedure_def);
+    add<PhpCallStmt>(l, lower_php_call);
+    add<LoadStmt>(l, lower_load);
     add<ReadStmt>(l, lower_read);
     add<RestoreStmt>(l, lower_restore);
     add<SwapStmt>(l, lower_swap);

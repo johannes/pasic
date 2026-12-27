@@ -1,5 +1,6 @@
-// POSIX terminal handling for the console capability: raw keyboard input,
-// the alternate screen, and restoring the terminal on exit or Ctrl-C.
+// Terminal handling for the console capability: raw keyboard input, the
+// alternate screen, and restoring the terminal on exit or Ctrl-C. POSIX
+// (termios) in terminal.cpp; Windows console in terminal_windows.cpp.
 
 module;
 export module pasic.runtime:terminal;

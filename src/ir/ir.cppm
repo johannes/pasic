@@ -35,12 +35,13 @@ enum class Type : std::uint8_t {
     Bool,     // result of a comparison; only used for branching or BoolToInt
     Array,    // a PASIC array (variables and array arguments only)
     Record,   // a TYPE record value
+    Opaque,   // '@': any PHP value, uninspected (DESIGN.md section 9)
 };
 
 std::string_view type_name(Type t);
 
 struct Value {
-    enum class Kind : std::uint8_t { None, Var, Temp, Int, Double, String };
+    enum class Kind : std::uint8_t { None, Var, Temp, Int, Double, String, Null };
     Kind kind = Kind::None;
     Type type = Type::Integer;
     std::uint32_t index = 0;  // Var or Temp number
@@ -54,8 +55,12 @@ struct Value {
     static Value of_int(std::int64_t v) { return {Kind::Int, Type::Integer, 0, v, 0.0, {}}; }
     static Value of_double(double v) { return {Kind::Double, Type::Double, 0, 0, v, {}}; }
     static Value of_string(std::string v) { return {Kind::String, Type::String, 0, 0, 0.0, std::move(v)}; }
+    // The empty opaque value (PHP null).
+    static Value null() { return {Kind::Null, Type::Opaque, 0, 0, 0.0, {}}; }
 
-    bool is_constant() const { return kind == Kind::Int || kind == Kind::Double || kind == Kind::String; }
+    bool is_constant() const {
+        return kind == Kind::Int || kind == Kind::Double || kind == Kind::String || kind == Kind::Null;
+    }
     bool is_none() const { return kind == Kind::None; }
 };
 
@@ -90,6 +95,8 @@ enum class Op : std::uint8_t {
     Store,        // place (non-empty path) = a
     Call,         // [result =] fn(args...)
     CallUser,     // [result =] module.procedures[callee](args...), arguments by reference
+    CallPhp,      // [result (opaque) =] PHP function a (string constant, no leading '\\')(args...);
+                  // by-reference args are opaque variables PHP may write to
     Return,       // return from a procedure: a = FUNCTION value, handler resume mode, or none
     Jump,         // goto label
     JumpIfFalse,  // if a is false/zero goto label
@@ -106,7 +113,7 @@ std::string_view op_name(Op op);
 
 struct Arg {
     Value value;                // by value (runtime calls only)
-    std::optional<Place> ref;   // by reference
+    std::optional<Place> ref = {};  // by reference
 };
 
 struct Instr {
@@ -178,6 +185,9 @@ struct Module {
     // DATA items in source order: each is a tag ('S' quoted, 'U' unquoted),
     // the text, and a NUL byte.
     std::string data;
+    // Source files by SourceLocation::file: [0] the main file, then the
+    // .bas files it loaded (paths as the loader resolved them).
+    std::vector<std::string> files;
 };
 
 // Text dump for `pasic --ir` and the golden tests.

@@ -91,6 +91,94 @@ void OpenFile::put_record(std::int64_t record) {
     next_record_ = record + 1;
 }
 
+std::int64_t OpenFile::byte_position() {
+    return stream_->tell() - static_cast<std::int64_t>(in_.size() - in_pos_);
+}
+
+std::string OpenFile::get_bytes(std::int64_t pos, std::int64_t count) {
+    if (count < 0) raise(5);
+    if (mode_ == FileMode::Random) {
+        if (count > record_length_) raise(59);
+        get_record(pos);
+        return buffer_.substr(0, static_cast<std::size_t>(count));
+    }
+    if (mode_ != FileMode::Binary) raise(54);
+    if (pos != -1) {
+        if (pos < 1) raise(63);
+        stream_->seek(pos - 1);
+    }
+    std::string out(static_cast<std::size_t>(count), '\0');
+    std::size_t done = 0;
+    while (done < out.size()) {
+        std::size_t n = stream_->read(out.data() + done, out.size() - done);
+        if (n == 0) break;
+        done += n;
+    }
+    return out;
+}
+
+void OpenFile::put_bytes(std::int64_t pos, std::string_view bytes) {
+    if (mode_ == FileMode::Random) {
+        if (static_cast<std::int64_t>(bytes.size()) > record_length_) raise(59);
+        buffer_.replace(0, bytes.size(), bytes);
+        put_record(pos);
+        return;
+    }
+    if (mode_ != FileMode::Binary) raise(54);
+    if (pos != -1) {
+        if (pos < 1) raise(63);
+        std::int64_t size = stream_->size();
+        if (pos - 1 > size) {
+            stream_->seek(size);
+            stream_->write(std::string(static_cast<std::size_t>(pos - 1 - size), '\0'));
+        }
+        stream_->seek(pos - 1);
+    }
+    stream_->write(bytes);
+}
+
+std::string OpenFile::read_chars(std::int64_t count) {
+    if (count < 0) raise(5);
+    std::string out;
+    if (mode_ == FileMode::Binary) {
+        // Unlike GET, INPUT$ fails instead of padding at the end of the file.
+        if (stream_->tell() + count > stream_->size()) raise(62);
+        return get_bytes(-1, count);
+    }
+    if (mode_ != FileMode::Input) raise(54);
+    for (std::int64_t i = 0; i < count; ++i) {
+        int c = get();
+        if (c == -1) raise(62);
+        out += static_cast<char>(c);
+    }
+    return out;
+}
+
+void OpenFile::seek(std::int64_t pos) {
+    if (pos < 1) raise(63);
+    if (mode_ == FileMode::Random) {
+        next_record_ = pos;
+        return;
+    }
+    in_.clear();
+    in_pos_ = 0;
+    at_end_ = false;
+    stream_->seek(pos - 1);
+}
+
+std::int64_t OpenFile::position() {
+    if (mode_ == FileMode::Random) return next_record_;
+    return byte_position() + 1;
+}
+
+std::int64_t OpenFile::loc() {
+    switch (mode_) {
+        case FileMode::Random: return next_record_ - 1;
+        case FileMode::Binary: return byte_position();
+        default: return byte_position() / 128;  // QuickBASIC: 128-byte blocks
+    }
+}
+
 void FileTable::open(const std::string& path, FileMode mode, std::int64_t number, std::int64_t record_length) {
     if (number < 1 || number > 255) raise(52);
     if (files_.contains(number)) raise(55);

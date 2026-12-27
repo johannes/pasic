@@ -250,6 +250,9 @@ private:
                 type = IS_CONST;
                 node.constant = string_literal(v.string_value);
                 return;
+            case Value::Kind::Null:
+                ZVAL_NULL(&zv);
+                break;
             case Value::Kind::None:
                 type = IS_UNUSED;
                 return;
@@ -286,6 +289,7 @@ private:
             case ir::Type::String: init = Value::of_string(""); break;
             case ir::Type::Integer: init = Value::of_int(0); break;
             case ir::Type::Double: init = Value::of_double(0.0); break;
+            case ir::Type::Opaque: init = Value::null(); break;
             default: return;  // arrays and records: allocated by DIM code
         }
         assign_cv(cv, init, fn_.loc);
@@ -305,6 +309,41 @@ private:
         set_operand(o->op1, o->op1_type, lhs);
         set_operand(o->op2, o->op2_type, b);
         set_result(o, in.result);
+    }
+
+    // Integer + - * that overflows gives a PHP float; QuickBASIC raises
+    // error 6. The result goes through a hidden CV (a TMP would be consumed
+    // by the check):  cv = op a, b; if !is_long(cv) raise(6); result = cv.
+    std::string checked(std::uint8_t opcode, const Instr& in, const Value& a, const Value& b) {
+        if (in.result.type != ir::Type::Integer) {
+            binary(opcode, in, a, b);
+            return {};
+        }
+        if (overflow_var_ == UINT32_MAX) overflow_var_ = add_cv(".ovf");
+        Value cv = Value::var(overflow_var_, ir::Type::Integer);
+        Value raw = fresh_temp(IS_TMP_VAR);
+        Instr op = in;
+        op.result = raw;
+        binary(opcode, op, a, b);
+        zend_op* as = new_op(ZEND_ASSIGN, in.loc);
+        set_operand(as->op1, as->op1_type, cv);
+        set_operand(as->op2, as->op2_type, raw);
+        Value is_long = fresh_temp(IS_TMP_VAR);
+        zend_op* tc = new_op(ZEND_TYPE_CHECK, in.loc);
+        set_operand(tc->op1, tc->op1_type, cv);
+        tc->extended_value = MAY_BE_LONG;
+        set_result(tc, is_long);
+        std::uint32_t ok = new_label();
+        zend_op* j = new_op(ZEND_JMPNZ, in.loc);
+        set_operand(j->op1, j->op1_type, is_long);
+        fixups_.emplace_back(op_->last - 1, ok);
+        std::string err = call_known(runtime_function_name(ir::RuntimeFn::Raise), {ir::Arg{Value::of_int(6)}}, Value{}, in.loc);
+        if (!err.empty()) return err;
+        place(ok);
+        zend_op* qm = new_op(ZEND_QM_ASSIGN, in.loc);
+        set_operand(qm->op1, qm->op1_type, cv);
+        set_result(qm, in.result);
+        return {};
     }
 
     void declare_variables() {
@@ -389,6 +428,47 @@ private:
         init->result.num = cache_slot();
         zend_op init_copy = *init;
         for (std::uint32_t i = 0; i < argc; ++i) send(in.args[i], i + 1, in.loc);
+        zend_op* do_call = new_op(zend_get_call_op(&init_copy, nullptr), in.loc);
+        if (!in.result.is_none()) set_result(do_call, in.result, IS_VAR);
+    }
+
+    // \name(args): resolved at run time like PHP's own fully qualified
+    // calls. Opaque variables are sent with SEND_VAR_EX (PHP decides between
+    // value and reference); everything else by value, so PHP cannot change
+    // the type of a typed PASIC variable.
+    void call_php(const Instr& in) {
+        const std::string& name = in.a.string_value;
+        auto argc = static_cast<std::uint32_t>(in.args.size());
+        zend_op* init = new_op(ZEND_INIT_FCALL_BY_NAME, in.loc);
+        init->extended_value = argc;
+        init->op2_type = IS_CONST;
+        init->op2.constant = string_literal(name);
+        string_literal(lower(name));  // the lower-case name follows the original
+        init->result.num = cache_slot();
+        zend_op init_copy = *init;
+        for (std::uint32_t i = 0; i < argc; ++i) {
+            const ir::Arg& arg = in.args[i];
+            zend_op* o;
+            if (arg.ref) {  // an opaque variable (the lowering passes no other places)
+                o = new_op(ZEND_SEND_VAR_EX, in.loc);
+                set_operand(o->op1, o->op1_type, arg.ref->base);
+            } else {
+                Value v = arg.value;
+                bool tmp_ok = v.is_constant() || (v.kind == Value::Kind::Temp && temp_kind_[v.index] == IS_TMP_VAR);
+                if (!tmp_ok) {  // CVs and VARs: copy, so they cannot be bound by reference
+                    Value t = fresh_temp(IS_TMP_VAR, v.type);
+                    zend_op* qm = new_op(ZEND_QM_ASSIGN, in.loc);
+                    set_operand(qm->op1, qm->op1_type, v);
+                    qm->result_type = IS_TMP_VAR;
+                    qm->result.var = t.index;
+                    v = t;
+                }
+                o = new_op(ZEND_SEND_VAL_EX, in.loc);
+                set_operand(o->op1, o->op1_type, v);
+            }
+            o->op2.num = i + 1;
+            o->result.var = EX_NUM_TO_VAR(i);
+        }
         zend_op* do_call = new_op(zend_get_call_op(&init_copy, nullptr), in.loc);
         if (!in.result.is_none()) set_result(do_call, in.result, IS_VAR);
     }
@@ -486,9 +566,9 @@ private:
                 set_operand(o->op2, o->op2_type, in.a);
                 return {};
             }
-            case Op::Add: binary(ZEND_ADD, in, in.a, in.b); return {};
-            case Op::Sub: binary(ZEND_SUB, in, in.a, in.b); return {};
-            case Op::Mul: binary(ZEND_MUL, in, in.a, in.b); return {};
+            case Op::Add: return checked(ZEND_ADD, in, in.a, in.b);
+            case Op::Sub: return checked(ZEND_SUB, in, in.a, in.b);
+            case Op::Mul: return checked(ZEND_MUL, in, in.a, in.b);
             case Op::Div: binary(ZEND_DIV, in, in.a, in.b); return {};
             case Op::Pow: binary(ZEND_POW, in, in.a, in.b); return {};
             case Op::Mod: binary(ZEND_MOD, in, in.a, in.b); return {};
@@ -503,8 +583,7 @@ private:
             case Op::CmpGt: binary(ZEND_IS_SMALLER, in, in.b, in.a); return {};
             case Op::CmpGe: binary(ZEND_IS_SMALLER_OR_EQUAL, in, in.b, in.a); return {};
             case Op::Neg:
-                binary(ZEND_MUL, in, in.a, in.a.type == ir::Type::Double ? Value::of_double(-1.0) : Value::of_int(-1));
-                return {};
+                return checked(ZEND_MUL, in, in.a, in.a.type == ir::Type::Double ? Value::of_double(-1.0) : Value::of_int(-1));
             case Op::BoolToInt:  // 0 - true == -1
                 binary(ZEND_SUB, in, Value::of_int(0), in.a);
                 return {};
@@ -550,6 +629,9 @@ private:
             }
             case Op::CallUser:
                 call_user(in);
+                return {};
+            case Op::CallPhp:
+                call_php(in);
                 return {};
             case Op::Return: {
                 zend_op* o = new_op(ZEND_RETURN, in.loc);
@@ -643,6 +725,7 @@ private:
     std::uint32_t gosub_var_ = UINT32_MAX;
     std::uint32_t site_var_ = UINT32_MAX;
     std::uint32_t stmt_var_ = UINT32_MAX;
+    std::uint32_t overflow_var_ = UINT32_MAX;  // .ovf, see checked()
     std::string error_;
 };
 
@@ -651,16 +734,28 @@ private:
 void throw_compile_errors(const std::vector<Diagnostic>& diags) {
     // PHP adds " in <file> on line <n>" for the first error; further errors
     // are listed with their positions.
+    // Errors in LOADed files name the file; PHP's position is the main file's.
+    auto where = [](const Diagnostic& d) {
+        return d.file.empty() ? std::format("line {}:{}", d.loc.line, d.loc.column)
+                              : std::format("{}:{}:{}", d.file, d.loc.line, d.loc.column);
+    };
     std::string message = diags.front().message;
     if (diags.size() > 1) {
         message += std::format(" (and {} more)", diags.size() - 1);
-        for (std::size_t i = 1; i < diags.size(); ++i) {
-            message += std::format("\n  line {}:{}: {}", diags[i].loc.line, diags[i].loc.column, diags[i].message);
-        }
+        for (std::size_t i = 1; i < diags.size(); ++i) message += std::format("\n  {}: {}", where(diags[i]), diags[i].message);
         message += "\n ";
+    }
+    // The exception takes file and line from the compiler globals: point
+    // them at the first error, also when it is in a LOADed file.
+    zend_string* original = CG(compiled_filename);
+    if (!diags.front().file.empty()) {
+        zend_string* file = zend_string_init(diags.front().file.data(), diags.front().file.size(), 0);
+        zend_set_compiled_filename(file);
+        zend_string_release(file);
     }
     CG(zend_lineno) = diags.front().loc.line;
     zend_throw_exception(zend_ce_parse_error, message.c_str(), 0);
+    if (!diags.front().file.empty()) zend_restore_compiled_filename(original);
 }
 
 // Runs the emitter and pass_two; false (and an error message) on failure.
@@ -684,9 +779,14 @@ std::string finish(zend_op_array* op_array, Emitter& emitter) {
     return err;
 }
 
-zend_op_array* new_function(const ir::Function& fn) {
+zend_op_array* new_function(const ir::Function& fn, const ir::Module& module) {
     auto* op_array = static_cast<zend_op_array*>(zend_arena_alloc(&CG(arena), sizeof(zend_op_array)));
     init_op_array(op_array, ZEND_USER_FUNCTION, 64);
+    // Procedures from LOADed .bas files report their own file.
+    if (fn.loc.file != 0 && fn.loc.file < module.files.size()) {
+        zend_string_release(op_array->filename);
+        op_array->filename = zend_string_init(module.files[fn.loc.file].data(), module.files[fn.loc.file].size(), 0);
+    }
     op_array->function_name = zend_string_init(fn.name.data(), fn.name.size(), 0);
     op_array->fn_flags |= ZEND_ACC_TOP_LEVEL;
     op_array->line_start = fn.loc.line ? static_cast<std::uint32_t>(fn.loc.line) : 1u;
@@ -708,14 +808,14 @@ zend_op_array* new_function(const ir::Function& fn) {
 
 }  // namespace
 
-zend_op_array* compile(std::string_view source, zend_string* path, const ir::LowerOptions& options) {
+zend_op_array* compile(std::string_view source, zend_string* path, const ir::LowerOptions& options, SourceReader reader) {
     zend_string* original_filename = CG(compiled_filename);
     bool original_in_compilation = CG(in_compilation);
     zend_set_compiled_filename(path);
     CG(in_compilation) = 1;
 
     zend_op_array* result = nullptr;
-    auto module = compile_to_ir(source, options);
+    auto module = compile_to_ir(CompileInput{source, std::string(ZSTR_VAL(path), ZSTR_LEN(path)), std::move(reader)}, options);
     if (!module) {
         throw_compile_errors(module.error());
     } else {
@@ -767,7 +867,7 @@ zend_op_array* compile(std::string_view source, zend_string* path, const ir::Low
         std::string err;
         auto add_function = [&](const ir::Function& fn, const std::string& name) {
             if (!err.empty()) return;
-            zend_op_array* op_array = new_function(fn);
+            zend_op_array* op_array = new_function(fn, *module);
             Emitter emitter(op_array, fn, *module, names);
             emitter.set_static_prefix(name);
             err = finish(op_array, emitter);

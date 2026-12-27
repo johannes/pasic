@@ -4,7 +4,7 @@ errors.bas:3:5: error: type mismatch
 errors.bas:4:8: error: type mismatch
 errors.bas:5:4: error: type mismatch
 errors.bas:6:7: error: label not defined: Somewhere
-errors.bas:7:5: error: PHP calls and constants are not supported by the compiler yet
+errors.bas:7:5: error: PHP call \STRLEN needs a type suffix for its result (%, &, !, #, $, or @)
 errors.bas:8:1: error: EXIT FOR not within FOR
 errors.bas:9:6: error: label not defined: Nowhere
 errors.bas:11:1: error: cannot assign to constant C
@@ -23,4 +23,14 @@ errors.bas:29:10: error: type not defined: NoType
 errors.bas:32:5: error: EXIT FUNCTION not within FUNCTION
 errors.bas:36:5: error: STATIC x after its first use
 errors.bas:38:5: error: y is already SHARED
+errors.bas:40:1: error: REDIM PRESERVE of undefined array nothere()
+errors.bas:41:6: error: MID$ statement needs a string variable
+errors.bas:42:7: error: array not defined: notarray()
+errors.bas:44:8: error: PHP constant \PHP_INT_MAX must be imported with CONST
+errors.bas:45:1: error: CONST NOPE cannot be opaque ('@')
+errors.bas:47:10: error: type mismatch
+errors.bas:48:15: error: type mismatch
+errors.bas:49:1: error: LOAD expects a .bas or .php file
+errors.bas:50:13: error: type mismatch: \Foo::class is a string
+errors.bas:51:5: error: PHP constant \Foo::BAR must be imported with CONST
 exit: 1

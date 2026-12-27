@@ -19,6 +19,7 @@ std::string_view type_name(Type t) {
         case Type::Bool: return "bool";
         case Type::Array: return "arr";
         case Type::Record: return "rec";
+        case Type::Opaque: return "php";
     }
     return "?";
 }
@@ -60,6 +61,7 @@ std::string_view op_name(Op op) {
         case Op::Store: return "store";
         case Op::Call: return "call";
         case Op::CallUser: return "calluser";
+        case Op::CallPhp: return "callphp";
         case Op::Return: return "return";
         case Op::Jump: return "jump";
         case Op::JumpIfFalse: return "jumpif.false";
@@ -96,6 +98,7 @@ std::string value_str(const Function& fn, const Value& v) {
         case Value::Kind::Int: return std::to_string(v.int_value);
         case Value::Kind::Double: return std::format("{}d", v.double_value);
         case Value::Kind::String: return std::format("\"{}\"", escape(v.string_value));
+        case Value::Kind::Null: return "null";
     }
     return "?";
 }
@@ -128,9 +131,10 @@ void print_function(std::string& out, const Module& module, const Function& fn) 
         std::string line = "  ";
         if (!in.result.is_none()) line += value_str(fn, in.result) + " = ";
         line += op_name(in.op);
-        if (in.op == Op::Call || in.op == Op::CallUser) {
-            line += in.op == Op::Call ? std::format(" {}(", runtime_fn_name(in.fn))
-                                      : std::format(" {}(", module.procedures[in.callee].name);
+        if (in.op == Op::Call || in.op == Op::CallUser || in.op == Op::CallPhp) {
+            line += in.op == Op::Call       ? std::format(" {}(", runtime_fn_name(in.fn))
+                    : in.op == Op::CallUser ? std::format(" {}(", module.procedures[in.callee].name)
+                                            : std::format(" \\{}(", in.a.string_value);
             for (std::size_t i = 0; i < in.args.size(); ++i) {
                 if (i) line += ", ";
                 line += in.args[i].ref ? "&" + place_str(fn, *in.args[i].ref) : value_str(fn, in.args[i].value);
@@ -138,7 +142,7 @@ void print_function(std::string& out, const Module& module, const Function& fn) 
             line += ')';
         }
         if (in.op == Op::Load || in.op == Op::Store) line += " " + place_str(fn, in.place);
-        if (!in.a.is_none()) line += (in.op == Op::Store ? ", " : " ") + value_str(fn, in.a);
+        if (!in.a.is_none() && in.op != Op::CallPhp) line += (in.op == Op::Store ? ", " : " ") + value_str(fn, in.a);
         if (!in.b.is_none()) line += ", " + value_str(fn, in.b);
         if (in.op == Op::Switch) {
             for (const auto& [v, l] : in.cases) line += std::format(" {}->L{}", v, l);

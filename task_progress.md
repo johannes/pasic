@@ -19,8 +19,11 @@ See the roadmap in DESIGN.md (§23) and the open decisions (§24).
 - [x] QBasic's NIBBLES.BAS runs end to end (tests/nibbles)
 - [x] Ninja-only build; ./pasic-run wrapper
 - [x] C++20 modules with `import std;` (libc++, statically linked into pasic.so)
-- [ ] Gaps: MID$ statement, REDIM PRESERVE, ERASE, BINARY files, `INPUT` "Redo from start", integer overflow (error 6) for + - *
-- [ ] Terminal (termios) and the ANSI console on Windows; audio already covers macOS and Windows
-- [ ] PasicArray wrapper for PHP-visible arrays (§12.1)
-- [ ] PHP interop: \ calls, @ values, constants, superglobals, LOAD
-- [ ] IR interpreter backend, test host, cross-backend tests
+- [x] Gaps: MID$ statement, REDIM PRESERVE, ERASE, BINARY files (GET/PUT with variables, SEEK, LOC, INPUT$), `INPUT` "Redo from start", integer overflow (error 6) for + - * and negation
+- [x] Terminal and ANSI console on Windows (virtual-terminal console mode; compiled with mingw-w64, not run); audio already covers macOS and Windows
+- [x] PasicArray wrapper for PHP-visible arrays (§12.1)
+- [x] PHP interop: \ calls, @ values, constants (folded or looked up), superglobals, ENVIRON$, COMMAND$, LOAD (.php at run time, .bas libraries at compile time)
+- [x] IR interpreter backend (`pasic --run`), test host, cross-backend golden tests (`interp/`)
+- [ ] Zend host on Windows (POSIX calls in php_pasic.cpp)
+- [x] Class constants in CONST (`\Cls::NAME`, `\Ns\Cls::NAME`, `::class`)
+- [ ] FOREACH, METHOD and NEW: proposals in docs/proposals/FOREACH.md and docs/proposals/METHOD.md, to be reviewed

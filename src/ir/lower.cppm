@@ -23,11 +23,22 @@ import :ir;
 
 export namespace pasic::ir {
 
+// A PHP constant's value as the compiler sees it.
+struct PhpConstantValue {
+    std::variant<std::int64_t, double, std::string> value;
+};
+
 struct LowerOptions {
     // Console capability: screen, cursor, colors, keyboard, printer, and
     // the emulated DOS memory model. Provided by the PHP CLI host.
     bool console = false;
+    // PHP constants whose value is fixed for the PHP build (`CONST X =
+    // \PHP_INT_MAX`): folded at compile time. nullopt: looked up at run time.
+    std::function<std::optional<PhpConstantValue>(std::string_view name)> php_constant = {};
 };
+
+// The runtime's conversion kind for a PHP value (RuntimeFn::FromPhp, ...).
+std::int64_t php_kind(Type t);
 
 // The declared type of a variable, array element, record field, or
 // parameter.
@@ -35,8 +46,13 @@ struct TypeInfo {
     Type type = Type::Double;  // Integer, Double, String, or Record
     int record = -1;           // index into record types, for Record
     std::int64_t length = 0;   // fixed-length string (STRING * n)
+    // Size in files (GET/PUT, LEN): 0 is the natural size (INTEGER 2 bytes,
+    // DOUBLE 8); 4 for LONG (&) and SINGLE (!, and untyped variables). The
+    // values themselves are always native integers or doubles.
+    int bytes = 0;
 
-    bool operator==(const TypeInfo&) const = default;
+    // The storage size does not make types different.
+    bool operator==(const TypeInfo& o) const { return type == o.type && record == o.record && length == o.length; }
 };
 
 struct RecordField {
@@ -100,6 +116,7 @@ public:
     Value emit_call(RuntimeFn fn, Type type, std::vector<Value> args, SourceLocation loc);
     void emit_call_void(RuntimeFn fn, std::vector<Value> args, SourceLocation loc);
     void emit_call_args(RuntimeFn fn, std::vector<Arg> args, SourceLocation loc);
+    Value emit_call_ref(RuntimeFn fn, Type type, std::vector<Arg> args, SourceLocation loc);
 
     enum class LoopKind { For, Do };
     void push_loop(LoopKind kind, std::uint32_t exit_label) { loops_.push_back({kind, exit_label}); }
@@ -109,6 +126,12 @@ public:
 
     bool is_constant(std::string_view name) const;
     Result<void> define_constant(std::string_view name, lexer::Suffix suffix, Value value, SourceLocation loc);
+    // CONST name = \PHP_NAME (DESIGN.md section 6.2).
+    Result<void> define_php_constant(std::string_view name, lexer::Suffix suffix, const ast::PhpNameExpr& php,
+                                     SourceLocation loc);
+    // \NAME(args): a PHP function call; the result is converted to the
+    // type its suffix names. Without `want_result`, a statement.
+    Result<Value> php_call(const ast::PhpNameExpr& call, bool want_result);
 
     // ---- procedures, scopes, declarations ----------------------------------
 
@@ -133,6 +156,24 @@ public:
     std::string_view source_name(const ast::Expression& e) const;
     // A file number argument as integer; `#` already consumed by the parser.
     Result<Value> channel(const ast::Expression& e);
+
+    // ---- binary layout (GET/PUT with a variable, LEN) ----------------------
+
+    // Bytes a value of `t` takes in a file; nullopt for variable-length
+    // strings (their current length).
+    std::optional<std::int64_t> byte_size(const TypeInfo& t) const;
+    // Type of `e` if it names a variable, array element, or record field;
+    // emits no code.
+    std::optional<TypeInfo> variable_type(const ast::Expression& e) const;
+    // The lvalue with its subscripts in hidden variables, so it can be read
+    // and written several times.
+    LValue stable(LValue lv);
+    Result<Value> storage_size(const LValue& lv, SourceLocation loc);
+    // MKI$/MKL$/MKS$/MKD$ image of a variable or record, and back.
+    Result<Value> encode_bytes(const LValue& lv, SourceLocation loc);
+    Result<void> decode_bytes(const LValue& lv, Value data, std::int64_t offset, SourceLocation loc);
+    Result<void> erase(const ast::Expression& e);
+    Result<LValue> whole_array(const ast::Expression& e);
 
 private:
     struct LabelInfo {
@@ -160,6 +201,7 @@ private:
     struct ArrayInfo {
         TypeInfo element;
         int dims = -1;  // -1: unknown (parameter or dynamic)
+        bool dynamic = false;  // REDIM or non-constant bounds: ERASE frees it
     };
 
     // Pre-pass over the whole program: DEFtype, OPTION BASE, TYPEs,
@@ -197,7 +239,22 @@ private:
     std::unordered_map<std::type_index, StatementFn> lowerings_;
 
     // Module-wide information.
-    std::array<Type, 26> deftype_{};
+    // DEFtype letters, per source file (each LOADed .bas has its own).
+    struct DefTypes {
+        std::array<Type, 26> type;
+        std::array<int, 26> bytes;  // TypeInfo::bytes
+    };
+    std::vector<DefTypes> deftypes_;
+    DefTypes& deftypes(std::uint32_t file);
+    const DefTypes& deftypes(std::uint32_t file) const;
+    // CONST aliases of PHP constants not known at compile time: looked up
+    // at run time on each use.
+    struct PhpConstant {
+        std::string name;  // without the leading backslash
+        Type type;
+    };
+    std::map<std::string, PhpConstant, std::less<>> php_constants_;
+    std::map<std::string, PhpConstant, std::less<>> module_php_constants_;
     int option_base_ = 0;
     std::vector<RecordType> records_;
     std::map<std::string, int, std::less<>> record_index_;
@@ -217,7 +274,7 @@ private:
     std::int64_t data_count_ = 0;
     bool uses_on_error_ = false;
     std::vector<Diagnostic> diagnostics_;
-    std::set<std::pair<std::uint32_t, std::string>> reported_;
+    std::set<std::pair<std::uint64_t, std::string>> reported_;
 
     // Current function.
     Mode mode_ = Mode::Main;

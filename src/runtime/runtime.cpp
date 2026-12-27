@@ -596,6 +596,25 @@ std::string DataReader::read_string() { return next().text; }
 
 // --------------------------------------------------------------- INPUT
 
+std::string mid_assign(std::string s, std::int64_t start, std::int64_t length, std::string_view replacement) {
+    if (start < 1 || start > static_cast<std::int64_t>(s.size()) || length < -1) raise(5);
+    auto from = static_cast<std::size_t>(start - 1);
+    std::size_t n = std::min(replacement.size(), s.size() - from);
+    if (length >= 0) n = std::min(n, static_cast<std::size_t>(length));
+    s.replace(from, n, replacement.substr(0, n));
+    return s;
+}
+
+bool input_line_matches(std::string_view line, std::string_view signature) {
+    InputFields fields{std::string(line)};
+    for (char kind : signature) {
+        auto f = fields.next_string();
+        if (!f) return false;
+        if (kind == 'n' && !parse_number(*f)) return false;
+    }
+    return fields.done();
+}
+
 std::optional<std::string> InputFields::next_string() {
     if (pos_ > line_.size()) return std::nullopt;
     auto peek = [&]() -> int { return pos_ < line_.size() ? static_cast<unsigned char>(line_[pos_]) : -1; };

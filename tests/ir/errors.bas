@@ -4,7 +4,7 @@ Y = "s"
 Z = A$ + 1
 IF "s" THEN PRINT
 GOSUB Somewhere
-R = \STRLEN%("x")
+R = \STRLEN("x")
 EXIT FOR
 GOTO Nowhere
 CONST C = 1
@@ -37,3 +37,15 @@ SUB Twice
     SHARED y
     STATIC y
 END SUB
+REDIM PRESERVE nothere(5)
+MID$(n%, 1) = "x"
+ERASE notarray
+k$ = INPUT$(1)
+pmax = \PHP_INT_MAX
+CONST NOPE@ = \PHP_EOL
+o@ = \NOW@()
+PRINT o@ + 1
+x = GET%("a", "b")
+LOAD "x.txt"
+CONST CN% = \Foo::class
+q = \Foo::BAR

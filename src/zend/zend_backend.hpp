@@ -13,8 +13,9 @@ namespace pasic::zend_backend {
 // PHP function names of the runtime helpers the backend calls.
 std::string runtime_function_name(ir::RuntimeFn fn);
 
-// Compiles PASIC source into an op_array for the file `path`. On compile
-// errors, throws a PHP ParseError (with file and line) and returns nullptr.
-zend_op_array* compile(std::string_view source, zend_string* path, const ir::LowerOptions& options);
+// Compiles PASIC source into an op_array for the file `path`; `reader`
+// reads files for LOAD "x.bas". On compile errors, throws a PHP ParseError
+// (with file and line) and returns nullptr.
+zend_op_array* compile(std::string_view source, zend_string* path, const ir::LowerOptions& options, SourceReader reader);
 
 }  // namespace pasic::zend_backend

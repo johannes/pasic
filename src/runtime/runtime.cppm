@@ -41,6 +41,9 @@ std::optional<double> parse_number(std::string_view s);
 std::string hex(std::int64_t v);
 std::string oct(std::int64_t v);
 std::string mid(std::string_view s, std::int64_t start, std::int64_t length);  // length -1: rest
+// MID$(s, start[, length]) = replacement: overwrites in place, never changes
+// the length of s. length -1: as many as the replacement has.
+std::string mid_assign(std::string s, std::int64_t start, std::int64_t length, std::string_view replacement);
 std::int64_t instr(std::int64_t start, std::string_view s, std::string_view find);
 std::string ucase(std::string_view s);
 std::string lcase(std::string_view s);
@@ -142,6 +145,11 @@ private:
 };
 
 // Splitting of INPUT lines into fields (comma separated, quoted strings).
+// INPUT from the keyboard: does `line` have exactly one field per character
+// of `signature` ('n' number, 's' string), with valid numbers? Otherwise
+// QuickBASIC prints "Redo from start" and asks again.
+bool input_line_matches(std::string_view line, std::string_view signature);
+
 class InputFields {
 public:
     explicit InputFields(std::string line) : line_(std::move(line)) {}

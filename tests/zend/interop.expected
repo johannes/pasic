@@ -1,0 +1,29 @@
+ 5 ababab-1 
+ 0 -1  3 
+003.1|printf
+ 9223372036854775807  1 hello from PHP
+ 2 Y-m-d\TH:i:sP 4 square 3  .25  Interop\Lib\Config
+ 3 ArrayObject
+a+b+c 3 
+["a","b","c"]
+ 43 
+ 5 
+ 1  4  9  16 
+{"1":{"1":"a","2":"b"},"2":{"1":"changed","2":""}} count=4 dims=2
+changed
+global value|dflt| 0 |
+envtext 42  2.5 
+[]
+ 1 -1 none
+ 42 1.0
+LOADED!
+ERR 255 PHP says no
+ERR 13 Type mismatch: 1.4142135623730951 is not an integer
+ERR 13 strlen(): Argument #1 ($string) must be of type string, ArrayObject given
+ERR 13 Type mismatch: "global value" is not a number
+ERR 53 File not found: no_such_file.php
+ERR 5 Illegal function call: undefined PHP constant \InteropShape::MISSING
+ERR 13 Type mismatch: an object can only be stored in an opaque (@) variable
+ERR 255 Call to undefined function NO_SUCH_FUNCTION()
+done
+exit: 0

@@ -10,6 +10,7 @@ import std;
 
 
 import pasic.ast;
+import pasic.interp;
 import pasic.ir;
 import pasic.lexer;
 import pasic.parser;
@@ -44,7 +45,8 @@ void dump_tokens(const std::vector<pasic::lexer::Token>& tokens) {
 }
 
 int usage() {
-    std::cerr << "usage: pasic [--tokens | --ast | --ir] file.bas\n";
+    std::cerr << "usage: pasic [--tokens | --ast | --ir] file.bas\n"
+                 "       pasic --run file.bas [arguments]   run with the IR interpreter\n";
     return 2;
 }
 
@@ -53,9 +55,12 @@ int usage() {
 int main(int argc, char* argv[]) {
     std::string_view mode = "--ast";
     std::string_view path;
+    std::vector<std::string> program_args;
     for (int i = 1; i < argc; ++i) {
         std::string_view arg = argv[i];
-        if (arg == "--tokens" || arg == "--ast" || arg == "--ir") {
+        if (!path.empty() && mode == "--run") {
+            program_args.emplace_back(arg);  // COMMAND$
+        } else if (arg == "--tokens" || arg == "--ast" || arg == "--ir" || arg == "--run") {
             mode = arg;
         } else if (arg.starts_with("--")) {
             return usage();
@@ -95,14 +100,30 @@ int main(int argc, char* argv[]) {
         }
         return 1;
     }
-    if (mode == "--ir") {
-        pasic::ir::Lowerer lowerer(pasic::ir::LowerOptions{.console = true});
-        auto module = lowerer.lower(*program);
+    if (mode == "--ir" || mode == "--run") {
+        // LOAD "x.bas": relative to the loading file.
+        pasic::SourceReader reader = [](std::string_view name, std::string_view from)
+            -> std::expected<pasic::LoadedSource, std::string> {
+            std::filesystem::path p(name);
+            if (p.is_relative()) p = std::filesystem::path(from).parent_path() / p;
+            std::ifstream in(p, std::ios::binary);
+            if (!in) return std::unexpected(std::string("file not found"));
+            return pasic::LoadedSource{p.lexically_normal().string(),
+                                       std::string{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()}};
+        };
+        // The interpreter's host has no console capability.
+        pasic::ir::LowerOptions options;
+        options.console = mode == "--ir";
+        auto module = pasic::compile_to_ir(pasic::CompileInput{source, std::string(path), reader}, std::move(options));
         if (!module) {
             for (const auto& d : module.error()) {
                 std::cerr << pasic::format_diagnostic(path, d) << '\n';
             }
             return 1;
+        }
+        if (mode == "--run") {
+            std::cout.flush();
+            return pasic::interp::run(*module, pasic::interp::RunOptions{std::string(path), std::move(program_args)});
         }
         std::cout << pasic::ir::print(*module);
         return 0;

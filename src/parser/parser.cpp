@@ -434,10 +434,20 @@ Result<ExprList> Parser::parse_optional_args() {
     return args;
 }
 
-Result<void> Parser::parse_call_args(bool& has_parens, ExprList& args) {
+Result<void> Parser::parse_call_args(bool& has_parens, ExprList& args, bool file_numbers) {
     if (!accept(TokenKind::LParen)) return {};
     has_parens = true;
     if (accept(TokenKind::RParen)) return {};
+    if (file_numbers) {
+        // INPUT$(n, #file): '#' may precede an argument.
+        do {
+            accept(TokenKind::Hash);
+            PASIC_TRY(ExprPtr e, parse_expression());
+            args.push_back(std::move(e));
+        } while (accept(TokenKind::Comma));
+        PASIC_CHECK(expect(TokenKind::RParen, "')'"));
+        return {};
+    }
     PASIC_TRY(args, parse_expression_list());
     PASIC_CHECK(expect(TokenKind::RParen, "')'"));
     return {};
@@ -570,8 +580,8 @@ Result<ExprPtr> Parser::parse_primary() {
         case TokenKind::Backslash:
             return parse_php_name();
         case TokenKind::Identifier: {
-            // PLAY(n) is a function as well as a statement.
-            bool function_form = t.is_keyword("PLAY") && check(TokenKind::LParen, 1);
+            // PLAY(n), SEEK(n) are functions as well as statements.
+            bool function_form = (t.is_keyword("PLAY") || t.is_keyword("SEEK")) && check(TokenKind::LParen, 1);
             if (is_reserved(t) && !function_form) {
                 return error_at(t, std::format("expected expression, found reserved word {}", describe(t)));
             }
@@ -579,7 +589,7 @@ Result<ExprPtr> Parser::parse_primary() {
             auto e = make_node<NameExpr>(t.loc);
             e->name = t.text;
             e->suffix = t.suffix;
-            PASIC_CHECK(parse_call_args(e->has_parens, e->args));
+            PASIC_CHECK(parse_call_args(e->has_parens, e->args, t.suffix == lexer::Suffix::String && iequals(t.text, "INPUT")));
             return parse_members(std::move(e));
         }
         default:
@@ -587,7 +597,8 @@ Result<ExprPtr> Parser::parse_primary() {
     }
 }
 
-// `\NAME[suffix][(args)]`, with optional namespace parts `\Ns\NAME`.
+// `\NAME[suffix][(args)]`, with optional namespace parts `\Ns\NAME`, or a
+// class constant `\Ns\Class::NAME` (CONST only). No blanks inside.
 Result<ExprPtr> Parser::parse_php_name() {
     const Token& slash = advance();  // '\'
     const Token* first = &peek();
@@ -601,11 +612,23 @@ Result<ExprPtr> Parser::parse_php_name() {
         advance();
         last = &advance();
     }
+    bool member = false;
+    if (last->suffix == lexer::Suffix::None && check(TokenKind::Colon) && adjacent(*last, peek()) &&
+        check(TokenKind::Colon, 1) && adjacent(peek(), peek(1)) && check(TokenKind::Identifier, 2) &&
+        adjacent(peek(1), peek(2))) {
+        advance();
+        advance();
+        last = &advance();
+        member = true;
+    }
     auto e = make_node<PhpNameExpr>(slash.loc);
     e->name = std::string_view(first->text.data(),
                                static_cast<std::size_t>(last->text.data() + last->text.size() - first->text.data()));
     e->suffix = last->suffix;
     PASIC_CHECK(parse_call_args(e->has_parens, e->args));
+    if (member && e->has_parens) {
+        return error_at(*last, std::format("\\{}() is a static method; PHP calls take functions only", e->name));
+    }
     return e;
 }
 

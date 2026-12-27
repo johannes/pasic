@@ -1,8 +1,14 @@
 # Runs one golden test; see tests/CMakeLists.txt.
 string(REPLACE "|" ";" command "${RUNNER}")
+# <case>.stdin, if present, is the program's standard input.
+set(input_args)
+if(EXISTS ${DIR}/${CASE}.stdin)
+    set(input_args INPUT_FILE ${DIR}/${CASE}.stdin)
+endif()
 execute_process(
     COMMAND ${command} ${FILE}
     WORKING_DIRECTORY ${DIR}
+    ${input_args}
     OUTPUT_VARIABLE out
     ERROR_VARIABLE err
     RESULT_VARIABLE code)

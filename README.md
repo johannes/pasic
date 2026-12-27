@@ -7,8 +7,22 @@ PASIC is a QuickBASIC-style BASIC dialect that compiles to Zend opcodes and runs
 - **Front end:** a lexer and parser for the full V1 statement set (DESIGN.md §14.1), driven by the statement registry.
 - **IR and lowering:** a typed intermediate representation, with the semantic checks needed for the subset below.
 - **Zend backend and PHP extension (PHP 8.4):** `.bas` files run directly in PHP and work with opcache and the JIT.
+- **IR interpreter:** `pasic --run` runs programs without PHP, as a reference for testing the front end and the runtime library.
 
-The compiler handles most of QuickBASIC 4.5's general-purpose language: typed scalars and arrays, `CONST`, `SUB`/`FUNCTION` with by-reference arguments, `SHARED`, `GOSUB`, `ON GOTO`/`GOSUB`, `SELECT CASE`, `DATA`/`READ`, `ON ERROR`/`RESUME`, `TYPE` records, fixed-length strings, `PRINT USING`, `INPUT`, sequential and random-access files on PHP streams, and the common intrinsic functions. Not done yet: PHP interop (`\` calls, `@` values, `LOAD`) and a few statements (see task_progress.md).
+The compiler handles most of QuickBASIC 4.5's general-purpose language: typed scalars and arrays, `CONST`, `SUB`/`FUNCTION` with by-reference arguments, `SHARED`, `GOSUB`, `ON GOTO`/`GOSUB`, `SELECT CASE`, `DATA`/`READ`, `ON ERROR`/`RESUME`, `TYPE` records, fixed-length strings, `PRINT USING`, `INPUT`, sequential, random-access, and binary files on PHP streams, and the common intrinsic functions (see task_progress.md for what is left).
+
+PHP interop (DESIGN.md §6.2, 8–12, 16):
+
+```basic
+LOAD "helpers.php"                  ' PHP file, run once
+LOAD "lib.bas"                      ' PASIC library: SUBs, FUNCTIONs, TYPEs, CONSTs
+CONST EOL$ = \PHP_EOL               ' PHP constants
+n% = \STRLEN%("hello")              ' PHP functions; the suffix is the result type
+d@ = \DATE_CREATE@("now")           ' @: any PHP value, kept as is
+year$ = \DATE_FORMAT$(d@, "Y")
+name$ = GET$("name", "anonymous")   ' GLOBAL, GET, POST, COOKIE, SERVER, ENVIRON
+total# = \SUM_PRICES#(prices#())    ' arrays reach PHP functions as PasicArray objects
+```
 
 In the PHP CLI, the console capability adds `CLS`, `LOCATE`, `COLOR`, `INKEY$`, `PLAY`/`SOUND`/`BEEP` with real audio, `LPRINT`, `PEEK`/`POKE`, and a small `CALL ABSOLUTE` (DESIGN.md §14.9). Elsewhere these statements are compile errors. With it, QBasic's `MONEY.BAS` and `NIBBLES.BAS` run unchanged:
 
@@ -52,13 +66,14 @@ The `pasic` CLI inspects the compiler stages:
 build/src/pasic --tokens program.bas   # token stream
 build/src/pasic --ast program.bas      # syntax tree (default)
 build/src/pasic --ir program.bas       # intermediate representation
+build/src/pasic --run program.bas      # run with the IR interpreter (no PHP, no console)
 ```
 
 The CLI reports errors as `file:line:col: error: message` and exits with code 1. In PHP, compile errors become a `ParseError`.
 
 ## Tests
 
-- `tests/{lexer,parser,ir,zend}/`: golden tests. Each `.expected` file holds the output and exit code of a `.bas` (or `.php`) case. The `zend` suite runs the cases through PHP with the extension loaded. Files named `*.inc.bas` are only included by other cases. After an intended output change, run `make update-golden` and review the diff.
+- `tests/{lexer,parser,ir,zend}/`: golden tests. Each `.expected` file holds the output and exit code of a `.bas` (or `.php`) case. The `zend` suite runs the cases through PHP with the extension loaded; `interp` runs the same cases through the IR interpreter and compares them with the same expected files (except cases that need PHP or the console). A `<case>.stdin` file is the case's standard input. Files named `*.inc.bas` are only included by other cases. After an intended output change, run `make update-golden` and review the diff.
 - `tests/unit/`: C++ unit tests (statement registry extensibility).
 - `tests/money/`, `tests/nibbles/`: run QBasic's `MONEY.BAS` and `NIBBLES.BAS` with scripted keystrokes in snapshot mode (NIBBLES also records its music to a WAV file). Skipped unless the `fetch.sh` next to them has downloaded the program.
 - `tests/check_sbom.cmake`: vendored files match `sbom.cdx.json`.
