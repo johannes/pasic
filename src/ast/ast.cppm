@@ -245,6 +245,15 @@ struct ForStmt : Statement {
     void print(Printer& p) const override;
 };
 
+// FOREACH [key, ...,] value IN source ... NEXT; `FOR EACH` is the same.
+// The source is an opaque value or a whole array `name()`.
+struct ForEachStmt : Statement {
+    ExprList targets;  // lvalues: the keys, then the value (last)
+    ExprPtr source;
+    StmtList body;
+    void print(Printer& p) const override;
+};
+
 struct WhileStmt : Statement {
     ExprPtr condition;
     StmtList body;
@@ -398,6 +407,7 @@ struct ProcedureStmt : Statement {
     std::vector<Param> params;
     bool is_static = false;
     StmtList body;
+    SourceLocation end_loc;  // END SUB / END FUNCTION
     void print(Printer& p) const override;
 };
 

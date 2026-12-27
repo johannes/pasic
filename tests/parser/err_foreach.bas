@@ -1,0 +1,4 @@
+FOREACH x IN a@
+NEXT y
+FOREACH x, y a@
+NEXT

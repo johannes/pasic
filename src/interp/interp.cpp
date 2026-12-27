@@ -564,6 +564,8 @@ private:
             }
             case Op::CallUser: call_user(f, in); return;
             case Op::CallPhp: rt::raise(73, "PHP functions need the Zend backend");
+            case Op::CallMethod:
+            case Op::CallNew: rt::raise(73, "PHP objects need the Zend backend");
             case Op::Call: {
                 Val r = runtime(f, in);
                 if (!in.result.is_none()) set(f, in.result, std::move(r));
@@ -913,6 +915,30 @@ private:
                 if (d < 1 || static_cast<std::size_t>(2 * d) > arr.bounds.size()) rt::raise(9);
                 return num(arr.bounds[static_cast<std::size_t>(2 * (d - 1) + (in.fn == RuntimeFn::UBound ? 1 : 0))]);
             }
+            case RuntimeFn::ArrayCount: {
+                const Array& arr = array_of(a[0]);
+                std::int64_t keys = I(1);
+                auto dims = static_cast<std::int64_t>(arr.bounds.size() / 2);
+                if (keys > 0 && dims != 0 && keys != dims) {
+                    rt::raise(9, std::format("FOREACH has {} key variable{} for an array with {} dimension{}", keys,
+                                             keys == 1 ? "" : "s", dims, dims == 1 ? "" : "s"));
+                }
+                return num(static_cast<std::int64_t>(arr.elems.size()));
+            }
+            case RuntimeFn::ArraySubscript: {
+                const Array& arr = array_of(a[0]);
+                std::int64_t key = I(1), dim = I(2);
+                auto dims = static_cast<std::int64_t>(arr.bounds.size() / 2);
+                if (dim < 1 || dim > dims) rt::raise(9);
+                std::int64_t rest = key - 1, sub = 0;
+                for (std::int64_t d = dims; d >= dim; --d) {
+                    std::int64_t lo = arr.bounds[static_cast<std::size_t>(2 * (d - 1))];
+                    std::int64_t n = arr.bounds[static_cast<std::size_t>(2 * (d - 1) + 1)] - lo + 1;
+                    sub = lo + rest % n;
+                    rest /= n;
+                }
+                return num(sub);
+            }
             case RuntimeFn::RecordNew: return build_record(S(0));
             case RuntimeFn::ArrayPreserve: return preserve(a[0], std::move(a[1]));
             case RuntimeFn::ArrayReset: {
@@ -1021,7 +1047,11 @@ private:
             case RuntimeFn::FromPhp:
             case RuntimeFn::PhpConstant:
             case RuntimeFn::LoadPhp:
-            case RuntimeFn::ArrayObject: rt::raise(73, "PHP interop needs the Zend backend");
+            case RuntimeFn::ArrayObject:
+            case RuntimeFn::IterOpen:
+            case RuntimeFn::IterNext:
+            case RuntimeFn::IterKey:
+            case RuntimeFn::IterValue: rt::raise(73, "PHP interop needs the Zend backend");
 
             default:
                 // The console capability (CLS, LOCATE, PLAY, ...) is not

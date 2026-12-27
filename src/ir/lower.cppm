@@ -132,6 +132,10 @@ public:
     // \NAME(args): a PHP function call; the result is converted to the
     // type its suffix names. Without `want_result`, a statement.
     Result<Value> php_call(const ast::PhpNameExpr& call, bool want_result);
+    Result<std::vector<Arg>> php_args(const ast::ExprList& list, std::size_t from);
+    Result<Value> php_object_call(bool is_new, const ast::ExprList& list, lexer::Suffix suffix, bool want_result,
+                                  SourceLocation loc);
+    Result<void> foreach(const ast::ForEachStmt& s);
 
     // ---- procedures, scopes, declarations ----------------------------------
 

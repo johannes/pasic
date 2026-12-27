@@ -97,6 +97,10 @@ enum class Op : std::uint8_t {
     CallUser,     // [result =] module.procedures[callee](args...), arguments by reference
     CallPhp,      // [result (opaque) =] PHP function a (string constant, no leading '\\')(args...);
                   // by-reference args are opaque variables PHP may write to
+    CallMethod,   // [result (opaque) =] method b (string) of a (args...), arguments as for CallPhp:
+                  // a opaque: an instance method of that object (error 13 if a is not an object);
+                  // a string: a static method of the class named a
+    CallNew,      // result (opaque) = new object of the class named a (string)(args...), as for CallPhp
     Return,       // return from a procedure: a = FUNCTION value, handler resume mode, or none
     Jump,         // goto label
     JumpIfFalse,  // if a is false/zero goto label

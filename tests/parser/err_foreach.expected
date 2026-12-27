@@ -1,0 +1,4 @@
+err_foreach.bas:2:6: error: NEXT y does not match the FOREACH value variable
+err_foreach.bas:3:14: error: expected IN, found 'a@'
+err_foreach.bas:4:1: error: NEXT without FOR
+exit: 1

@@ -133,6 +133,22 @@
       "name": "system audio libraries",
       "description": "Loaded at run time with dlopen() by miniaudio when present: PipeWire/PulseAudio (libpulse), ALSA (libasound), JACK, sndio, OSS on Linux/BSD; CoreAudio on macOS; WASAPI/DirectSound/WinMM on Windows. Not linked or distributed.",
       "scope": "optional"
+    },
+    {
+      "type": "library",
+      "bom-ref": "php-pdo-sqlite",
+      "name": "php pdo_sqlite",
+      "version": "8.4",
+      "description": "PHP's PDO SQLite driver (php8.4-sqlite3, with SQLite). Used only by examples/addressbook.bas and its test; not linked or distributed.",
+      "scope": "optional",
+      "licenses": [
+        {
+          "license": {
+            "id": "PHP-3.01"
+          }
+        }
+      ],
+      "purl": "pkg:generic/php-pdo-sqlite@8.4"
     }
   ],
   "dependencies": [

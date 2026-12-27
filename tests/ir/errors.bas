@@ -49,3 +49,19 @@ x = GET%("a", "b")
 LOAD "x.txt"
 CONST CN% = \Foo::class
 q = \Foo::BAR
+FOREACH fe IN 5
+NEXT
+FOREACH fk$, fv$, fw$ IN \EXPLODE@(",", "a")
+NEXT
+DIM fm(2, 2)
+FOREACH fi%, fv IN fm()
+NEXT
+DIM f1(3)
+FOREACH fs$, fv IN f1()
+NEXT
+fx = METHOD(o@, "f")
+METHOD 5, "x"
+fo@ = NEW@(5)
+METHOD o@, 5
+METHOD o@
+fo@ = NEW@("")

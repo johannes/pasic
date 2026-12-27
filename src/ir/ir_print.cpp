@@ -62,6 +62,8 @@ std::string_view op_name(Op op) {
         case Op::Call: return "call";
         case Op::CallUser: return "calluser";
         case Op::CallPhp: return "callphp";
+        case Op::CallMethod: return "callmethod";
+        case Op::CallNew: return "callnew";
         case Op::Return: return "return";
         case Op::Jump: return "jump";
         case Op::JumpIfFalse: return "jumpif.false";
@@ -131,10 +133,14 @@ void print_function(std::string& out, const Module& module, const Function& fn) 
         std::string line = "  ";
         if (!in.result.is_none()) line += value_str(fn, in.result) + " = ";
         line += op_name(in.op);
-        if (in.op == Op::Call || in.op == Op::CallUser || in.op == Op::CallPhp) {
+        bool php_object = in.op == Op::CallMethod || in.op == Op::CallNew;
+        if (in.op == Op::Call || in.op == Op::CallUser || in.op == Op::CallPhp || php_object) {
             line += in.op == Op::Call       ? std::format(" {}(", runtime_fn_name(in.fn))
                     : in.op == Op::CallUser ? std::format(" {}(", module.procedures[in.callee].name)
-                                            : std::format(" \\{}(", in.a.string_value);
+                    : in.op == Op::CallPhp  ? std::format(" \\{}(", in.a.string_value)
+                    : in.op == Op::CallNew  ? std::format(" {}(", value_str(fn, in.a))
+                                            : std::format(" {}{}, {}(", in.a.type == Type::String ? "static " : "",
+                                                          value_str(fn, in.a), value_str(fn, in.b));
             for (std::size_t i = 0; i < in.args.size(); ++i) {
                 if (i) line += ", ";
                 line += in.args[i].ref ? "&" + place_str(fn, *in.args[i].ref) : value_str(fn, in.args[i].value);
@@ -142,8 +148,8 @@ void print_function(std::string& out, const Module& module, const Function& fn) 
             line += ')';
         }
         if (in.op == Op::Load || in.op == Op::Store) line += " " + place_str(fn, in.place);
-        if (!in.a.is_none() && in.op != Op::CallPhp) line += (in.op == Op::Store ? ", " : " ") + value_str(fn, in.a);
-        if (!in.b.is_none()) line += ", " + value_str(fn, in.b);
+        if (!in.a.is_none() && in.op != Op::CallPhp && !php_object) line += (in.op == Op::Store ? ", " : " ") + value_str(fn, in.a);
+        if (!in.b.is_none() && !php_object) line += ", " + value_str(fn, in.b);
         if (in.op == Op::Switch) {
             for (const auto& [v, l] : in.cases) line += std::format(" {}->L{}", v, l);
             line += std::format(" else->L{}", in.label);

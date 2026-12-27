@@ -1,6 +1,6 @@
-# Proposal: FOREACH
+# FOREACH
 
-Status: proposal, not implemented. Relates to DESIGN.md sections 8.1 (conversions), 9 (`@` values), 12 (BASIC arrays), 12.1 (`PasicArray`), and 14.1 (loops).
+Status: implemented (Zend backend and IR interpreter; PHP sources need the Zend backend). Relates to DESIGN.md sections 8.1 (conversions), 9 (`@` values), 12 (BASIC arrays), 12.1 (`PasicArray`), and 14.1 (loops).
 
 ## Motivation
 
@@ -85,7 +85,7 @@ NEXT
 
 ### Common rules
 
-- Each step converts the key and the value to their variables' types by the PHP result rules (DESIGN.md section 8.1): `null` gives 0 or `""`, booleans -1 and 0, numeric strings convert to numbers, a double converts to an integer only when it is integral, and arrays and objects convert only to `@`. A failed conversion raises error 13 in the `FOREACH` statement. `ERL` and `RESUME` treat it like the loop's own line, so `RESUME NEXT` skips to the next element.
+- Each step converts the key and the value to their variables' types by the PHP result rules (DESIGN.md section 8.1): `null` gives 0 or `""`, booleans -1 and 0, numeric strings convert to numbers, a double converts to an integer only when it is integral, and arrays and objects convert only to `@`. A failed conversion raises error 13 in the `FOREACH` statement. Under `ON ERROR`, storing one element is a statement of its own: `RESUME NEXT` continues with the next element, `RESUME` retries the conversion. An error from the iterator itself (a generator throwing) resumes after the whole loop.
 - An `@` value variable receives the element as is: nested arrays and objects stay usable.
 - A fixed-length string variable is padded or truncated as on assignment. A record variable can receive elements of a record array of the same `TYPE`. A record from PHP is a type mismatch, because PHP values have no PASIC record type.
 - After the loop the variables keep the last values assigned. If there are no elements, the body does not run and the variables are unchanged.
@@ -115,61 +115,71 @@ Every kind of BASIC array works:
 An array that `ERASE` freed has no elements, so the body does not run.
 
 - The elements are visited in row-major order (the last subscript changes fastest), the order of the storage and of `PasicArray::toArray()`.
-- The bounds are read once, at the start (`LBOUND`/`UBOUND` of every dimension). A `REDIM` or `ERASE` of the array inside the body takes effect for the next `FOREACH`; the running loop raises error 9 when it reads an element that no longer exists.
+- The loop walks a snapshot of the array taken at the start (copy on write, so taking it costs nothing until the array changes). Assignments to elements, `REDIM`, and `ERASE` inside the body do not change what the loop visits; they take effect for the next `FOREACH`. This is the same rule as for PHP arrays and as PHP's by-value `foreach`.
 - Key variables must be numeric. With key variables there must be either none or exactly one per dimension; a mismatch is a compile error when the number of dimensions is known (it is not known for array parameters), and error 9 otherwise.
 - The value variable receives a copy. To change elements, assign through the subscripts: `grid#(row%, col%) = 0`.
 
 ### By-reference iteration (later)
 
-PHP's `foreach ($a as &$v)` has no counterpart in this proposal. If it is needed, `FOREACH BYREF v# IN a#()` could write the value variable back after each step: through `PasicArray` for BASIC arrays, or as a reference for `@` arrays. This is left out of the first version, because writing back interacts with snapshots and conversions in ways that need their own rules.
+PHP's `foreach ($a as &$v)` has no counterpart. If it is needed, `FOREACH BYREF v# IN a#()` could write the value variable back after each step: through `PasicArray` for BASIC arrays, or as a reference for `@` arrays. This is left out of the first version, because writing back interacts with snapshots and conversions in ways that need their own rules.
 
 ## Implementation
 
 ### Front end
 
-- Parser: `FOREACH` (and `FOR EACH`) is a block statement registered in the statement registry, with `NEXT` as its terminator. AST: `ForEachStmt { std::vector<ExprPtr> targets; ExprPtr source; StmtList body; }`.
-- Lowering decides the kind of source from its type: `name()` with a known array is a BASIC array; an expression of type `Opaque` is a PHP source; anything else is a compile error (`FOREACH needs an @ value or an array written name()`).
+- Parser (`parse_foreach` in `src/parser/core_statements.cpp`): `FOREACH` is a block statement in the statement registry, with `NEXT` as its terminator; `FOR EACH` is recognized in `parse_for` (unless `EACH` is a counter, `FOR each = …`). `NEXT` may name the value variable, and `NEXT j, v` closes nested loops as for `FOR`. AST: `ForEachStmt { ExprList targets; ExprPtr source; StmtList body; }`. `IN` is not a reserved word.
+- Lowering (`Lowerer::foreach` in `src/ir/lower.cpp`) decides the kind of source: `name()` naming an array is a BASIC array; an expression of type `Opaque` is a PHP source; anything else is a compile error. Targets are ordinary lvalues and are stored through the usual assignment code (`Lowerer::store`), so conversions, fixed-length padding, and record copies behave as in `LET`.
 
 ### BASIC arrays: plain IR
 
-These need no new IR: lowering expands the loop into nested counting loops, like `FOR` loops with `LBOUND`/`UBOUND` limits kept in hidden variables. The innermost loop body loads the element with `Index` + `Load` and stores it into the value variable. Both backends run this natively, and the interpreter supports it at once.
+```
+.fe_array = arr                      ' snapshot (hidden variable)
+.fe_count = ArrayCount(.fe_array, keys)   ' elements; keys > 0 checked against the dimensions (error 9)
+.fe_key = 1
+L_top:
+  if .fe_key > .fe_count goto L_end
+  key_d = ArraySubscript(.fe_array, .fe_key, d)  ' per key variable
+  value = load .fe_array[.fe_key]    ' storage key = 1 + row-major offset
+  body
+L_next:
+  .fe_key = .fe_key + 1
+  goto L_top
+L_end:
+  .fe_array = null
+```
 
-### PHP sources: iterator runtime functions (phase 1)
+The walk is linear over the storage, so it works for any number of dimensions, also for array parameters whose dimensions are only known at run time. `ArrayCount` and `ArraySubscript` exist in both hosts; the interpreter runs this form fully.
 
-New runtime functions keep the IR backend-neutral:
+### PHP sources: iterator runtime functions
 
 | Function | Meaning |
 |---|---|
-| `IterOpen(source) -> @` | Validates the source (error 13), and returns an iterator: an `ArrayIterator` over a snapshot of an array, the result of `getIterator()` (repeated until an `Iterator` comes back), or the `Iterator` itself. It also rewinds the iterator. |
-| `IterValid(it) -> i` | -1 while there is a current element |
-| `IterKey(it) -> @`, `IterValue(it) -> @` | The current key and value, converted with the existing `FromPhp` |
-| `IterNext(it)` | Advances |
-
-Lowering:
+| `IterOpen(source) -> @` | Validates the source (error 13) and returns a `PASIC\Runtime\Iteration` object: a snapshot of an array with a hash position, or the object's `zend_object_iterator` (`get_iterator`, the same C interface `FE_RESET` uses: `Iterator`, `IteratorAggregate`, generators, internal classes such as `PDOStatement`), rewound. |
+| `IterNext(it) -> i` | Moves to the next element (the first on the first call) and keeps its key and value; -1 if there is one, 0 at the end. |
+| `IterKey(it) -> @`, `IterValue(it) -> @` | The current key and value; the targets convert them with `FromPhp`. |
 
 ```
-it@ = IterOpen(source)              ' hidden variable of type Opaque
+.fe_iter = IterOpen(source)          ' hidden variable of type Opaque
 L_top:
-  JumpIfFalse IterValid(it@), L_end
-  key   = FromPhp(IterKey(it@), kind)
-  value = FromPhp(IterValue(it@), kind)
+  if not IterNext(.fe_iter) goto L_end
+  key   = IterKey(.fe_iter)          ' converted by the store
+  value = IterValue(.fe_iter)
   body
-L_continue:
-  IterNext(it@)
-  Jump L_top
+L_next:
+  goto L_top
 L_end:
-  it@ = null                        ' releases the iterator early
+  .fe_iter = null                    ' releases the iterator at once
 ```
 
-The iterator lives in a hidden compiled variable, not a temporary, so `GOTO` out of the loop, `EXIT FOR`, errors, and `RESUME` need no special cleanup: the variable is freed with the frame or overwritten on the next run. Generators work because they are `Iterator`s.
+The iterator lives in a hidden compiled variable, not a temporary, so `GOTO` out of the loop, `EXIT FOR`, errors, and `RESUME` need no special cleanup: the variable is freed with the frame or overwritten on the next run. The `Iteration` object takes part in cycle collection.
 
-### Native opcodes on Zend (phase 2, optional)
+### Native opcodes on Zend (not done)
 
-Zend has dedicated opcodes (`FE_RESET_R`, `FE_FETCH_R`, `FE_FREE`). They avoid four internal calls per step and match how PHP itself compiles `foreach`. The backend can use them once lowering marks every exit from the loop. `FE_RESET_R` leaves a live temporary that must be freed on every path out (`EXIT FOR`, `GOTO` to an outer label, `RESUME` into another statement, the `ON ERROR` catch block) and needs a live range for exceptions. A new IR form (`IterBegin`/`IterFetch`/`IterEnd` with explicit exit edges) would carry that information. Phase 1 is correct without it, so this is purely a performance step and should be measured first.
+Zend has dedicated opcodes (`FE_RESET_R`, `FE_FETCH_R`, `FE_FREE`). They would avoid three internal calls per step. `FE_RESET_R` leaves a live temporary that must be freed on every path out (`EXIT FOR`, `GOTO` to an outer label, `RESUME` into another statement, the `ON ERROR` catch block) and needs a live range for exceptions; a new IR form with explicit exit edges would carry that information. This is purely a performance step and should be measured first.
 
 ### IR interpreter
 
-The array form needs nothing new. For PHP sources, `IterOpen` raises error 73 like the other interop functions.
+The array form runs natively. For PHP sources, `IterOpen` raises error 73 like the other interop functions.
 
 ## Errors
 
@@ -181,16 +191,16 @@ The array form needs nothing new. For PHP sources, `IterOpen` raises error 73 li
 | `@` source that is not an array or `Traversable` | 13 |
 | Key or value does not convert | 13 |
 | Wrong number of key variables for an array parameter | 9 |
-| Element removed by `REDIM`/`ERASE` during the loop | 9 |
 
 ## Tests
 
-- Golden `zend` tests: arrays (list, associative, nested via `@`), `ArrayIterator`, a generator, an `IteratorAggregate`, `PasicArray`, key and value conversions including error 13 under `ON ERROR`/`RESUME NEXT`, `EXIT FOR`, `GOTO` out, nested loops, an empty array, and a generator that throws.
-- Shared `interp` tests: BASIC arrays (1-D, 2-D, record arrays, parameters with unknown dimensions, `REDIM` inside the body).
-- JIT and valgrind runs, particularly for iterators kept alive across `GOTO`.
+- `tests/zend/foreach_php.bas`: arrays (list, associative, nested via `@`), `ArrayIterator`, a generator, an `IteratorAggregate`, key and value conversions including error 13 under `ON ERROR`/`RESUME NEXT`, `EXIT FOR`, the snapshot rule, an empty array, a non-iterable value, and a generator that throws.
+- `tests/zend/foreach_arrays.bas`, also run by the interpreter (`interp/foreach_arrays`): 1-D and 2-D arrays with explicit bounds, `OPTION BASE`, fixed-length strings, records, element and field targets, the snapshot rule, nested loops, `EXIT FOR`, `GOTO` out, implicit, dynamic, and erased arrays, array parameters, and the run-time key check.
+- `examples/addressbook.bas`: `PDOStatement` and `fetchAll()` results.
+- Checked with the tracing JIT and valgrind.
 
 ## Open questions
 
 1. Is `NEXT` the right terminator, or does a distinct `END FOREACH` read better for nested mixed loops? `NEXT` keeps `EXIT FOR` natural and matches Visual Basic.
-2. Should plain objects iterate their public properties, as in PHP? The proposal says no, to keep section 10's rule that PASIC does not see the object model.
+2. Should plain objects iterate their public properties, as in PHP? Currently they do not (error 13), to keep section 10's rule that PASIC does not see the object model.
 3. Should `null` iterate zero times instead of raising error 13? That is convenient for optional data, but hides mistakes. A `GET@`-style default (`FOREACH v$ IN rows@, \EMPTY@`) is not proposed.

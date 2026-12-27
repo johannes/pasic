@@ -1,0 +1,26 @@
+2024-05-06
+Thu, 2024-06-06
+2000-01-02
+Tuesday
+ 3 
+bad input 42 
+ 6.25 
+ 6.25 
+36.25
+ 2  2 
+magic whatever(1,two)
+item1 item2 x y 
+ 36.25 
+error 13 : Type mismatch: 36.25 is not an integer
+error 13 : Type mismatch: METHOD needs an object
+error 255 : Call to undefined method DateTime::noSuchMethod()
+error 255 : negative: -1
+error 5 : Too few arguments to function Shop\Strict::__construct(), 0 passed in objects.bas on line 52 and exactly 1 expected
+error 255 : Cannot instantiate abstract class Shop\Shape
+error 255 : Class "NoSuchClass" not found
+error 255 : Class "NoSuchClass" not found
+error 13 : Type mismatch: "2000-01-02" is not a number
+[cart destroyed]
+done
+[cart destroyed]
+exit: 0

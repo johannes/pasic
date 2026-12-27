@@ -682,6 +682,7 @@ Result<StmtPtr> parse_procedure(Parser& p, const Token& kw, bool is_function) {
     p.leave_procedure();
     if (!block) return std::unexpected(std::move(block.error()));
     stmt->body = std::move(block->body);
+    stmt->end_loc = p.peek().loc;
     PASIC_CHECK(consume_terminator(p, terms[0]));
     return stmt;
 }
@@ -856,7 +857,46 @@ Result<StmtPtr> parse_select(Parser& p, const Token& kw) {
     return stmt;
 }
 
+// FOREACH [key, ...,] value IN source (docs/FOREACH.md).
+Result<StmtPtr> parse_foreach(Parser& p, const Token& kw) {
+    auto stmt = make_node<ForEachStmt>(kw.loc);
+    do {
+        PASIC_TRY(ExprPtr target, p.parse_lvalue());
+        stmt->targets.push_back(std::move(target));
+    } while (p.accept(TokenKind::Comma));
+    PASIC_CHECK(p.expect_keyword("IN"));
+    PASIC_TRY(stmt->source, p.parse_expression());
+    PASIC_CHECK(p.expect_statement_end());
+
+    static constexpr std::array<Terminator, 1> terms{{{"NEXT", ""}}};
+    PASIC_TRY(BlockResult block, p.parse_block(terms, "FOREACH", kw.loc));
+    stmt->body = std::move(block.body);
+
+    // NEXT [value], or the remainder of an enclosing `NEXT j, value`.
+    bool continued = p.take_pending_next();
+    if (!continued) p.advance();  // NEXT
+    if (continued || (p.check(TokenKind::Identifier) && !p.is_reserved(p.peek()))) {
+        PASIC_TRY(Token next_var, p.expect_name("loop variable after NEXT"));
+        auto* value = dynamic_cast<const NameExpr*>(stmt->targets.back().get());
+        if (!value || value->has_parens || !iequals(next_var.text, value->name) || next_var.suffix != value->suffix) {
+            p.report(next_var, std::format("NEXT {}{} does not match the FOREACH value variable", next_var.text,
+                                           lexer::suffix_text(next_var.suffix)));
+        }
+        if (p.check(TokenKind::Comma)) {
+            Token comma = p.advance();
+            p.set_pending_next(comma.loc);
+        }
+    }
+    return stmt;
+}
+
 Result<StmtPtr> parse_for(Parser& p, const Token& kw) {
+    // FOR EACH ... IN: a FOREACH (unless EACH is the counter: FOR each = ...).
+    if (p.peek().kind == TokenKind::Identifier && p.peek().suffix == lexer::Suffix::None &&
+        p.peek().is_keyword("EACH") && !p.check(TokenKind::Equal, 1)) {
+        p.advance();
+        return parse_foreach(p, kw);
+    }
     auto stmt = make_node<ForStmt>(kw.loc);
     PASIC_TRY(Token var, p.expect_name("loop variable"));
     stmt->counter = make_node<NameExpr>(var.loc);
@@ -963,6 +1003,8 @@ void register_core_statements(StatementRegistry& r) {
     r.add({"IF", parse_if, {"THEN", "ELSE", "ELSEIF"}});
     r.add({"SELECT", parse_select, {"CASE", "IS"}});
     r.add({"FOR", parse_for, {"TO", "STEP"}});
+    r.add({"FOREACH", parse_foreach, {}});
+    r.add({"METHOD", parse_command, {}});
     r.add({"WHILE", parse_while, {}});
     r.add({"DO", parse_do, {"UNTIL"}});
     r.add({"EXIT", parse_exit, {}});

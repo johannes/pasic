@@ -47,6 +47,7 @@ binary form. The `pasic` CLI and the unit tests link libc++ dynamically.
 | Library | Platform | Purpose |
 |---|---|---|
 | libpulse (PipeWire or PulseAudio), libasound (ALSA), JACK | Linux | Audio output |
+| PHP's PDO SQLite driver (`php8.4-sqlite3`, PHP-3.01; SQLite is public domain) | any | Only for `examples/addressbook.bas` and its test, which is skipped without it |
 | CoreAudio | macOS | Audio output |
 | WASAPI / DirectSound / WinMM | Windows | Audio output |
 

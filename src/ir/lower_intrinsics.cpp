@@ -41,8 +41,9 @@ const std::set<std::string, std::less<>>& intrinsic_names() {
         "ABS",    "SGN",   "SQR",   "SIN",    "COS",     "TAN",    "ATN",    "EXP",     "LOG",     "RND",
         "CINT",   "CLNG",  "CDBL",  "CSNG",   "ERR",     "ERL",    "ERR$",   "EOF",     "LOF",     "FREEFILE",
         "LBOUND", "UBOUND", "INKEY$", "CSRLIN", "POS", "PLAY", "INPUT$", "SEEK", "LOC",    "PEEK",   "VARPTR", "VARSEG",
-        "COMMAND$",
+        "COMMAND$", "NEW", "NEW@", "METHOD",
         };
+        for (const char* suffix : {"$", "%", "&", "!", "#", "@"}) out.insert(std::string("METHOD") + suffix);
         for (const auto& [name, source] : superglobal_sources()) {
             for (const char* suffix : {"$", "%", "&", "!", "#", "@"}) {
                 if (source == 5 && std::string_view(suffix) == "@") continue;  // ENVIRON values are strings
@@ -60,7 +61,16 @@ std::unexpected<Diagnostic> arity(const NameExpr& n, std::string_view expected) 
 
 }  // namespace
 
-bool Lowerer::is_intrinsic(const NameExpr& n) const { return intrinsic_names().contains(intrinsic_key(n)); }
+namespace {
+// METHOD and NEW are functions only with parentheses: older programs use
+// names such as new$ for variables.
+bool object_call(const NameExpr& n) { return iequals(n.name, "METHOD") || iequals(n.name, "NEW"); }
+}  // namespace
+
+bool Lowerer::is_intrinsic(const NameExpr& n) const {
+    if (object_call(n) && !n.has_parens) return false;
+    return intrinsic_names().contains(intrinsic_key(n));
+}
 
 Result<Value> Lowerer::varptr(const NameExpr& n, bool segment) {
     PASIC_CHECK(require_console(n.loc, segment ? "VARSEG" : "VARPTR"));
@@ -86,9 +96,10 @@ Result<Value> Lowerer::varptr(const NameExpr& n, bool segment) {
 
 std::optional<Result<Value>> Lowerer::intrinsic(const NameExpr& n) {
     std::string key = intrinsic_key(n);
-    if (!intrinsic_names().contains(key)) return std::nullopt;
+    if (!is_intrinsic(n)) return std::nullopt;
     const SourceLocation loc = n.loc;
     const std::size_t argc = n.args.size();
+    if (object_call(n)) return php_object_call(iequals(n.name, "NEW"), n.args, n.suffix, true, loc);
 
     auto arg = [&](std::size_t i) { return expression(*n.args[i]); };
     auto str = [&](std::size_t i) -> Result<Value> {

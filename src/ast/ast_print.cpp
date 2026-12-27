@@ -273,6 +273,15 @@ void ForStmt::print(Printer& p) const {
     p.line("NEXT");
 }
 
+void ForEachStmt::print(Printer& p) const {
+    std::string head = "FOREACH ";
+    for (std::size_t i = 0; i < targets.size(); ++i) head += (i ? ", " : "") + expr_str(targets[i].get());
+    head += " IN " + expr_str(source.get());
+    p.line(head);
+    p.block(body);
+    p.line("NEXT");
+}
+
 void WhileStmt::print(Printer& p) const {
     p.line("WHILE " + expr_str(condition.get()));
     p.block(body);

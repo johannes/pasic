@@ -1003,6 +1003,43 @@ void bound(INTERNAL_FUNCTION_PARAMETERS, bool upper) {
 }
 }  // namespace
 
+RT_FUNCTION(array_count) {
+    zval* arr;
+    zend_long keys;
+    ARGS("zl", &arr, &keys);
+    arr = deref(arr);
+    zval* bounds = Z_TYPE_P(arr) == IS_ARRAY ? zend_hash_index_find(Z_ARRVAL_P(arr), 0) : nullptr;
+    if (!bounds || Z_TYPE_P(bounds) != IS_ARRAY) FAIL(9);
+    uint32_t dims = zend_hash_num_elements(Z_ARRVAL_P(bounds)) / 2;
+    if (keys > 0 && dims != 0 && static_cast<uint32_t>(keys) != dims) {
+        throw_basic_error({9, std::format("FOREACH has {} key variable{} for an array with {} dimension{}", keys,
+                                          keys == 1 ? "" : "s", dims, dims == 1 ? "" : "s")});
+        RETURN_THROWS();
+    }
+    RETURN_LONG(static_cast<zend_long>(zend_hash_num_elements(Z_ARRVAL_P(arr))) - 1);
+}
+
+RT_FUNCTION(array_subscript) {
+    zval* arr;
+    zend_long key, dim;
+    ARGS("zll", &arr, &key, &dim);
+    arr = deref(arr);
+    zval* bounds = Z_TYPE_P(arr) == IS_ARRAY ? zend_hash_index_find(Z_ARRVAL_P(arr), 0) : nullptr;
+    if (!bounds || Z_TYPE_P(bounds) != IS_ARRAY) FAIL(9);
+    auto dims = static_cast<zend_long>(zend_hash_num_elements(Z_ARRVAL_P(bounds)) / 2);
+    if (dim < 1 || dim > dims) FAIL(9);
+    zend_long rest = key - 1;  // row-major offset
+    zend_long sub = 0;
+    for (zend_long d = dims; d >= dim; --d) {
+        zend_long lo = Z_LVAL_P(zend_hash_index_find(Z_ARRVAL_P(bounds), 2 * (d - 1)));
+        zend_long hi = Z_LVAL_P(zend_hash_index_find(Z_ARRVAL_P(bounds), 2 * (d - 1) + 1));
+        zend_long n = hi - lo + 1;
+        sub = lo + rest % n;
+        rest /= n;
+    }
+    RETURN_LONG(sub);
+}
+
 RT_FUNCTION(lbound) { bound(INTERNAL_FUNCTION_PARAM_PASSTHRU, false); }
 RT_FUNCTION(ubound) { bound(INTERNAL_FUNCTION_PARAM_PASSTHRU, true); }
 
@@ -1226,9 +1263,11 @@ RT_FUNCTION(on_error_goto) {
 }
 RT_FUNCTION(raise) {
     zend_long code;
-    ARGS("l", &code);
+    zend_string* detail = nullptr;
+    ARGS("l|S", &code, &detail);
     if (code < 1 || code > 255) code = 5;
-    FAIL(static_cast<int>(code));
+    throw_basic_error({static_cast<int>(code), detail ? std::string(sv(detail)) : std::string()});
+    RETURN_THROWS();
 }
 RT_FUNCTION(err) { ZEND_PARSE_PARAMETERS_NONE(); RETURN_LONG(state().err); }
 RT_FUNCTION(erl) { ZEND_PARSE_PARAMETERS_NONE(); RETURN_LONG(state().erl); }
@@ -1407,7 +1446,7 @@ static const zend_function_entry pasic_functions[] = {
     RT_ENTRY(ltrim) RT_ENTRY(rtrim) RT_ENTRY(ucase) RT_ENTRY(lcase) RT_ENTRY(instr) RT_ENTRY(hex)
     RT_ENTRY(oct) RT_ENTRY(mid_assign) RT_ENTRY(fixstr) RT_ENTRY(mkd) RT_ENTRY(cvd) RT_ENTRY(mks) RT_ENTRY(cvs) RT_ENTRY(mki)
     RT_ENTRY(cvi) RT_ENTRY(mkl) RT_ENTRY(cvl) RT_ENTRY(date) RT_ENTRY(time)
-    RT_ENTRY(dim) RT_ENTRY(array_preserve) RT_ENTRY(array_reset) RT_ENTRY(index) RT_ENTRY(lbound) RT_ENTRY(ubound) RT_ENTRY(record_new)
+    RT_ENTRY(dim) RT_ENTRY(array_preserve) RT_ENTRY(array_reset) RT_ENTRY(index) RT_ENTRY(lbound) RT_ENTRY(ubound) RT_ENTRY(array_count) RT_ENTRY(array_subscript) RT_ENTRY(record_new)
     RT_ENTRY(read_number) RT_ENTRY(read_string) RT_ENTRY(restore)
     RT_ENTRY(open) RT_ENTRY(close)
     ZEND_NS_FALIAS("PASIC\\Runtime", field, pasic_rt_field, arginfo_pasic_field)

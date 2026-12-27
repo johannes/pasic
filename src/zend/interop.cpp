@@ -594,6 +594,176 @@ PHP_FUNCTION(pasic_rt_array_object) {
     o->length = length;
 }
 
+// ------------------------------------------------------------------ FOREACH
+
+// The state of a FOREACH over a PHP value: a snapshot of an array with a
+// position, or a Traversable's iterator (getIterator() included), with the
+// current key and value. Held in a hidden opaque variable of the loop.
+struct Iteration {
+    zval source;  // the array or the object
+    HashPosition pos;
+    zend_object_iterator* it;
+    bool started;
+    zval key;
+    zval value;
+    zend_object std;
+};
+
+zend_class_entry* iteration_class = nullptr;
+zend_object_handlers iteration_handlers;
+
+Iteration* iteration_of(zend_object* obj) {
+    return reinterpret_cast<Iteration*>(reinterpret_cast<char*>(obj) - XtOffsetOf(Iteration, std));
+}
+
+zend_object* iteration_create(zend_class_entry* ce) {
+    auto* o = static_cast<Iteration*>(zend_object_alloc(sizeof(Iteration), ce));
+    ZVAL_UNDEF(&o->source);
+    ZVAL_UNDEF(&o->key);
+    ZVAL_UNDEF(&o->value);
+    o->pos = 0;
+    o->it = nullptr;
+    o->started = false;
+    zend_object_std_init(&o->std, ce);
+    o->std.handlers = &iteration_handlers;
+    return &o->std;
+}
+
+void iteration_free(zend_object* obj) {
+    Iteration* o = iteration_of(obj);
+    if (o->it) zend_iterator_dtor(o->it);
+    zval_ptr_dtor(&o->source);
+    zval_ptr_dtor(&o->key);
+    zval_ptr_dtor(&o->value);
+    zend_object_std_dtor(obj);
+}
+
+HashTable* iteration_gc(zend_object* obj, zval** table, int* n) {
+    Iteration* o = iteration_of(obj);
+    zend_get_gc_buffer* buf = zend_get_gc_buffer_create();
+    zend_get_gc_buffer_add_zval(buf, &o->source);
+    zend_get_gc_buffer_add_zval(buf, &o->key);
+    zend_get_gc_buffer_add_zval(buf, &o->value);
+    if (o->it) zend_get_gc_buffer_add_obj(buf, &o->it->std);
+    zend_get_gc_buffer_use(buf, table, n);
+    return nullptr;
+}
+
+Iteration* iteration_arg(zval* v) {
+    ZVAL_DEREF(v);
+    if (Z_TYPE_P(v) != IS_OBJECT || Z_OBJCE_P(v) != iteration_class) {
+        throw_error(5, "not a FOREACH iteration");
+        return nullptr;
+    }
+    return iteration_of(Z_OBJ_P(v));
+}
+
+PHP_FUNCTION(pasic_rt_iter_open) {
+    zval* source;
+    ARGS("z", &source);
+    ZVAL_DEREF(source);
+    zend_object_iterator* it = nullptr;
+    if (Z_TYPE_P(source) == IS_OBJECT) {
+        zend_class_entry* ce = Z_OBJCE_P(source);
+        if (!ce->get_iterator) {
+            throw_error(13, std::format("an object of class {} cannot be iterated (not Traversable)", sv(ce->name)));
+            RETURN_THROWS();
+        }
+        it = ce->get_iterator(ce, source, 0);
+        if (!it || EG(exception)) {
+            if (it) zend_iterator_dtor(it);
+            if (!EG(exception)) throw_error(13, std::format("an object of class {} cannot be iterated", sv(ce->name)));
+            RETURN_THROWS();
+        }
+        it->index = 0;
+        if (it->funcs->rewind) {
+            it->funcs->rewind(it);
+            if (EG(exception)) {
+                zend_iterator_dtor(it);
+                RETURN_THROWS();
+            }
+        }
+    } else if (Z_TYPE_P(source) != IS_ARRAY) {
+        throw_error(13, Z_TYPE_P(source) == IS_NULL ? std::string("null cannot be iterated")
+                                                    : std::format("{} cannot be iterated", zend_zval_type_name(source)));
+        RETURN_THROWS();
+    }
+    object_init_ex(return_value, iteration_class);
+    Iteration* o = iteration_of(Z_OBJ_P(return_value));
+    ZVAL_COPY(&o->source, source);  // arrays: a snapshot (copy on write)
+    o->it = it;
+    if (!it) zend_hash_internal_pointer_reset_ex(Z_ARRVAL(o->source), &o->pos);
+}
+
+// Moves to the next element (the first on the first call): -1 if there is
+// one, 0 at the end.
+PHP_FUNCTION(pasic_rt_iter_next) {
+    zval* arg;
+    ARGS("z", &arg);
+    Iteration* o = iteration_arg(arg);
+    if (!o) RETURN_THROWS();
+    zval_ptr_dtor(&o->key);
+    zval_ptr_dtor(&o->value);
+    ZVAL_UNDEF(&o->key);
+    ZVAL_UNDEF(&o->value);
+    if (!o->it) {
+        HashTable* ht = Z_ARRVAL(o->source);
+        if (o->started) zend_hash_move_forward_ex(ht, &o->pos);
+        o->started = true;
+        zval* data = zend_hash_get_current_data_ex(ht, &o->pos);
+        if (!data) RETURN_LONG(0);
+        ZVAL_COPY_DEREF(&o->value, data);
+        zend_hash_get_current_key_zval_ex(ht, &o->key, &o->pos);
+        RETURN_LONG(-1);
+    }
+    zend_object_iterator* it = o->it;
+    if (o->started) {
+        it->funcs->move_forward(it);
+        if (EG(exception)) RETURN_THROWS();
+        ++it->index;
+    }
+    o->started = true;
+    if (it->funcs->valid(it) != SUCCESS) {
+        if (EG(exception)) RETURN_THROWS();
+        RETURN_LONG(0);
+    }
+    zval* data = it->funcs->get_current_data(it);
+    if (EG(exception)) RETURN_THROWS();
+    if (data) ZVAL_COPY_DEREF(&o->value, data);
+    else ZVAL_NULL(&o->value);
+    if (it->funcs->get_current_key) {
+        zval key;
+        it->funcs->get_current_key(it, &key);
+        if (EG(exception)) {
+            zval_ptr_dtor(&key);
+            RETURN_THROWS();
+        }
+        ZVAL_COPY_DEREF(&o->key, &key);
+        zval_ptr_dtor(&key);
+    } else {
+        ZVAL_LONG(&o->key, static_cast<zend_long>(it->index));
+    }
+    RETURN_LONG(-1);
+}
+
+PHP_FUNCTION(pasic_rt_iter_key) {
+    zval* arg;
+    ARGS("z", &arg);
+    Iteration* o = iteration_arg(arg);
+    if (!o) RETURN_THROWS();
+    if (Z_TYPE(o->key) == IS_UNDEF) RETURN_NULL();
+    RETURN_COPY(&o->key);
+}
+
+PHP_FUNCTION(pasic_rt_iter_value) {
+    zval* arg;
+    ARGS("z", &arg);
+    Iteration* o = iteration_arg(arg);
+    if (!o) RETURN_THROWS();
+    if (Z_TYPE(o->value) == IS_UNDEF) RETURN_NULL();
+    RETURN_COPY(&o->value);
+}
+
 ZEND_BEGIN_ARG_INFO_EX(arginfo_any, 0, 0, 0)
     ZEND_ARG_VARIADIC_INFO(0, args)
 ZEND_END_ARG_INFO()
@@ -611,6 +781,7 @@ ZEND_END_ARG_INFO()
 const zend_function_entry interop_functions[] = {
     INTEROP_ENTRY(from_php) INTEROP_ENTRY(php_constant) INTEROP_ENTRY(superglobal) INTEROP_ENTRY(environ_index)
     INTEROP_ENTRY(command) INTEROP_ENTRY(load_php)
+    INTEROP_ENTRY(iter_open) INTEROP_ENTRY(iter_next) INTEROP_ENTRY(iter_key) INTEROP_ENTRY(iter_value)
     ZEND_NS_FALIAS("PASIC\\Runtime", array_object, pasic_rt_array_object, arginfo_array_object)
     PHP_FE_END
 };
@@ -627,6 +798,16 @@ void register_interop_classes() {
     array_handlers.free_obj = array_free;
     array_handlers.get_gc = array_gc;
     array_handlers.clone_obj = nullptr;
+
+    INIT_CLASS_ENTRY(ce, "PASIC\\Runtime\\Iteration", nullptr);
+    iteration_class = zend_register_internal_class_ex(&ce, nullptr);
+    iteration_class->ce_flags |= ZEND_ACC_FINAL | ZEND_ACC_NO_DYNAMIC_PROPERTIES | ZEND_ACC_NOT_SERIALIZABLE;
+    iteration_class->create_object = iteration_create;
+    std::memcpy(&iteration_handlers, zend_get_std_object_handlers(), sizeof(zend_object_handlers));
+    iteration_handlers.offset = XtOffsetOf(Iteration, std);
+    iteration_handlers.free_obj = iteration_free;
+    iteration_handlers.get_gc = iteration_gc;
+    iteration_handlers.clone_obj = nullptr;
 }
 
 namespace {

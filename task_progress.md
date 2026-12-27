@@ -26,4 +26,8 @@ See the roadmap in DESIGN.md (§23) and the open decisions (§24).
 - [x] IR interpreter backend (`pasic --run`), test host, cross-backend golden tests (`interp/`)
 - [ ] Zend host on Windows (POSIX calls in php_pasic.cpp)
 - [x] Class constants in CONST (`\Cls::NAME`, `\Ns\Cls::NAME`, `::class`)
-- [ ] FOREACH, METHOD and NEW: proposals in docs/proposals/FOREACH.md and docs/proposals/METHOD.md, to be reviewed
+- [x] SWAP of two plain variables lost the first value (fixed; tests/zend/swap.bas)
+- [x] Procedures report their END line to PHP (Reflection getEndLine, stack traces)
+- [x] FOREACH (BASIC arrays and PHP arrays/Traversables), METHOD, NEW (docs/FOREACH.md, docs/METHOD.md); example examples/addressbook.bas (PDO + SQLite)
+- [ ] FOREACH on native Zend FE_* opcodes (performance; measure first)
+- [ ] Reading one element of an @ array by key (e.g. ITEM$(row@, "city")), building PHP arrays without helpers

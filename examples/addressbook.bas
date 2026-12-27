@@ -1,0 +1,105 @@
+' A small address book in an in-memory SQLite database, through PHP's PDO:
+' NEW creates the connection, METHOD calls its methods, FOREACH walks
+' result sets, and PDO's class constants come in through CONST.
+'
+'   php -d extension=pasic.so examples/addressbook.bas    (needs pdo_sqlite)
+
+DEFINT A-Z
+
+CONST ERRMODE = \PDO::ATTR_ERRMODE
+CONST EXCEPTIONS = \PDO::ERRMODE_EXCEPTION
+CONST FETCHMODE = \PDO::ATTR_DEFAULT_FETCH_MODE
+CONST ASSOC = \PDO::FETCH_ASSOC
+CONST KEYPAIR = \PDO::FETCH_KEY_PAIR
+CONST BOUND = \PDO::FETCH_BOUND
+CONST INTPARAM = \PDO::PARAM_INT
+
+DECLARE SUB AddPerson (db@, name$, city$, age%)
+DECLARE SUB ShowPeople (db@, title$, minAge%)
+
+db@ = NEW@("PDO", "sqlite::memory:")
+METHOD db@, "setAttribute", ERRMODE, EXCEPTIONS
+METHOD db@, "setAttribute", FETCHMODE, ASSOC
+METHOD db@, "exec", "CREATE TABLE people (id INTEGER PRIMARY KEY, name TEXT NOT NULL, city TEXT, age INTEGER)"
+
+' Insert the people from DATA in one transaction, with a prepared statement
+METHOD db@, "beginTransaction"
+READ count
+FOR i = 1 TO count
+    READ name$, city$, age
+    AddPerson db@, name$, city$, age
+NEXT
+METHOD db@, "commit"
+total@ = METHOD@(db@, "query", "SELECT COUNT(*) FROM people")
+PRINT "People:"; METHOD%(total@, "fetchColumn")
+
+ShowPeople db@, "Everybody", 0
+ShowPeople db@, "30 and older", 30
+
+' FETCH_KEY_PAIR: the first column becomes the key, the second the value
+PRINT
+PRINT "City", "People"
+byCity@ = METHOD@(db@, "query", "SELECT city, COUNT(*) FROM people GROUP BY city ORDER BY city")
+FOREACH city$, n IN METHOD@(byCity@, "fetchAll", KEYPAIR)
+    PRINT city$, n
+NEXT
+
+' Columns bound to @ variables: PDO writes them on every fetch
+PRINT
+q@ = METHOD@(db@, "query", "SELECT name, age FROM people WHERE city = 'Berlin' ORDER BY age DESC")
+METHOD q@, "bindColumn", 1, who@
+METHOD q@, "bindColumn", 2, years@
+DO WHILE METHOD%(q@, "fetch", BOUND)
+    who$ = who@
+    years = years@
+    PRINT who$; " is"; years; "years old"
+LOOP
+
+' Updates report the rows they changed
+moved@ = METHOD@(db@, "prepare", "UPDATE people SET city = ? WHERE city = ?")
+METHOD moved@, "execute", \EXPLODE@(",", "Leipzig,Hamburg")
+PRINT
+PRINT "Moved to Leipzig:"; METHOD%(moved@, "rowCount")
+
+' An SQL error is a PHP exception: under ON ERROR it is ERR 255, with the
+' message in ERR$
+ON ERROR GOTO DbError
+METHOD db@, "exec", "INSERT INTO nowhere VALUES (1)"
+PRINT "Continuing after the error"
+END
+
+DbError:
+    PRINT "Database error"; ERR; "- "; ERR$
+    RESUME NEXT
+
+DATA 5
+DATA "Ann", "Berlin", 34
+DATA "Bob", "Munich", 27
+DATA "Cy", "Berlin", 41
+DATA "Dee", "Hamburg", 30
+DATA "Eve", "Berlin", 19
+
+SUB AddPerson (db@, name$, city$, age%)
+    STATIC insert@
+    IF \IS_NULL%(insert@) THEN
+        insert@ = METHOD@(db@, "prepare", "INSERT INTO people (name, city, age) VALUES (?, ?, ?)")
+    END IF
+    METHOD insert@, "bindValue", 1, name$
+    METHOD insert@, "bindValue", 2, city$
+    METHOD insert@, "bindValue", 3, age%, INTPARAM
+    METHOD insert@, "execute"
+END SUB
+
+SUB ShowPeople (db@, title$, minAge%)
+    PRINT
+    PRINT title$
+    q@ = METHOD@(db@, "prepare", "SELECT id, name, city, age FROM people WHERE age >= ? ORDER BY name")
+    METHOD q@, "bindValue", 1, minAge%, INTPARAM
+    METHOD q@, "execute"
+    FOREACH row@ IN q@                     ' a PDOStatement is Traversable
+        FOREACH column$, value$ IN row@    ' each row: column name => value
+            IF column$ = "id" THEN PRINT USING "##  "; VAL(value$); ELSE PRINT LEFT$(value$ + SPACE$(10), 10);
+        NEXT
+        PRINT
+    NEXT
+END SUB

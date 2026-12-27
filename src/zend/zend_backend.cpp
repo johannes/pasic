@@ -177,6 +177,7 @@ public:
     }
 
     std::uint32_t capacity() const { return capacity_; }
+    std::uint32_t end_line() const { return static_cast<std::uint32_t>(fn_.end_loc.line); }
 
 private:
     struct SwitchFixup {
@@ -446,6 +447,13 @@ private:
         string_literal(lower(name));  // the lower-case name follows the original
         init->result.num = cache_slot();
         zend_op init_copy = *init;
+        send_php_args(in);
+        zend_op* do_call = new_op(zend_get_call_op(&init_copy, nullptr), in.loc);
+        if (!in.result.is_none()) set_result(do_call, in.result, IS_VAR);
+    }
+
+    void send_php_args(const Instr& in) {
+        auto argc = static_cast<std::uint32_t>(in.args.size());
         for (std::uint32_t i = 0; i < argc; ++i) {
             const ir::Arg& arg = in.args[i];
             zend_op* o;
@@ -469,8 +477,99 @@ private:
             o->op2.num = i + 1;
             o->result.var = EX_NUM_TO_VAR(i);
         }
-        zend_op* do_call = new_op(zend_get_call_op(&init_copy, nullptr), in.loc);
-        if (!in.result.is_none()) set_result(do_call, in.result, IS_VAR);
+    }
+
+    // A class operand of NEW or a static call: CONST name (with its
+    // lower-case form) or, for a computed name, a FETCH_CLASS result.
+    void class_operand(zend_op* o, const Value& cls, Value fetched) {
+        if (cls.kind == Value::Kind::String) {
+            o->op1_type = IS_CONST;
+            o->op1.constant = string_literal(cls.string_value);
+            string_literal(lower(cls.string_value));
+        } else {
+            o->op1_type = IS_VAR;
+            o->op1.var = fetched.index;
+        }
+    }
+
+    Value fetch_class(const Value& cls, SourceLocation loc) {
+        if (cls.kind == Value::Kind::String) return {};
+        Value fetched = fresh_temp(IS_VAR);
+        zend_op* f = new_op(ZEND_FETCH_CLASS, loc);
+        f->op1.num = ZEND_FETCH_CLASS_DEFAULT | ZEND_FETCH_CLASS_EXCEPTION;
+        set_operand(f->op2, f->op2_type, cls);
+        set_result(f, fetched, IS_VAR);
+        return fetched;
+    }
+
+    void method_operand(zend_op* o, const Value& name) {
+        if (name.kind == Value::Kind::String) {
+            o->op2_type = IS_CONST;
+            o->op2.constant = string_literal(name.string_value);
+            string_literal(lower(name.string_value));
+        } else {
+            set_operand(o->op2, o->op2_type, name);
+        }
+    }
+
+    // METHOD and NEW (docs/METHOD.md) with PHP's own call
+    // opcodes. The object of an instance call goes through a CV (a check
+    // on a TMP would consume it); anything but an object raises error 13.
+    std::string call_object(const Instr& in) {
+        auto argc = static_cast<std::uint32_t>(in.args.size());
+        zend_op* init;
+        bool via_object_var = false;
+        if (in.op == Op::CallNew) {
+            Value fetched = fetch_class(in.a, in.loc);
+            init = new_op(ZEND_NEW, in.loc);
+            class_operand(init, in.a, fetched);
+            if (in.a.kind == Value::Kind::String) init->op2.num = cache_slot();
+            set_result(init, in.result, IS_VAR);
+        } else if (in.a.type == ir::Type::String) {
+            Value fetched = fetch_class(in.a, in.loc);
+            init = new_op(ZEND_INIT_STATIC_METHOD_CALL, in.loc);
+            class_operand(init, in.a, fetched);
+            method_operand(init, in.b);
+            init->result.num = cache_slot();
+            cache_slot();
+        } else {
+            Value object = in.a;
+            if (object.kind != Value::Kind::Var) {
+                if (object_var_ == UINT32_MAX) object_var_ = add_cv(".obj");
+                assign_cv(object_var_, object, in.loc);
+                object = Value::var(object_var_, ir::Type::Opaque);
+                via_object_var = true;
+            }
+            Value is_object = fresh_temp(IS_TMP_VAR);
+            zend_op* tc = new_op(ZEND_TYPE_CHECK, in.loc);
+            set_operand(tc->op1, tc->op1_type, object);
+            tc->extended_value = MAY_BE_OBJECT;
+            set_result(tc, is_object);
+            std::uint32_t ok = new_label();
+            zend_op* j = new_op(ZEND_JMPNZ, in.loc);
+            set_operand(j->op1, j->op1_type, is_object);
+            fixups_.emplace_back(op_->last - 1, ok);
+            std::string err = call_known(runtime_function_name(ir::RuntimeFn::Raise),
+                                         {ir::Arg{Value::of_int(13)}, ir::Arg{Value::of_string("METHOD needs an object")}},
+                                         Value{}, in.loc);
+            if (!err.empty()) return err;
+            place(ok);
+            init = new_op(ZEND_INIT_METHOD_CALL, in.loc);
+            set_operand(init->op1, init->op1_type, object);
+            method_operand(init, in.b);
+            init->result.num = cache_slot();
+            cache_slot();
+        }
+        init->extended_value = argc;
+        send_php_args(in);
+        zend_op* do_call = new_op(ZEND_DO_FCALL, in.loc);
+        if (in.op == Op::CallMethod && !in.result.is_none()) set_result(do_call, in.result, IS_VAR);
+        if (via_object_var) {  // release the object now, as PHP would
+            zend_op* u = new_op(ZEND_UNSET_CV, in.loc);
+            u->op1_type = IS_CV;
+            u->op1.var = EX_NUM_TO_VAR(object_var_);
+        }
+        return {};
     }
 
     void jump(std::uint32_t label, SourceLocation loc) {
@@ -630,6 +729,9 @@ private:
             case Op::CallUser:
                 call_user(in);
                 return {};
+            case Op::CallMethod:
+            case Op::CallNew:
+                return call_object(in);
             case Op::CallPhp:
                 call_php(in);
                 return {};
@@ -726,6 +828,7 @@ private:
     std::uint32_t site_var_ = UINT32_MAX;
     std::uint32_t stmt_var_ = UINT32_MAX;
     std::uint32_t overflow_var_ = UINT32_MAX;  // .ovf, see checked()
+    std::uint32_t object_var_ = UINT32_MAX;    // .obj, see call_object()
     std::string error_;
 };
 
@@ -765,6 +868,8 @@ std::string finish(zend_op_array* op_array, Emitter& emitter) {
     std::string err = emitter.run();
     if (err.empty()) {
         op_array->line_end = op_array->last ? op_array->opcodes[op_array->last - 1].lineno : op_array->line_start;
+        // END SUB / END FUNCTION, for reflection and stack traces.
+        if (emitter.end_line() > op_array->line_end) op_array->line_end = emitter.end_line();
         // pass_two() sizes its reallocations from CG(context), which
         // belongs to whatever PHP compilation (if any) is in progress.
         zend_oparray_context saved_context = CG(context);

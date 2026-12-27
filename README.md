@@ -22,7 +22,20 @@ d@ = \DATE_CREATE@("now")           ' @: any PHP value, kept as is
 year$ = \DATE_FORMAT$(d@, "Y")
 name$ = GET$("name", "anonymous")   ' GLOBAL, GET, POST, COOKIE, SERVER, ENVIRON
 total# = \SUM_PRICES#(prices#())    ' arrays reach PHP functions as PasicArray objects
+
+db@ = NEW@("PDO", "sqlite::memory:")             ' objects: NEW and METHOD
+METHOD db@, "exec", "CREATE TABLE t (name TEXT)"
+FOREACH row@ IN METHOD@(db@, "query", "SELECT name FROM t")
+    FOREACH column$, value$ IN row@              ' FOREACH: PHP arrays, iterators,
+        PRINT column$; " = "; value$             ' and BASIC arrays (a())
+    NEXT
+NEXT
 ```
+
+Examples (run with `./pasic-run examples/<name>.bas`):
+
+- `examples/addressbook.bas`: an address book in an in-memory SQLite database through PDO (needs the `pdo_sqlite` extension).
+- `examples/reflection.bas`: PASIC `SUB`s and `FUNCTION`s are PHP functions (`pasic\p<hash>\<name>`); the program finds and describes its own procedures with PHP's Reflection API.
 
 In the PHP CLI, the console capability adds `CLS`, `LOCATE`, `COLOR`, `INKEY$`, `PLAY`/`SOUND`/`BEEP` with real audio, `LPRINT`, `PEEK`/`POKE`, and a small `CALL ABSOLUTE` (DESIGN.md §14.9). Elsewhere these statements are compile errors. With it, QBasic's `MONEY.BAS` and `NIBBLES.BAS` run unchanged:
 
@@ -74,6 +87,7 @@ The CLI reports errors as `file:line:col: error: message` and exits with code 1.
 ## Tests
 
 - `tests/{lexer,parser,ir,zend}/`: golden tests. Each `.expected` file holds the output and exit code of a `.bas` (or `.php`) case. The `zend` suite runs the cases through PHP with the extension loaded; `interp` runs the same cases through the IR interpreter and compares them with the same expected files (except cases that need PHP or the console). A `<case>.stdin` file is the case's standard input. Files named `*.inc.bas` are only included by other cases. After an intended output change, run `make update-golden` and review the diff.
+- `examples/`: the examples, run as golden tests too (`examples/…`; only when PHP has `pdo_sqlite`).
 - `tests/unit/`: C++ unit tests (statement registry extensibility).
 - `tests/money/`, `tests/nibbles/`: run QBasic's `MONEY.BAS` and `NIBBLES.BAS` with scripted keystrokes in snapshot mode (NIBBLES also records its music to a WAV file). Skipped unless the `fetch.sh` next to them has downloaded the program.
 - `tests/check_sbom.cmake`: vendored files match `sbom.cdx.json`.

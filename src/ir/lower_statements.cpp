@@ -410,6 +410,8 @@ Result<void> lower_for(Lowerer& l, const ForStmt& s) {
     return {};
 }
 
+Result<void> lower_foreach(Lowerer& l, const ForEachStmt& s) { return l.foreach(s); }
+
 Result<void> lower_while(Lowerer& l, const WhileStmt& s) {
     std::uint32_t top = l.new_label();
     std::uint32_t exit = l.new_label();
@@ -530,7 +532,19 @@ Result<void> lower_swap(Lowerer& l, const SwapStmt& s) {
     PASIC_TRY(LValue a, l.lvalue(*s.first));
     PASIC_TRY(LValue b, l.lvalue(*s.second));
     if (a.type.type != b.type.type || a.type.record != b.type.record) return make_error(s.loc, "type mismatch");
-    Value va = l.keep(l.load(a, s.loc), "swap");
+    // A copy of the first value, also when it is a plain variable (keep()
+    // would return the variable itself, and the first store overwrites it).
+    Value va = l.load(a, s.loc);
+    if (va.kind == Value::Kind::Var) {
+        Value copy = l.hidden_variable(va.type, "swap");
+        Instr save(Op::Assign, s.loc);
+        save.result = copy;
+        save.a = std::move(va);
+        l.emit(std::move(save));
+        va = copy;
+    } else {
+        va = l.keep(std::move(va), "swap");
+    }
     Value vb = l.load(b, s.loc);
     // Places are single-use; evaluate the targets again for the stores.
     PASIC_TRY(LValue a2, l.lvalue(*s.first));
@@ -652,6 +666,11 @@ Result<void> lower_command(Lowerer& l, const CommandStmt& s) {
         if (s.args.size() > n) return make_error(s.loc, std::format("too many arguments for {}", kw));
         return {};
     };
+    if (kw == "METHOD") {
+        PASIC_TRY(Value ignored, l.php_object_call(false, s.args, lexer::Suffix::None, false, s.loc));
+        (void)ignored;
+        return {};
+    }
     if (kw == "ERASE") {
         if (s.args.empty()) return make_error(s.loc, "ERASE expects array names");
         for (const auto& a : s.args) {
@@ -756,6 +775,7 @@ void register_core_lowerings(Lowerer& l) {
     add<IfStmt>(l, lower_if);
     add<SelectStmt>(l, lower_select);
     add<ForStmt>(l, lower_for);
+    add<ForEachStmt>(l, lower_foreach);
     add<WhileStmt>(l, lower_while);
     add<DoStmt>(l, lower_do);
     add<ExitStmt>(l, lower_exit);

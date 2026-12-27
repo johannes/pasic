@@ -67,6 +67,8 @@ void for_each_body(const Statement& s, Fn&& fn) {
         for (const auto& c : sel->cases) fn(c.body);
     } else if (auto* f = dynamic_cast<const ForStmt*>(&s)) {
         fn(f->body);
+    } else if (auto* fe = dynamic_cast<const ForEachStmt*>(&s)) {
+        fn(fe->body);
     } else if (auto* w = dynamic_cast<const WhileStmt*>(&s)) {
         fn(w->body);
     } else if (auto* d = dynamic_cast<const DoStmt*>(&s)) {
@@ -767,8 +769,27 @@ Result<Value> Lowerer::php_call(const PhpNameExpr& p, bool want_result) {
         }
         PASIC_TRY(result_type, type_of_suffix(p.suffix, p.loc));
     }
+    PASIC_TRY(std::vector<Arg> args, php_args(p.args, 0));
+    Instr call(Op::CallPhp, p.loc);
+    call.a = Value::of_string(std::string(p.name));
+    call.args = std::move(args);
+    Value raw;
+    if (want_result) {
+        raw = new_temp(Type::Opaque);
+        call.result = raw;
+    }
+    emit(std::move(call));
+    if (!want_result || result_type == Type::Opaque) return raw;
+    return emit_call(RuntimeFn::FromPhp, result_type, {std::move(raw), Value::of_int(php_kind(result_type))}, p.loc);
+}
+
+// Arguments of a PHP call (\NAME, METHOD, NEW) from list[from]: whole
+// arrays as PasicArray sharing their storage, opaque variables by
+// reference (PHP may write to them), other values by value.
+Result<std::vector<Arg>> Lowerer::php_args(const ExprList& list, std::size_t from) {
     std::vector<Arg> args;
-    for (const auto& a : p.args) {
+    for (std::size_t i = from; i < list.size(); ++i) {
+        const auto& a = list[i];
         Arg arg;
         auto* n = dynamic_cast<const NameExpr*>(a.get());
         if (n && n->has_parens && n->args.empty() && !is_intrinsic(*n) && !find_procedure(n->name)) {
@@ -793,22 +814,208 @@ Result<Value> Lowerer::php_call(const PhpNameExpr& p, bool want_result) {
         PASIC_TRY(Value v, expression(*a));
         if (v.type == Type::Bool) v = emit_op(Op::BoolToInt, Type::Integer, std::move(v), {}, a->loc);
         if (v.type == Type::Record || v.type == Type::Array) {
-            return make_error(a->loc, "records cannot be passed to PHP functions");
+            return make_error(a->loc, "records cannot be passed to PHP");
         }
         arg.value = std::move(v);
         args.push_back(std::move(arg));
     }
-    Instr call(Op::CallPhp, p.loc);
-    call.a = Value::of_string(std::string(p.name));
+    return args;
+}
+
+// FOREACH [key, ...,] value IN source (docs/FOREACH.md). A whole
+// array is walked in storage (row-major) order over a snapshot, with the
+// subscripts as keys; an opaque value through PHP's iteration (arrays,
+// Traversable objects), with one key.
+Result<void> Lowerer::foreach(const ForEachStmt& s) {
+    const Expression& src = *s.source;
+    const std::size_t keys = s.targets.size() - 1;
+    std::uint32_t top = new_label();
+    std::uint32_t exit = new_label();
+    // Storing an element into the variables is a statement of its own for
+    // ON ERROR: RESUME NEXT after a failed conversion continues with the
+    // next element (`next_element`), RESUME retries the conversion.
+    std::uint32_t next_element = new_label();
+    auto saved_stmt = current_stmt_;
+    auto begin_element = [&] {
+        if (!fn_.traps_errors) return;
+        ResumePoint point{new_label(), next_element};
+        auto id = static_cast<std::uint32_t>(fn_.resume_points.size());
+        fn_.resume_points.push_back(point);
+        place(point.start);
+        current_stmt_ = id;
+        remark();
+    };
+    auto end_element = [&] { current_stmt_ = saved_stmt; };
+    auto* n = dynamic_cast<const NameExpr*>(&src);
+    if (n && n->has_parens && n->args.empty() && !is_intrinsic(*n) && !find_procedure(n->name)) {
+        PASIC_TRY(LValue arr, array_variable(n->name, n->suffix, n->loc, -1));
+        auto info = find_array(array_key(n->name, arr.type));
+        int dims = info ? info->dims : -1;
+        if (keys > 0 && dims > 0 && keys != static_cast<std::size_t>(dims)) {
+            return make_error(s.targets.front()->loc,
+                              std::format("FOREACH has {} key variable{} for an array with {} dimension{}", keys,
+                                          keys == 1 ? "" : "s", dims, dims == 1 ? "" : "s"));
+        }
+        // The loop walks a snapshot (copy on write): REDIM, ERASE, and
+        // assignments in the body do not change the elements visited.
+        Value snap = hidden_variable(Type::Array, "fe_array");
+        fn_.vars[snap.index].element = arr.type.type;
+        Instr copy(Op::Assign, s.loc);
+        copy.result = snap;
+        copy.a = arr.place.base;
+        emit(std::move(copy));
+        Value count = keep(emit_call(RuntimeFn::ArrayCount, Type::Integer,
+                                     {snap, Value::of_int(static_cast<std::int64_t>(keys))}, s.loc),
+                           "fe_count");
+        Value key = hidden_variable(Type::Integer, "fe_key");
+        Instr init(Op::Assign, s.loc);
+        init.result = key;
+        init.a = Value::of_int(1);
+        emit(std::move(init));
+
+        place(top);
+        remark();
+        Instr done(Op::JumpIfTrue, s.loc);
+        done.a = emit_op(Op::CmpGt, Type::Bool, key, count, s.loc);
+        done.label = exit;
+        emit(std::move(done));
+        begin_element();
+        for (std::size_t d = 0; d < keys; ++d) {
+            PASIC_TRY(LValue target, lvalue(*s.targets[d]));
+            if (target.type.type != Type::Integer && target.type.type != Type::Double) {
+                return make_error(s.targets[d]->loc, "type mismatch: the keys of an array are numeric subscripts");
+            }
+            Value sub = emit_call(RuntimeFn::ArraySubscript, Type::Integer,
+                                  {snap, key, Value::of_int(static_cast<std::int64_t>(d + 1))}, s.loc);
+            PASIC_CHECK(store(target, std::move(sub), s.loc));
+        }
+        PASIC_TRY(LValue target, lvalue(*s.targets.back()));
+        if ((target.type.type == Type::Record || arr.type.type == Type::Record) && !(target.type == arr.type)) {
+            return type_mismatch(s.targets.back()->loc);
+        }
+        Value element = load(LValue{Place{snap, {key}}, arr.type}, s.loc);
+        PASIC_CHECK(store(target, std::move(element), s.loc));
+        end_element();
+
+        push_loop(LoopKind::For, exit);
+        Result<void> body = statements(s.body);
+        pop_loop();
+        PASIC_CHECK(body);
+        place(next_element);
+        remark();
+        Instr next(Op::Assign, s.loc);
+        next.result = key;
+        next.a = emit_op(Op::Add, Type::Integer, key, Value::of_int(1), s.loc);
+        emit(std::move(next));
+        jump(top);
+        place(exit);
+        Instr release(Op::Assign, s.loc);  // frees the snapshot
+        release.result = snap;
+        release.a = Value::null();
+        emit(std::move(release));
+        return {};
+    }
+
+    PASIC_TRY(Value source, expression(src));
+    if (source.type != Type::Opaque) {
+        return make_error(src.loc, "FOREACH needs an @ value or a whole array written name()");
+    }
+    if (keys > 1) return make_error(s.targets[1]->loc, "a PHP value has one key: FOREACH key, value IN source");
+    Value it = hidden_variable(Type::Opaque, "fe_iter");
+    Instr open(Op::Assign, s.loc);
+    open.result = it;
+    open.a = emit_call(RuntimeFn::IterOpen, Type::Opaque, {std::move(source)}, s.loc);
+    emit(std::move(open));
+
+    place(top);
+    remark();
+    Instr done(Op::JumpIfFalse, s.loc);
+    done.a = emit_call(RuntimeFn::IterNext, Type::Integer, {it}, s.loc);
+    done.label = exit;
+    emit(std::move(done));
+    begin_element();
+    if (keys == 1) {
+        PASIC_TRY(LValue target, lvalue(*s.targets[0]));
+        PASIC_CHECK(store(target, emit_call(RuntimeFn::IterKey, Type::Opaque, {it}, s.loc), s.loc));
+    }
+    PASIC_TRY(LValue target, lvalue(*s.targets.back()));
+    PASIC_CHECK(store(target, emit_call(RuntimeFn::IterValue, Type::Opaque, {it}, s.loc), s.loc));
+    end_element();
+
+    push_loop(LoopKind::For, exit);
+    Result<void> body = statements(s.body);
+    pop_loop();
+    PASIC_CHECK(body);
+    place(next_element);
+    jump(top);
+    place(exit);
+    Instr release(Op::Assign, s.loc);  // frees the iterator (and its snapshot) at once
+    release.result = it;
+    release.a = Value::null();
+    emit(std::move(release));
+    return {};
+}
+
+// METHOD<suffix>(object, name, args...), the METHOD statement, and
+// NEW@(class, args...) (docs/METHOD.md). The type of the first
+// operand decides: an opaque value is the object of an instance method
+// call, a string names the class of a static call.
+Result<Value> Lowerer::php_object_call(bool is_new, const ExprList& list, Suffix suffix, bool want_result,
+                                       SourceLocation loc) {
+    Type result_type = Type::Opaque;
+    if (is_new) {
+        if (suffix != Suffix::None && suffix != Suffix::Opaque) {
+            return make_error(loc, "NEW returns an object; use NEW@ and an @ variable");
+        }
+    } else if (want_result) {
+        if (suffix == Suffix::None) {
+            return make_error(loc, "METHOD needs a type suffix for its result (%, &, !, #, $, or @)");
+        }
+        PASIC_TRY(result_type, type_of_suffix(suffix, loc));
+    }
+    std::size_t operands = is_new ? 1 : 2;
+    if (list.size() < operands || !list[0] || (!is_new && !list[1])) {
+        return make_error(loc, is_new ? "NEW expects a class name and the constructor's arguments"
+                                      : "METHOD expects an object or a class name, a method name, and the method's arguments");
+    }
+    for (std::size_t i = operands; i < list.size(); ++i) {
+        if (!list[i]) return make_error(loc, std::format("{}: missing argument", is_new ? "NEW" : "METHOD"));
+    }
+    auto strip = [](Value& v) {  // "\Ns\Cls" names the same class as "Ns\Cls"
+        if (v.kind == Value::Kind::String && v.string_value.starts_with('\\')) v.string_value.erase(0, 1);
+    };
+    PASIC_TRY(Value target, expression(*list[0]));
+    if (is_new ? target.type != Type::String : target.type != Type::String && target.type != Type::Opaque) {
+        return make_error(list[0]->loc, is_new ? "type mismatch: NEW expects a class name (a string)"
+                                               : "type mismatch: METHOD expects an object (@) or a class name (a string)");
+    }
+    if (target.type == Type::String) {
+        strip(target);
+        if (target.kind == Value::Kind::String && target.string_value.empty()) {
+            return make_error(list[0]->loc, "empty class name");
+        }
+    }
+    Value method;
+    if (!is_new) {
+        PASIC_TRY(method, expression(*list[1]));
+        if (method.type != Type::String) return make_error(list[1]->loc, "type mismatch: the method name must be a string");
+        if (method.kind == Value::Kind::String && method.string_value.empty()) {
+            return make_error(list[1]->loc, "empty method name");
+        }
+    }
+    PASIC_TRY(std::vector<Arg> args, php_args(list, operands));
+    Instr call(is_new ? Op::CallNew : Op::CallMethod, loc);
+    call.a = std::move(target);
+    call.b = std::move(method);
     call.args = std::move(args);
     Value raw;
-    if (want_result) {
+    if (want_result || is_new) {
         raw = new_temp(Type::Opaque);
         call.result = raw;
     }
     emit(std::move(call));
     if (!want_result || result_type == Type::Opaque) return raw;
-    return emit_call(RuntimeFn::FromPhp, result_type, {std::move(raw), Value::of_int(php_kind(result_type))}, p.loc);
+    return emit_call(RuntimeFn::FromPhp, result_type, {std::move(raw), Value::of_int(php_kind(result_type))}, loc);
 }
 
 Result<Value> Lowerer::name_expression(const NameExpr& n) {
@@ -1531,6 +1738,7 @@ Result<void> Lowerer::lower_procedure(const ProcInfo& proc) {
     begin_function(proc.is_function ? Function::Kind::Function : Function::Kind::Sub, display, Mode::Procedure);
     proc_ = &proc;
     fn_.loc = def.loc;
+    fn_.end_loc = def.end_loc;
     fn_.traps_errors = uses_on_error_;
     current_loc_ = def.loc;
 

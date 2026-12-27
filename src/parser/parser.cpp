@@ -580,8 +580,9 @@ Result<ExprPtr> Parser::parse_primary() {
         case TokenKind::Backslash:
             return parse_php_name();
         case TokenKind::Identifier: {
-            // PLAY(n), SEEK(n) are functions as well as statements.
-            bool function_form = (t.is_keyword("PLAY") || t.is_keyword("SEEK")) && check(TokenKind::LParen, 1);
+            // PLAY(n), SEEK(n), METHOD(...) are functions as well as statements.
+            bool function_form = (t.is_keyword("PLAY") || t.is_keyword("SEEK") || t.is_keyword("METHOD")) &&
+                                 check(TokenKind::LParen, 1);
             if (is_reserved(t) && !function_form) {
                 return error_at(t, std::format("expected expression, found reserved word {}", describe(t)));
             }

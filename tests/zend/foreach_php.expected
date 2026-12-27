@@ -1,0 +1,26 @@
+THE QUICK BROWN FOX 
+ann 12 
+bob 7.5 
+cy 0 
+dee-1 
+ 0 1 0 a
+ 1 2 1 b
+k3 3 k2 2 k1 1 
+apple count 3 
+apple price .5 
+pear count 1 
+pear price 2 
+ 17 
+ 0  10  1  11  2  12 
+ab
+[]
+ 1  2  3 
+error 13 : Type mismatch: string cannot be iterated
+ 1 error 13 : Type mismatch: "x" is not a number
+ 3 
+ 1 
+error 255 : generator failed
+error 255 : Cannot instantiate abstract class Shop\Shape
+done
+[cart destroyed]
+exit: 0

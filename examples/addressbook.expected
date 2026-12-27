@@ -1,0 +1,27 @@
+People: 5 
+
+Everybody
+ 1  Ann       Berlin    34        
+ 2  Bob       Munich    27        
+ 3  Cy        Berlin    41        
+ 4  Dee       Hamburg   30        
+ 5  Eve       Berlin    19        
+
+30 and older
+ 1  Ann       Berlin    34        
+ 3  Cy        Berlin    41        
+ 4  Dee       Hamburg   30        
+
+City          People
+Berlin         3 
+Hamburg        1 
+Munich         1 
+
+Cy is 41 years old
+Ann is 34 years old
+Eve is 19 years old
+
+Moved to Leipzig: 1 
+Database error 255 - SQLSTATE[HY000]: General error: 1 no such table: nowhere
+Continuing after the error
+exit: 0

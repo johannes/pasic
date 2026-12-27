@@ -87,6 +87,10 @@
     X(RecordNew, "record_new")        /* (spec) -> record */                               \
     X(ArrayPreserve, "array_preserve") /* (old, new) -> new with common elements copied */  \
     X(ArrayReset, "array_reset")      /* (array, default) -> same bounds, all default */   \
+    X(ArrayCount, "array_count")      /* (array, keys) -> number of elements; keys > 0 must \
+                                         equal the dimensions, else error 9  FOREACH */      \
+    X(ArraySubscript, "array_subscript") /* (array, key, dim) -> subscript of element `key` \
+                                         in dimension `dim` */                               \
     /* DATA */                                                                             \
     X(ReadNumber, "read_number")      /* () -> d */                                        \
     X(ReadString, "read_string")      /* () -> s */                                        \
@@ -123,6 +127,11 @@
     X(Command, "command")             /* () -> COMMAND$ */                                 \
     X(LoadPhp, "load_php")            /* (path) LOAD "x.php": require once */              \
     X(ArrayObject, "array_object")    /* (&array, kind, length) -> PasicArray (opaque) */  \
+    X(IterOpen, "iter_open")          /* (value) -> iteration (opaque); error 13 unless an  \
+                                         array or Traversable  FOREACH */                    \
+    X(IterNext, "iter_next")          /* (iteration) -> i  -1: moved to the next element */ \
+    X(IterKey, "iter_key")            /* (iteration) -> current key (opaque) */            \
+    X(IterValue, "iter_value")        /* (iteration) -> current value (opaque) */          \
     X(Err, "err")                     /* () -> i */                                        \
     X(Erl, "erl")                     /* () -> i */                                        \
     X(ErrDescription, "err_description") /* () -> s  ERR$ */                               \

@@ -33,4 +33,14 @@ errors.bas:48:15: error: type mismatch
 errors.bas:49:1: error: LOAD expects a .bas or .php file
 errors.bas:50:13: error: type mismatch: \Foo::class is a string
 errors.bas:51:5: error: PHP constant \Foo::BAR must be imported with CONST
+errors.bas:52:15: error: FOREACH needs an @ value or a whole array written name()
+errors.bas:54:14: error: a PHP value has one key: FOREACH key, value IN source
+errors.bas:57:9: error: FOREACH has 1 key variable for an array with 2 dimensions
+errors.bas:60:9: error: type mismatch: the keys of an array are numeric subscripts
+errors.bas:62:6: error: METHOD needs a type suffix for its result (%, &, !, #, $, or @)
+errors.bas:63:8: error: type mismatch: METHOD expects an object (@) or a class name (a string)
+errors.bas:64:12: error: type mismatch: NEW expects a class name (a string)
+errors.bas:65:12: error: type mismatch: the method name must be a string
+errors.bas:66:1: error: METHOD expects an object or a class name, a method name, and the method's arguments
+errors.bas:67:12: error: empty class name
 exit: 1

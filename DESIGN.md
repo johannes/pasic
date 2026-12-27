@@ -301,7 +301,7 @@ Once imported, the alias is an immutable PASIC constant. PHP constants cannot be
 
 The PHP integration layer resolves imported constants during compilation, preparation, or execution, according to the implementation's loading model.
 
-*Current state:* constants whose value is fixed for the PHP build (persistent internal constants such as `PHP_INT_MAX`, `PHP_EOL`, `E_ALL`) are folded at compile time, as PHP folds them; the alias then takes the constant's type (`true`/`false` become -1/0). Any other constant, for example one a loaded PHP file defines, is looked up each time the alias is used, with the type of the alias's suffix or `DEFtype`; an undefined constant raises error 5. Namespaced constants (`\NS\NAME`) and class constants (`\Cls::NAME`, `\NS\Cls::NAME`, written without blanks) work the same way; `\Cls::class` is the class name as a string, folded at compile time. Enum cases are objects, so they cannot be imported. `\Cls::name()` is a compile error: PHP calls take functions only (see docs/proposals/METHOD.md for static methods). An alias cannot be opaque (`@`).
+*Current state:* constants whose value is fixed for the PHP build (persistent internal constants such as `PHP_INT_MAX`, `PHP_EOL`, `E_ALL`) are folded at compile time, as PHP folds them; the alias then takes the constant's type (`true`/`false` become -1/0). Any other constant, for example one a loaded PHP file defines, is looked up each time the alias is used, with the type of the alias's suffix or `DEFtype`; an undefined constant raises error 5. Namespaced constants (`\NS\NAME`) and class constants (`\Cls::NAME`, `\NS\Cls::NAME`, written without blanks) work the same way; `\Cls::class` is the class name as a string, folded at compile time. Enum cases are objects, so they cannot be imported. `\Cls::name()` is a compile error: PHP calls take functions only (see docs/METHOD.md for static methods). An alias cannot be opaque (`@`).
 
 ## 7. Procedures: FUNCTION and SUB
 
@@ -473,7 +473,19 @@ ROWS% = \DATABASE_QUERY%(CONNECTION@, "SELECT * FROM users")
 
 This keeps the PASIC language independent of PHP's object model while allowing access to PHP functionality.
 
-Direct PHP object syntax can be considered for a later version.
+*Current state:* objects are created and used without PHP wrappers through `NEW` and `METHOD`, which take the class or object, the method name, and the arguments in the shape of a PHP call, with a type suffix for the result (docs/METHOD.md):
+
+```basic
+db@ = NEW@("PDO", "sqlite::memory:")
+METHOD db@, "exec", "CREATE TABLE t (n INTEGER)"     ' statement form: result discarded
+rows% = METHOD%(db@, "exec", "INSERT INTO t VALUES (1)")
+now@ = METHOD@("DateTimeImmutable", "createFromFormat", "Y-m-d", "2024-01-02")  ' static: class name as $
+```
+
+- An `@` operand is the object of an instance call (error 13 if it holds no object); a string operand names the class of a static call. Class and method names may be computed. Arguments and result conversions follow section 8.1; exceptions map to `ERR` the same way.
+- Class constants come in through `CONST` (`CONST MODE% = \PDO::FETCH_ASSOC`, `\Ns\Cls::class`), and `FOREACH` walks arrays and `Traversable` objects (section 14.1, docs/FOREACH.md).
+- On Zend these compile to PHP's own opcodes (`NEW`, `INIT_METHOD_CALL`, `INIT_STATIC_METHOD_CALL`, `FETCH_CLASS`), so opcache and the JIT treat them like PHP's own calls.
+- There is still no property syntax and no `.`/`->` operator. `examples/addressbook.bas` shows the result with PDO and SQLite.
 
 ## 11. PHP globals and superglobals
 
@@ -656,7 +668,7 @@ Selection criteria for the statement set:
 | Declarations | `CONST`, `DIM`, `DIM SHARED`, `SHARED`, `STATIC` (statement and `SUB … STATIC` / `FUNCTION … STATIC`), `OPTION BASE`, `DEFINT`/`DEFDBL`/`DEFSTR` (plus `DEFLNG`, `DEFSNG` as aliases), `DECLARE` |
 | Assignment | `LET` (optional), `SWAP`, `MID$` statement form (`MID$(A$, 2, 3) = "xyz"`) |
 | Selection | Single-line `IF … THEN … ELSE`; block `IF` / `ELSEIF` / `ELSE` / `END IF`; `SELECT CASE` with `CASE x`, `CASE a TO b`, `CASE IS < x`, `CASE ELSE`, `END SELECT` |
-| Loops | `FOR … TO … STEP` / `NEXT`; `WHILE` / `WEND`; `DO [WHILE|UNTIL]` / `LOOP [WHILE|UNTIL]`; `EXIT FOR`, `EXIT DO` |
+| Loops | `FOR … TO … STEP` / `NEXT`; `FOREACH [key, …,] value IN source` / `NEXT` (also `FOR EACH`; below); `WHILE` / `WEND`; `DO [WHILE|UNTIL]` / `LOOP [WHILE|UNTIL]`; `EXIT FOR`, `EXIT DO` |
 | Jumps | `GOTO`, `GOSUB` / `RETURN`, `ON n GOTO`, `ON n GOSUB` |
 | Procedures | `SUB` / `END SUB`, `FUNCTION` / `END FUNCTION`, `CALL`, `EXIT SUB`, `EXIT FUNCTION` (section 7) |
 | Data | `DATA`, `READ`, `RESTORE` (section 13) |
@@ -664,9 +676,19 @@ Selection criteria for the statement set:
 | Input | `INPUT`, `LINE INPUT` |
 | Errors | `ON ERROR GOTO`, `RESUME`, `ERROR n` (section 15) |
 | Program | `END`, `STOP`, `SYSTEM` (alias for `END`), `RANDOMIZE` |
-| PASIC extensions | `LOAD` (section 16), PHP calls as statements (section 8) |
+| PASIC extensions | `LOAD` (section 16), PHP calls as statements (section 8), `METHOD` (section 10), `FOREACH` |
 
 Line labels may be alphanumeric (`Start:`) or, for compatibility, plain line numbers (`100 PRINT "x"`). A line number is a label.
+
+`FOREACH` (docs/FOREACH.md) walks a BASIC array written `name()` or a PHP array or `Traversable` held in an `@` value, and stores each key and value in ordinary typed variables, converting them as PHP call results are converted (section 8.1):
+
+```basic
+FOREACH i%, name$ IN names$()          ' a BASIC array: the subscripts are the keys
+FOREACH row%, col%, cell# IN grid#()   ' one key variable per dimension
+FOREACH column$, value$ IN row@        ' a PHP array or Traversable: one key
+```
+
+The value variable comes last, the keys before it, as in PHP. BASIC arrays are visited in storage (row-major) order; both kinds of source are walked as a snapshot taken at the start. `EXIT FOR` leaves the loop. Under `ON ERROR`, `RESUME NEXT` after a failed conversion continues with the next element.
 
 ### 14.2 V2 statement set
 
