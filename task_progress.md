@@ -1,0 +1,4 @@
+- [x] Extend AST: Add Variable, ForStatement, NextStatement, literals
+- [x] Implement FOR/NEXT StatementTypes and registration
+- [x] Integrate block parsing for FOR/NEXT: when a FOR is seen, accumulate body until matching NEXT (handle nesting, match counter)
+- [x] Test with nested FOR program for correct AST shape
