@@ -1,0 +1,30 @@
+vars: A%:int B%:int X#:dbl C#:dbl I%:int D#:dbl E%:int F%:int S$:str T$:str G%:int
+temps: 11
+  A%:int = assign 2
+  t0:int = call cint(X#:dbl)
+  B%:int = assign t0:int
+  t1:int = add 1, I%:int
+  t2:dbl = todouble t1:int
+  C#:dbl = assign t2:dbl
+  t3:dbl = div 7d, 2
+  D#:dbl = assign t3:dbl
+  t4:int = call intdiv(7, 2)
+  E%:int = assign t4:int
+  t5:bool = lt 1, 2
+  t6:int = bool2int t5:bool
+  F%:int = assign t6:int
+  t7:str = concat "a", T$:str
+  S$:str = assign t7:str
+  t8:int = call strcmp(S$:str, "a")
+  t9:bool = eq t8:int, 0
+  jumpif.false t9:bool -> L1
+  t10:int = not G%:int
+  G%:int = assign t10:int
+  jump -> L0
+L1:
+L0:
+  call print_integer(4)
+  call print_integer(-4)
+  call print_newline()
+  end
+exit: 0

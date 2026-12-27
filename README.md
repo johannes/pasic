@@ -4,11 +4,15 @@ PASIC is a QuickBASIC-style BASIC dialect that compiles to Zend opcodes and runs
 
 ## Status
 
-The PHP-independent front end exists: a lexer and a recursive-descent parser for the V1 statement set (DESIGN.md §14.1), driven by the statement registry. Semantic analysis, the IR, the runtime library, and the backends are not written yet.
+- **Front end:** a lexer and parser for the full V1 statement set (DESIGN.md §14.1), driven by the statement registry.
+- **IR and lowering:** a typed intermediate representation, with the semantic checks needed for the subset below.
+- **Zend backend and PHP extension (PHP 8.4):** `.bas` files run directly in PHP and work with opcache and the JIT.
+
+The compiler currently supports scalar variables (`$`, `%`, `&`, `#`, and no suffix), `CONST`, all operators, `PRINT` (`;` and `,`), `IF`/`ELSEIF`/`ELSE`, single-line `IF`, `FOR`/`NEXT`, `WHILE`/`WEND`, `DO`/`LOOP`, `EXIT FOR`/`EXIT DO`, `GOTO` with labels or line numbers, and `END`. Any other statement is rejected with a "not supported by the compiler yet" error.
 
 ## Building and testing
 
-Development happens in a C++23/Clang container:
+Development happens in a C++23/Clang container with PHP 8.4:
 
 ```sh
 make image      # once: build the pasic-dev container
@@ -16,18 +20,26 @@ make test       # configure, build, and run all tests
 make shell      # interactive shell in the container
 ```
 
-Inside the container (or on a host with clang 17+, CMake, and Ninja), `./build.sh` does the same.
+Inside the container (or on a host with clang 17+, CMake, Ninja, and php8.4-dev), `./build.sh` does the same.
 
-## Using the CLI
+## Running PASIC programs
 
 ```sh
-build/src/pasic --ast program.bas      # print the syntax tree (default)
-build/src/pasic --tokens program.bas   # print the token stream
+php -d extension=build/src/pasic.so program.bas          # run a program
+php -d extension=build/src/pasic.so app.php              # app.php may include "x.bas"
 ```
 
-Errors are printed as `file:line:col: error: message`, and the exit code is 1.
+The `pasic` CLI inspects the compiler stages:
+
+```sh
+build/src/pasic --tokens program.bas   # token stream
+build/src/pasic --ast program.bas      # syntax tree (default)
+build/src/pasic --ir program.bas       # intermediate representation
+```
+
+The CLI reports errors as `file:line:col: error: message` and exits with code 1. In PHP, compile errors become a `ParseError`.
 
 ## Tests
 
-- `tests/lexer/*.bas`, `tests/parser/*.bas`: golden tests. Each `.expected` file holds the CLI output and exit code. After an intended output change, run `make update-golden` and review the diff.
+- `tests/{lexer,parser,ir,zend}/`: golden tests. Each `.expected` file holds the output and exit code of a `.bas` (or `.php`) case. The `zend` suite runs the cases through PHP with the extension loaded. Files named `*.inc.bas` are only included by other cases. After an intended output change, run `make update-golden` and review the diff.
 - `tests/unit/`: C++ unit tests (statement registry extensibility).

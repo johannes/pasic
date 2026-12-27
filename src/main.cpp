@@ -1,8 +1,9 @@
 // Standalone PASIC front-end tool (DESIGN.md section 21.3).
 //
-//   pasic [--tokens | --ast] file.bas
+//   pasic [--tokens | --ast | --ir] file.bas
 //
-// --ast (default) prints the syntax tree; --tokens prints the token stream.
+// --ast (default) prints the syntax tree, --tokens the token stream, and
+// --ir the intermediate representation.
 // Diagnostics go to stderr as "file:line:col: error: message"; exit code 1.
 
 #include <format>
@@ -13,6 +14,7 @@
 #include <string_view>
 
 #include "ast/ast.hpp"
+#include "ir/lower.hpp"
 #include "lexer/lexer.hpp"
 #include "parser/parser.hpp"
 #include "parser/statement_registry.hpp"
@@ -47,7 +49,7 @@ void dump_tokens(const std::vector<pasic::lexer::Token>& tokens) {
 }
 
 int usage() {
-    std::cerr << "usage: pasic [--tokens | --ast] file.bas\n";
+    std::cerr << "usage: pasic [--tokens | --ast | --ir] file.bas\n";
     return 2;
 }
 
@@ -58,7 +60,7 @@ int main(int argc, char* argv[]) {
     std::string_view path;
     for (int i = 1; i < argc; ++i) {
         std::string_view arg = argv[i];
-        if (arg == "--tokens" || arg == "--ast") {
+        if (arg == "--tokens" || arg == "--ast" || arg == "--ir") {
             mode = arg;
         } else if (arg.starts_with("--")) {
             return usage();
@@ -97,6 +99,18 @@ int main(int argc, char* argv[]) {
             std::cerr << pasic::format_diagnostic(path, d) << '\n';
         }
         return 1;
+    }
+    if (mode == "--ir") {
+        pasic::ir::Lowerer lowerer;
+        auto module = lowerer.lower(*program);
+        if (!module) {
+            for (const auto& d : module.error()) {
+                std::cerr << pasic::format_diagnostic(path, d) << '\n';
+            }
+            return 1;
+        }
+        std::cout << pasic::ir::print(*module);
+        return 0;
     }
     pasic::ast::Printer printer;
     program->print(printer);

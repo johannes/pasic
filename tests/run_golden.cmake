@@ -1,12 +1,15 @@
 # Runs one golden test; see tests/CMakeLists.txt.
+string(REPLACE "|" ";" command "${RUNNER}")
 execute_process(
-    COMMAND ${PASIC} ${MODE} ${CASE}.bas
+    COMMAND ${command} ${FILE}
     WORKING_DIRECTORY ${DIR}
     OUTPUT_VARIABLE out
     ERROR_VARIABLE err
     RESULT_VARIABLE code)
 
 set(actual "${out}${err}exit: ${code}\n")
+# Paths differ between machines; show them relative to the test directory.
+string(REPLACE "${DIR}/" "" actual "${actual}")
 set(expected_file ${DIR}/${CASE}.expected)
 
 if("$ENV{PASIC_UPDATE_GOLDEN}")

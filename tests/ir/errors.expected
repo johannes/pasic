@@ -1,0 +1,16 @@
+errors.bas:1:6: error: type mismatch
+errors.bas:2:5: error: type mismatch
+errors.bas:3:8: error: type mismatch
+errors.bas:4:4: error: type mismatch
+errors.bas:5:1: error: GOSUB is not supported by the compiler yet
+errors.bas:6:1: error: DIM is not supported by the compiler yet
+errors.bas:7:1: error: PRINT USING is not supported by the compiler yet
+errors.bas:8:5: error: arrays and function calls (F) are not supported by the compiler yet
+errors.bas:9:5: error: PHP calls and constants are not supported by the compiler yet
+errors.bas:10:1: error: single-precision suffix '!' is not supported; use '#'
+errors.bas:11:1: error: EXIT FOR not within FOR
+errors.bas:12:6: error: label not defined: Nowhere
+errors.bas:14:1: error: cannot assign to constant C
+errors.bas:15:11: error: CONST value must be a constant expression
+errors.bas:17:1: error: duplicate label Lbl
+exit: 1

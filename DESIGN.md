@@ -963,9 +963,12 @@ Everything lives under the `pasic` namespace. The PHP-independent front end (lex
 | `src/lexer/` | `pasic::lexer` | Tokens and lexer |
 | `src/ast/` | `pasic::ast` | AST nodes and the AST printer |
 | `src/parser/` | `pasic::parser` | Parser core, statement registry, core statements |
+| `src/ir/` | `pasic::ir` | IR, AST-to-IR lowering (with the semantic checks implemented so far), front-end pipeline |
+| `src/runtime/` | `pasic::runtime` | Runtime library: number formatting, `CINT`, PRINT state, `OutputSink` host interface |
+| `src/zend/` | `pasic::zend_backend` | PHP extension: compile hook, Zend backend (IR to op_array), PHP host for the runtime library |
 | `tests/` | — | Golden tests (`lexer/`, `parser/`) and unit tests (`unit/`) |
 
-The front end builds as the static library `pasic_frontend`. Zend-specific code goes in its own namespace and directory, so that the front end can be built without PHP headers.
+The front end, IR, and runtime library build as the static library `pasic_frontend`. When `php-config` is found, the PHP extension builds as `build/src/pasic.so`. Zend-specific code goes in its own namespace and directory, so that the front end can be built without PHP headers.
 
 ### 21.3 Build and development
 
@@ -1052,16 +1055,16 @@ The original source should be treated as a reference for behavior and historical
 
 The following areas require explicit specification before implementation:
 
-1. Exact PHP 8 minor-version support and Zend compilation compatibility.
-2. The compiler integration strategy for loading `.bas` files.
-3. The lifetime and scope of PASIC variables and program state across requests (none persists, by default) and across loaded files.
+1. Exact PHP 8 minor-version support and Zend compilation compatibility. *Current state:* PHP 8.4 only (enforced at build time). Version-specific opcode details are confined to `src/zend/zend_backend.cpp`, which becomes the compatibility layer when more versions are supported.
+2. The compiler integration strategy for loading `.bas` files. *Current state:* the extension wraps `zend_compile_file` and compiles files ending in `.bas`, passing everything else to the previous handler. So `php prog.bas`, `include`, `require`, and `*_once` work. The hook is chained, not replaced: opcache wraps it, caches PASIC op_arrays like PHP ones, and the JIT compiles them. Compile errors are thrown as `ParseError` carrying the `.bas` file and line.
+3. The lifetime and scope of PASIC variables and program state across requests (none persists, by default) and across loaded files. *Current state:* module-level variables compile to compiled variables (CVs) of the file's op_array. They are therefore visible as PHP variables of the including scope (for example `${'COUNT%'}`), and a top-level `.bas` file's variables are PHP globals. This needs a decision: either isolate them in a runtime-owned frame, or define the exposure as intended interop.
 4. The precise semantics of `LOAD`, including repeated loads, load-once behavior, and how DATA, labels, `SHARED` variables, and procedures from several `.bas` files combine in the shared runtime.
 5. The exact source of `ENVIRON$` values (`getenv()` vs. `$_ENV`).
 6. The PHP-visible naming and registration strategy for V2 PASIC functions.
 7. Whether PHP calls to PASIC functions share state with an already loaded PASIC program or create an independent execution context.
 8. The exact conversion and error rules for PHP-to-PASIC calls, including by-reference parameters.
 9. The runtime representation and ownership rules for PASIC arrays and opaque zvals.
-10. The IR's exact form (instruction set, control-flow graph, typing) and the capability model shared by backends.
+10. The IR's exact form (instruction set, control-flow graph, typing) and the capability model shared by backends. *Current state:* linear, typed three-address code with labels (`src/ir/ir.hpp`). All QuickBASIC type decisions are made during lowering, temporaries are single-use, and runtime operations are named abstractly (`RuntimeFn`). A basic-block view can be derived from it when optimizations need one. The capability model does not exist yet.
 11. How by-reference argument passing to `SUB`/`FUNCTION` lowers to Zend (`SEND_REF` vs. runtime-managed slots).
 12. The host API through which an embedder supplies input streams on web SAPIs.
 13. The full error-number table, including PASIC-specific numbers.
