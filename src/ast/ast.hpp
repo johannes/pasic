@@ -1,105 +1,402 @@
 #pragma once
+// PASIC abstract syntax tree. PHP-independent (DESIGN.md section 3.1).
+//
+// Names and literals are std::string_views into the source buffer, which must
+// outlive the tree. Nodes are open for extension: statement types registered
+// by modules can define their own Statement subclasses.
+
+#include <cstdint>
 #include <memory>
+#include <optional>
 #include <string>
-#include <variant>
+#include <string_view>
 #include <vector>
+
+#include "common/diagnostic.hpp"
+#include "lexer/token.hpp"
 
 namespace pasic::ast {
 
-struct Statement;
-struct Expression;
+using lexer::Suffix;
 
-// AST Node base
+class Printer;
+
 struct Node {
+    SourceLocation loc;
     virtual ~Node() = default;
 };
 
-struct Expression : public Node {
-    virtual ~Expression() = default;
-};
-using ExpressionPtr = std::unique_ptr<Expression>;
+// ---------------------------------------------------------------- expressions
 
-// Minimal Statement stub (will expand to Print, Let, etc.)
-struct Statement : public Node {
-    // Optional label attached to this statement (if any)
-    std::string_view label;
-    Statement() = default;
-    explicit Statement(std::string_view label_) : label(label_) {}
-    virtual ~Statement() = default;
+struct Expression : Node {
+    // Prints the expression as an S-expression on one line.
+    virtual void print(std::string& out) const = 0;
 };
-using StatementPtr = std::unique_ptr<Statement>;
+using ExprPtr = std::unique_ptr<Expression>;
+using ExprList = std::vector<ExprPtr>;
 
-struct PrintStatement : public Statement {
-    std::vector<ExpressionPtr> args;
-    PrintStatement(std::vector<ExpressionPtr> a, std::string_view label = {})
-        : Statement(label), args(std::move(a)) {}
+struct NumberLiteral : Expression {
+    bool is_float = false;
+    std::int64_t int_value = 0;
+    double float_value = 0.0;
+    Suffix suffix = Suffix::None;
+    std::string_view text;
+    void print(std::string& out) const override;
 };
 
-// Label definition (e.g., start:)
-struct LabelStatement : public Statement {
-    std::string_view label;
-    explicit LabelStatement(std::string_view l) : label(l) {}
-};
-
-// GOTO statement (e.g., GOTO start)
-struct GotoStatement : public Statement {
-    std::string_view target_label;
-    GotoStatement(std::string_view tgt, std::string_view label = {})
-        : Statement(label), target_label(tgt) {}
-};
-
-// REM/comment statement
-struct RemStatement : public Statement {
-    std::string_view comment;
-    RemStatement(std::string_view c, std::string_view label = {})
-        : Statement(label), comment(c) {}
-};
-
-struct Variable {
-    std::string_view name;
-    std::string_view type_suffix; // e.g., "%", "$", etc.
-    Variable(std::string_view n, std::string_view t = {}) : name(n), type_suffix(t) {}
-};
-
-struct VariableExpr : public Expression {
-    Variable var;
-    VariableExpr(const Variable& v) : var(v) {}
-};
-
-enum class BinaryOp { Add, Sub, Mul, Div };
-struct BinaryExpr : public Expression {
-    BinaryOp op;
-    ExpressionPtr left;
-    ExpressionPtr right;
-    BinaryExpr(BinaryOp o, ExpressionPtr l, ExpressionPtr r)
-        : op(o), left(std::move(l)), right(std::move(r)) {}
-};
-
-// Very simple Expression stub for start/to/step (expand as needed for full BASIC)
-struct IntegerLiteral : public Expression {
-    int value;
-    IntegerLiteral(int v) : value(v) {}
-};
-struct StringLiteral : public Expression {
+struct StringLiteral : Expression {
     std::string_view value;
-    StringLiteral(std::string_view v) : value(v) {}
+    void print(std::string& out) const override;
 };
 
-struct ForStatement : public Statement {
-    Variable counter;
-    ExpressionPtr start, end, step;
-    std::vector<StatementPtr> body;
-    ForStatement(const Variable& c, ExpressionPtr s, ExpressionPtr e, ExpressionPtr st, std::vector<StatementPtr> b, std::string_view label = {})
-        : Statement(label), counter(c), start(std::move(s)), end(std::move(e)), step(std::move(st)), body(std::move(b)) {}
+// A name with an optional parenthesized argument list. Whether it denotes a
+// variable, array element, whole array (`A()`), constant, intrinsic, or
+// FUNCTION call is decided by semantic analysis.
+struct NameExpr : Expression {
+    std::string_view name;
+    Suffix suffix = Suffix::None;
+    bool has_parens = false;
+    ExprList args;
+    void print(std::string& out) const override;
 };
 
-struct NextStatement : public Statement {
-    Variable counter; // empty if just NEXT
-    NextStatement(const Variable& c, std::string_view label = {})
-        : Statement(label), counter(c) {}
+// A fully qualified PHP name: `\STRLEN%(x)` or `\PHP_INT_MAX`.
+// `name` excludes the leading backslash but keeps inner namespace separators.
+struct PhpNameExpr : Expression {
+    std::string_view name;
+    Suffix suffix = Suffix::None;
+    bool has_parens = false;
+    ExprList args;
+    void print(std::string& out) const override;
 };
 
-using StatementPtr = std::unique_ptr<Statement>;
-using ExpressionPtr = std::unique_ptr<Expression>;
+// Kept as a node because a parenthesized variable argument is passed by
+// value rather than by reference (DESIGN.md section 7).
+struct ParenExpr : Expression {
+    ExprPtr inner;
+    void print(std::string& out) const override;
+};
 
-} // namespace pasic::ast
+enum class UnaryOp { Negate, Plus, Not };
+
+struct UnaryExpr : Expression {
+    UnaryOp op;
+    ExprPtr operand;
+    void print(std::string& out) const override;
+};
+
+enum class BinaryOp {
+    Pow, Mul, Div, IntDiv, Mod, Add, Sub,
+    Eq, Ne, Lt, Le, Gt, Ge,
+    And, Or, Xor, Eqv, Imp,
+};
+std::string_view binary_op_text(BinaryOp op);
+
+struct BinaryExpr : Expression {
+    BinaryOp op;
+    ExprPtr left;
+    ExprPtr right;
+    void print(std::string& out) const override;
+};
+
+// ----------------------------------------------------------------- statements
+
+struct Statement : Node {
+    virtual void print(Printer& p) const = 0;
+};
+using StmtPtr = std::unique_ptr<Statement>;
+using StmtList = std::vector<StmtPtr>;
+
+// Indenting printer for statement trees (CLI `--ast` output and tests).
+class Printer {
+public:
+    void line(std::string_view text);
+    void block(const StmtList& body);
+    const std::string& str() const { return out_; }
+
+private:
+    std::string out_;
+    int depth_ = 0;
+};
+
+struct Program {
+    StmtList body;
+    void print(Printer& p) const {
+        for (const auto& s : body) s->print(p);
+    }
+};
+
+// A reference to a jump target: an alphanumeric label or a line number.
+struct LabelRef {
+    std::string_view name;
+    SourceLocation loc;
+};
+
+struct LabelStmt : Statement {
+    std::string_view name;
+    bool is_line_number = false;
+    void print(Printer& p) const override;
+};
+
+struct RemStmt : Statement {
+    std::string_view text;
+    void print(Printer& p) const override;
+};
+
+struct AssignStmt : Statement {
+    ExprPtr target;  // NameExpr (variable, array element, or MID$(...))
+    ExprPtr value;
+    bool explicit_let = false;
+    void print(Printer& p) const override;
+};
+
+// SUB call: `CALL Name(args)` or `Name args`.
+struct CallStmt : Statement {
+    std::string_view name;
+    ExprList args;
+    bool explicit_call = false;
+    void print(Printer& p) const override;
+};
+
+// PHP function called as a statement: `\DATABASE_CLOSE(conn@)`.
+struct PhpCallStmt : Statement {
+    ExprPtr call;  // PhpNameExpr
+    void print(Printer& p) const override;
+};
+
+struct PrintItem {
+    enum class Kind { Expr, Semicolon, Comma } kind;
+    ExprPtr expr;  // for Kind::Expr
+};
+
+struct PrintStmt : Statement {
+    ExprPtr using_format;  // PRINT USING fmt$; ...
+    std::vector<PrintItem> items;
+    void print(Printer& p) const override;
+};
+
+struct WriteStmt : Statement {
+    ExprList values;
+    void print(Printer& p) const override;
+};
+
+struct InputStmt : Statement {
+    bool line_input = false;           // LINE INPUT
+    bool keep_cursor = false;          // INPUT; (no newline after entry)
+    std::optional<std::string_view> prompt;
+    bool question_mark = true;         // prompt followed by ';' (INPUT only)
+    ExprList targets;
+    void print(Printer& p) const override;
+};
+
+struct EndStmt : Statement {
+    enum class Kind { End, Stop, System } kind = Kind::End;
+    void print(Printer& p) const override;
+};
+
+struct IfBranch {
+    ExprPtr condition;
+    StmtList body;
+};
+
+struct IfStmt : Statement {
+    std::vector<IfBranch> branches;  // IF and ELSEIF arms
+    std::optional<StmtList> else_body;
+    bool single_line = false;
+    void print(Printer& p) const override;
+};
+
+struct CaseTest {
+    enum class Kind { Value, Range, Is } kind = Kind::Value;
+    BinaryOp relation = BinaryOp::Eq;  // for Kind::Is
+    ExprPtr first;
+    ExprPtr last;  // for Kind::Range
+};
+
+struct CaseClause {
+    SourceLocation loc;
+    std::vector<CaseTest> tests;  // empty for CASE ELSE
+    bool is_else = false;
+    StmtList body;
+};
+
+struct SelectStmt : Statement {
+    ExprPtr selector;
+    std::vector<CaseClause> cases;
+    void print(Printer& p) const override;
+};
+
+struct ForStmt : Statement {
+    std::unique_ptr<NameExpr> counter;
+    ExprPtr start;
+    ExprPtr end;
+    ExprPtr step;  // may be null
+    StmtList body;
+    void print(Printer& p) const override;
+};
+
+struct WhileStmt : Statement {
+    ExprPtr condition;
+    StmtList body;
+    void print(Printer& p) const override;
+};
+
+struct DoStmt : Statement {
+    enum class Test { None, PreWhile, PreUntil, PostWhile, PostUntil } test = Test::None;
+    ExprPtr condition;
+    StmtList body;
+    void print(Printer& p) const override;
+};
+
+struct ExitStmt : Statement {
+    enum class Kind { For, Do, Sub, Function } kind;
+    void print(Printer& p) const override;
+};
+
+struct GotoStmt : Statement {
+    LabelRef target;
+    bool gosub = false;
+    void print(Printer& p) const override;
+};
+
+struct ReturnStmt : Statement {
+    void print(Printer& p) const override;
+};
+
+struct OnGotoStmt : Statement {
+    ExprPtr selector;
+    std::vector<LabelRef> targets;
+    bool gosub = false;
+    void print(Printer& p) const override;
+};
+
+struct DataItem {
+    std::string_view text;  // contents, without quotes if quoted
+    bool quoted = false;
+};
+
+struct DataStmt : Statement {
+    std::vector<DataItem> items;
+    void print(Printer& p) const override;
+};
+
+struct ReadStmt : Statement {
+    ExprList targets;
+    void print(Printer& p) const override;
+};
+
+struct RestoreStmt : Statement {
+    std::optional<LabelRef> target;
+    void print(Printer& p) const override;
+};
+
+struct ConstDef {
+    std::string_view name;
+    Suffix suffix = Suffix::None;
+    ExprPtr value;
+};
+
+struct ConstStmt : Statement {
+    std::vector<ConstDef> defs;
+    void print(Printer& p) const override;
+};
+
+struct DimBound {
+    ExprPtr lower;  // may be null (OPTION BASE applies)
+    ExprPtr upper;
+};
+
+struct DimVar {
+    std::string_view name;
+    Suffix suffix = Suffix::None;
+    bool is_array = false;
+    std::vector<DimBound> bounds;
+};
+
+struct DimStmt : Statement {
+    bool shared = false;
+    std::vector<DimVar> vars;
+    void print(Printer& p) const override;
+};
+
+struct VarRef {
+    std::string_view name;
+    Suffix suffix = Suffix::None;
+    bool is_array = false;  // written `name()`
+};
+
+// SHARED a, b() / STATIC a, b() inside a procedure.
+struct ScopeStmt : Statement {
+    enum class Kind { Shared, Static } kind;
+    std::vector<VarRef> vars;
+    void print(Printer& p) const override;
+};
+
+struct OptionBaseStmt : Statement {
+    int base = 0;
+    void print(Printer& p) const override;
+};
+
+struct DefTypeStmt : Statement {
+    std::string_view keyword;  // DEFINT, DEFDBL, ...
+    std::vector<std::pair<char, char>> ranges;
+    void print(Printer& p) const override;
+};
+
+struct Param {
+    std::string_view name;
+    Suffix suffix = Suffix::None;
+    bool is_array = false;
+};
+
+struct DeclareStmt : Statement {
+    bool is_function = false;
+    std::string_view name;
+    Suffix suffix = Suffix::None;
+    std::vector<Param> params;
+    void print(Printer& p) const override;
+};
+
+struct ProcedureStmt : Statement {
+    bool is_function = false;
+    std::string_view name;
+    Suffix suffix = Suffix::None;
+    std::vector<Param> params;
+    bool is_static = false;
+    StmtList body;
+    void print(Printer& p) const override;
+};
+
+struct SwapStmt : Statement {
+    ExprPtr first;
+    ExprPtr second;
+    void print(Printer& p) const override;
+};
+
+struct OnErrorStmt : Statement {
+    std::optional<LabelRef> handler;  // nullopt for ON ERROR GOTO 0
+    void print(Printer& p) const override;
+};
+
+struct ResumeStmt : Statement {
+    enum class Kind { Retry, Next, Label } kind = Kind::Retry;
+    std::optional<LabelRef> target;
+    void print(Printer& p) const override;
+};
+
+struct ErrorStmt : Statement {
+    ExprPtr code;
+    void print(Printer& p) const override;
+};
+
+struct RandomizeStmt : Statement {
+    ExprPtr seed;  // may be null
+    void print(Printer& p) const override;
+};
+
+struct LoadStmt : Statement {
+    std::string_view path;
+    void print(Printer& p) const override;
+};
+
+}  // namespace pasic::ast

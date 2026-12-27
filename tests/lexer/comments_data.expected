@@ -1,0 +1,29 @@
+1:1^ comment "full line comment"
+1:22 end of line
+2:1^ identifier PRINT
+2:7 integer 1 = 1
+2:9 comment "trailing comment"
+2:27 end of line
+3:1^ identifier PRINT
+3:7 integer 2 = 2
+3:8 ':'
+3:10 comment "rest : PRINT 3"
+3:28 end of line
+4:1^ DATA "1, "two: 2", three four"
+4:30 ':'
+4:32 identifier PRINT
+4:38 string "after"
+4:45 end of line
+5:1^ DATA ""
+5:5 end of line
+6:1^ identifier PRINT
+6:7 string "a"
+6:11 '+'
+7:7 string "b"
+7:10 end of line
+8:1^ identifier REMARK
+8:8 '='
+8:10 integer 1 = 1
+8:11 end of line
+9:1^ end of file
+exit: 0

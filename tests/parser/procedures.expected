@@ -1,0 +1,37 @@
+DECLARE FUNCTION Fact#(n#)
+DECLARE SUB Greet(name$)
+DECLARE SUB Fill(a%(), count%)
+DIM SHARED Total#
+CALL Greet "World"
+CALL Greet "World"
+CALL Fill (Values% ()) 10
+CALL Fill (Values% ()) (paren N%)
+CALL ResetAll
+PRINT (Fact# 5)
+FUNCTION Fact#(n#)
+  IF (<= n# 1) [single-line]
+    LET Fact# 1
+    EXIT FUNCTION
+  END IF
+  LET Fact# (* n# (Fact# (- n# 1)))
+END FUNCTION
+SUB Greet(name$)
+  SHARED Greeting$
+  PRINT Greeting$ ; name$
+END SUB
+SUB Fill(a%(), count%)
+  STATIC calls%
+  LET calls% (+ calls% 1)
+  FOR i% = 0 TO count%
+    LET (a% i%) i%
+  NEXT
+  IF (= count% 0) [single-line]
+    EXIT SUB
+  END IF
+END SUB
+SUB Counter() STATIC
+  LET n% (+ n% 1)
+END SUB
+SUB ResetAll()
+END SUB
+exit: 0

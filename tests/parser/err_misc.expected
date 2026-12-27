@@ -1,0 +1,14 @@
+err_misc.bas:2:6: error: NEXT j does not match FOR i
+err_misc.bas:4:5: error: statements are not allowed between SELECT CASE and the first CASE
+err_misc.bas:9:5: error: CASE after CASE ELSE
+err_misc.bas:11:13: error: OPTION BASE must be 0 or 1
+err_misc.bas:12:1: error: unexpected 'THEN'
+err_misc.bas:13:5: error: expected expression, found end of line
+err_misc.bas:14:11: error: expected ')', found end of line
+err_misc.bas:15:4: error: expected '=' after 'X$', found integer 5
+err_misc.bas:17:5: error: SUB definitions cannot be nested
+err_misc.bas:21:6: error: DO and LOOP cannot both have a condition
+err_misc.bas:22:8: error: RETURN with a label is not supported; use RETURN followed by GOTO
+err_misc.bas:23:5: error: expected label or line number, found end of line
+err_misc.bas:24:1: error: CASE without SELECT CASE
+exit: 1

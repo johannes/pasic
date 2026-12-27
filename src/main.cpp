@@ -1,50 +1,105 @@
-#include <iostream>
+// Standalone PASIC front-end tool (DESIGN.md section 21.3).
+//
+//   pasic [--tokens | --ast] file.bas
+//
+// --ast (default) prints the syntax tree; --tokens prints the token stream.
+// Diagnostics go to stderr as "file:line:col: error: message"; exit code 1.
+
+#include <format>
 #include <fstream>
+#include <iostream>
+#include <iterator>
 #include <string>
-#include "parser/parser.hpp"
-#include "parser/builtin_statements.cpp"
-#include "parser/statement_type.hpp"
+#include <string_view>
+
 #include "ast/ast.hpp"
+#include "lexer/lexer.hpp"
+#include "parser/parser.hpp"
+#include "parser/statement_registry.hpp"
+
+namespace {
+
+void dump_tokens(const std::vector<pasic::lexer::Token>& tokens) {
+    using pasic::lexer::TokenKind;
+    for (const auto& t : tokens) {
+        std::string line = std::format("{}:{}{} {}", t.loc.line, t.loc.column, t.line_start ? "^" : "",
+                                       pasic::lexer::token_kind_name(t.kind));
+        switch (t.kind) {
+            case TokenKind::Identifier:
+                line += std::format(" {}{}", t.text, pasic::lexer::suffix_text(t.suffix));
+                break;
+            case TokenKind::Integer:
+                line += std::format(" {} = {}", t.text, t.int_value);
+                break;
+            case TokenKind::Float:
+                line += std::format(" {} = {}", t.text, t.float_value);
+                break;
+            case TokenKind::String:
+            case TokenKind::Comment:
+            case TokenKind::DataText:
+                line += std::format(" \"{}\"", t.body);
+                break;
+            default:
+                break;
+        }
+        std::cout << line << '\n';
+    }
+}
+
+int usage() {
+    std::cerr << "usage: pasic [--tokens | --ast] file.bas\n";
+    return 2;
+}
+
+}  // namespace
 
 int main(int argc, char* argv[]) {
-    pasic::parser::register_builtin_statements();
-    pasic::parser::Parser parser;
-
-    std::string buffer;
-    if (argc > 1) {
-        std::ifstream file(argv[1]);
-        if (!file) {
-            std::cerr << "Error: Could not open file: " << argv[1] << std::endl;
-            return 1;
+    std::string_view mode = "--ast";
+    std::string_view path;
+    for (int i = 1; i < argc; ++i) {
+        std::string_view arg = argv[i];
+        if (arg == "--tokens" || arg == "--ast") {
+            mode = arg;
+        } else if (arg.starts_with("--")) {
+            return usage();
+        } else if (path.empty()) {
+            path = arg;
+        } else {
+            return usage();
         }
-        buffer.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
-    } else {
-        std::cerr << "Please provide a .bas file as an argument for full-program parsing.\n";
+    }
+    if (path.empty()) return usage();
+
+    std::ifstream file{std::string(path), std::ios::binary};
+    if (!file) {
+        std::cerr << std::format("{}: error: cannot open file\n", path);
         return 1;
     }
+    // The source buffer must outlive tokens and AST, which reference it.
+    std::string source{std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
 
-    // Pass buffer as string_view to parser; parser splits lines internally, zero-copy.
-    std::string_view buf_view(buffer);
-    auto stmts = parser.parse_program(buf_view);
-
-    // Recursively print statement tree, showing blocks.
-    std::function<void(const pasic::ast::Statement*, int)> print_tree;
-    print_tree = [&](const pasic::ast::Statement* stmt, int depth) {
-        for (int d = 0; d < depth; ++d) std::cout << "  ";
-        bool is_block = false;
-        for (const auto& type : pasic::parser::StatementRegistry::instance().types()) {
-            type.debug_print(stmt);
-        }
-        // Recursively print block statements, if any
-        if (auto* for_s = dynamic_cast<const pasic::ast::ForStatement*>(stmt)) {
-            for (const auto& s : for_s->body) {
-                print_tree(s.get(), depth + 1);
-            }
-        }
-    };
-    for (const auto& stmt : stmts) {
-        print_tree(stmt.get(), 0);
+    auto tokens = pasic::lexer::Lexer(source).tokenize();
+    if (!tokens) {
+        std::cerr << pasic::format_diagnostic(path, tokens.error()) << '\n';
+        return 1;
+    }
+    if (mode == "--tokens") {
+        dump_tokens(*tokens);
+        return 0;
     }
 
+    pasic::parser::StatementRegistry registry;
+    pasic::parser::register_core_statements(registry);
+    pasic::parser::Parser parser(std::move(*tokens), registry);
+    auto program = parser.parse_program();
+    if (!program) {
+        for (const auto& d : program.error()) {
+            std::cerr << pasic::format_diagnostic(path, d) << '\n';
+        }
+        return 1;
+    }
+    pasic::ast::Printer printer;
+    program->print(printer);
+    std::cout << printer.str();
     return 0;
 }

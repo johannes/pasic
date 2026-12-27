@@ -86,13 +86,19 @@ The IR represents operations and control flow in a form suitable for compilation
 
 ### 3.2 Statement registry
 
-Every BASIC statement — core (`PRINT`, `GOTO`, labels, `REM`, …) and any extension — is described and activated through a registry of `StatementType` entries. A `StatementType` combines:
+Every keyword statement — core (`PRINT`, `GOTO`, `IF`, …) and any extension — is described and activated through a registry of `StatementType` entries. Only assignment, implicit `SUB` calls, labels, comments, and PHP call statements are recognized without a keyword. A `StatementType` combines:
 
-- Parser logic (recognizes the statement in source)
-- AST node construction
-- Debug print logic (for CLI and testing)
-- Semantic-analysis hook
-- Lowering hook from AST to IR
+- The keyword that starts the statement
+- Parser logic, which builds the AST node (it receives the parser, with its token, expression, and block-parsing API)
+- Further words the statement reserves (for example `THEN`, `TO`, `STEP`); the union over all registered types, plus the operator words, is the reserved-word set
+- Semantic-analysis hook (to be added with semantic analysis)
+- Lowering hook from AST to IR (to be added with the IR)
+
+AST nodes print themselves for the CLI dump and the golden tests, so a module adding a statement also adds its node type.
+
+Block statements use a shared block parser: a statement parses its body until one of its terminators (for example `NEXT`, or `ELSEIF`/`ELSE`/`END IF`) starts a statement. Terminators that appear outside their block are registered as statement types that report "X without Y". When a block runs into the terminator of an enclosing block, the parser reports the unclosed inner block and unwinds to the enclosing one without losing its place.
+
+The parser reports errors through `std::expected`. After an error it skips to the next line and continues, so one run reports all independent errors.
 
 Statement types lower to IR, never directly to Zend opcodes, so each statement works on every backend that supports the IR operations it uses.
 
@@ -179,6 +185,16 @@ START:
 ```
 
 Keywords, variable names, function names, and labels are case-insensitive in PASIC.
+
+Lexical rules:
+
+- Names start with a letter, followed by letters, digits, `.`, and `_`, plus an optional type suffix. `_` is a PASIC addition (QuickBASIC does not allow it), needed for PHP names such as `\PHP_INT_MAX`.
+- Statements are separated by newlines or `:`.
+- A `_` at the end of a line continues the statement on the next line.
+- `REM` and `'` start comments that run to the end of the line.
+- `?` is shorthand for `PRINT`.
+- An alphanumeric label is a name followed by `:` at the start of a line. A line number at the start of a line is also a label.
+- String literals cannot span lines and have no escape sequences, as in QuickBASIC; use `CHR$(34)` for a quote.
 
 PHP names follow PHP's normal resolution rules. PHP function calls must be fully qualified.
 
@@ -939,13 +955,25 @@ The code base is modern C++23. It relies on:
 
 ### 21.2 Code organization
 
-Everything lives under the `pasic` namespace. The PHP-independent front end (lexer, parser, AST, expressions, semantic analysis, IR) and the runtime library are kept apart from the backends and the extension code. The current tree uses `pasic::parser` (`src/parser/`) and `pasic::ast` (`src/ast/`); Zend-specific code goes in its own namespace and directory so that the front end can be built without PHP headers.
+Everything lives under the `pasic` namespace. The PHP-independent front end (lexer, parser, AST, expressions, semantic analysis, IR) and the runtime library are kept apart from the backends and the extension code. Current layout:
+
+| Directory | Namespace | Contents |
+|---|---|---|
+| `src/common/` | `pasic` | Source locations, diagnostics, `Result` and `PASIC_TRY` |
+| `src/lexer/` | `pasic::lexer` | Tokens and lexer |
+| `src/ast/` | `pasic::ast` | AST nodes and the AST printer |
+| `src/parser/` | `pasic::parser` | Parser core, statement registry, core statements |
+| `tests/` | — | Golden tests (`lexer/`, `parser/`) and unit tests (`unit/`) |
+
+The front end builds as the static library `pasic_frontend`. Zend-specific code goes in its own namespace and directory, so that the front end can be built without PHP headers.
 
 ### 21.3 Build and development
 
 - All development and builds run in a C++23/Clang container (see `Dockerfile`), with build and test commands invoked from the host through a single volume mount (`build.sh`).
 - CMake with Ninja is the build toolchain, for reproducible builds.
-- A standalone CLI tool (`src/main.cpp`) parses `.bas` files, dumps the AST, and, once the IR interpreter exists, runs programs against the test host. This tests the front end and runtime library without PHP.
+- `make image` builds the container; `make build` (or `make test`) builds and runs all tests in it, as the calling user.
+- A standalone CLI tool (`src/main.cpp`): `pasic --tokens file.bas` dumps tokens, `pasic --ast file.bas` dumps the AST, and once the IR interpreter exists it will run programs against the test host. This tests the front end and runtime library without PHP.
+- Golden tests: each `tests/<suite>/<name>.bas` has a `<name>.expected` file holding the tool's output and exit code. After an intended change, run `make update-golden` and review the diff before committing.
 
 ## 22. Original implementation and migration
 

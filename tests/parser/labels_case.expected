@@ -1,0 +1,13 @@
+REM "Keywords and names are case-insensitive"
+LABEL start
+PRINT "lower"
+LABEL Start
+IF x [single-line]
+  GOTO START
+END IF
+FOR i = 1 TO 2
+NEXT
+LABEL 10
+REM "line number label with comment"
+LABEL 20
+exit: 0

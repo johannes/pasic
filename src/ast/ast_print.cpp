@@ -1,0 +1,389 @@
+// Text dump of the AST, used by `pasic --ast` and the golden tests.
+
+#include <format>
+
+#include "ast/ast.hpp"
+
+namespace pasic::ast {
+
+namespace {
+
+std::string expr_str(const Expression* e) {
+    std::string out;
+    if (e) e->print(out);
+    return out;
+}
+
+std::string join_exprs(const ExprList& list, std::string_view sep) {
+    std::string out;
+    for (std::size_t i = 0; i < list.size(); ++i) {
+        if (i) out += sep;
+        list[i]->print(out);
+    }
+    return out;
+}
+
+std::string name_str(std::string_view name, Suffix suffix) {
+    return std::string(name) + std::string(lexer::suffix_text(suffix));
+}
+
+void print_call_like(std::string& out, std::string_view head, bool has_parens, const ExprList& args) {
+    if (!has_parens) {
+        out += head;
+        return;
+    }
+    out += '(';
+    out += head;
+    if (args.empty()) out += " ()";
+    for (const auto& a : args) {
+        out += ' ';
+        a->print(out);
+    }
+    out += ')';
+}
+
+std::string params_str(const std::vector<Param>& params) {
+    std::string out = "(";
+    for (std::size_t i = 0; i < params.size(); ++i) {
+        if (i) out += ", ";
+        out += name_str(params[i].name, params[i].suffix);
+        if (params[i].is_array) out += "()";
+    }
+    return out + ")";
+}
+
+std::string var_refs_str(const std::vector<VarRef>& vars) {
+    std::string out;
+    for (std::size_t i = 0; i < vars.size(); ++i) {
+        if (i) out += ", ";
+        out += name_str(vars[i].name, vars[i].suffix);
+        if (vars[i].is_array) out += "()";
+    }
+    return out;
+}
+
+}  // namespace
+
+std::string_view binary_op_text(BinaryOp op) {
+    switch (op) {
+        case BinaryOp::Pow: return "^";
+        case BinaryOp::Mul: return "*";
+        case BinaryOp::Div: return "/";
+        case BinaryOp::IntDiv: return "\\";
+        case BinaryOp::Mod: return "MOD";
+        case BinaryOp::Add: return "+";
+        case BinaryOp::Sub: return "-";
+        case BinaryOp::Eq: return "=";
+        case BinaryOp::Ne: return "<>";
+        case BinaryOp::Lt: return "<";
+        case BinaryOp::Le: return "<=";
+        case BinaryOp::Gt: return ">";
+        case BinaryOp::Ge: return ">=";
+        case BinaryOp::And: return "AND";
+        case BinaryOp::Or: return "OR";
+        case BinaryOp::Xor: return "XOR";
+        case BinaryOp::Eqv: return "EQV";
+        case BinaryOp::Imp: return "IMP";
+    }
+    return "?";
+}
+
+// ---------------------------------------------------------------- expressions
+
+void NumberLiteral::print(std::string& out) const { out += text; }
+
+void StringLiteral::print(std::string& out) const {
+    out += '"';
+    out += value;
+    out += '"';
+}
+
+void NameExpr::print(std::string& out) const {
+    print_call_like(out, name_str(name, suffix), has_parens, args);
+}
+
+void PhpNameExpr::print(std::string& out) const {
+    print_call_like(out, "\\" + name_str(name, suffix), has_parens, args);
+}
+
+void ParenExpr::print(std::string& out) const {
+    out += "(paren ";
+    inner->print(out);
+    out += ')';
+}
+
+void UnaryExpr::print(std::string& out) const {
+    switch (op) {
+        case UnaryOp::Negate: out += "(neg "; break;
+        case UnaryOp::Plus: out += "(pos "; break;
+        case UnaryOp::Not: out += "(NOT "; break;
+    }
+    operand->print(out);
+    out += ')';
+}
+
+void BinaryExpr::print(std::string& out) const {
+    out += '(';
+    out += binary_op_text(op);
+    out += ' ';
+    left->print(out);
+    out += ' ';
+    right->print(out);
+    out += ')';
+}
+
+// ----------------------------------------------------------------- printer
+
+void Printer::line(std::string_view text) {
+    out_.append(static_cast<std::size_t>(depth_) * 2, ' ');
+    out_ += text;
+    out_ += '\n';
+}
+
+void Printer::block(const StmtList& body) {
+    ++depth_;
+    for (const auto& s : body) s->print(*this);
+    --depth_;
+}
+
+// ----------------------------------------------------------------- statements
+
+void LabelStmt::print(Printer& p) const { p.line(std::format("LABEL {}", name)); }
+
+void RemStmt::print(Printer& p) const { p.line(std::format("REM \"{}\"", text)); }
+
+void AssignStmt::print(Printer& p) const {
+    p.line(std::format("LET {} {}", expr_str(target.get()), expr_str(value.get())));
+}
+
+void CallStmt::print(Printer& p) const {
+    std::string line = std::format("CALL {}", name);
+    if (!args.empty()) line += " " + join_exprs(args, " ");
+    p.line(line);
+}
+
+void PhpCallStmt::print(Printer& p) const { p.line("PHPCALL " + expr_str(call.get())); }
+
+void PrintStmt::print(Printer& p) const {
+    std::string line = "PRINT";
+    if (using_format) line += " USING " + expr_str(using_format.get()) + " ;";
+    for (const auto& item : items) {
+        switch (item.kind) {
+            case PrintItem::Kind::Expr: line += " " + expr_str(item.expr.get()); break;
+            case PrintItem::Kind::Semicolon: line += " ;"; break;
+            case PrintItem::Kind::Comma: line += " ,"; break;
+        }
+    }
+    p.line(line);
+}
+
+void WriteStmt::print(Printer& p) const {
+    p.line(values.empty() ? "WRITE" : "WRITE " + join_exprs(values, ", "));
+}
+
+void InputStmt::print(Printer& p) const {
+    std::string line = line_input ? "LINE INPUT" : "INPUT";
+    if (keep_cursor) line += " [keep-cursor]";
+    if (prompt) {
+        line += std::format(" PROMPT \"{}\"", *prompt);
+        if (!line_input) line += question_mark ? " [?]" : " [no-?]";
+    }
+    line += " " + join_exprs(targets, ", ");
+    p.line(line);
+}
+
+void EndStmt::print(Printer& p) const {
+    switch (kind) {
+        case Kind::End: p.line("END"); break;
+        case Kind::Stop: p.line("STOP"); break;
+        case Kind::System: p.line("SYSTEM"); break;
+    }
+}
+
+void IfStmt::print(Printer& p) const {
+    for (std::size_t i = 0; i < branches.size(); ++i) {
+        std::string head = i == 0 ? "IF " : "ELSEIF ";
+        head += expr_str(branches[i].condition.get());
+        if (i == 0 && single_line) head += " [single-line]";
+        p.line(head);
+        p.block(branches[i].body);
+    }
+    if (else_body) {
+        p.line("ELSE");
+        p.block(*else_body);
+    }
+    p.line("END IF");
+}
+
+void SelectStmt::print(Printer& p) const {
+    p.line("SELECT CASE " + expr_str(selector.get()));
+    for (const auto& c : cases) {
+        std::string head = "CASE";
+        if (c.is_else) {
+            head += " ELSE";
+        } else {
+            for (std::size_t i = 0; i < c.tests.size(); ++i) {
+                const auto& t = c.tests[i];
+                head += i ? ", " : " ";
+                switch (t.kind) {
+                    case CaseTest::Kind::Value: head += expr_str(t.first.get()); break;
+                    case CaseTest::Kind::Range:
+                        head += expr_str(t.first.get()) + " TO " + expr_str(t.last.get());
+                        break;
+                    case CaseTest::Kind::Is:
+                        head += std::format("IS {} {}", binary_op_text(t.relation), expr_str(t.first.get()));
+                        break;
+                }
+            }
+        }
+        p.line(head);
+        p.block(c.body);
+    }
+    p.line("END SELECT");
+}
+
+void ForStmt::print(Printer& p) const {
+    std::string head = std::format("FOR {} = {} TO {}", expr_str(counter.get()),
+                                   expr_str(start.get()), expr_str(end.get()));
+    if (step) head += " STEP " + expr_str(step.get());
+    p.line(head);
+    p.block(body);
+    p.line("NEXT");
+}
+
+void WhileStmt::print(Printer& p) const {
+    p.line("WHILE " + expr_str(condition.get()));
+    p.block(body);
+    p.line("WEND");
+}
+
+void DoStmt::print(Printer& p) const {
+    std::string cond = expr_str(condition.get());
+    p.line(test == Test::PreWhile ? "DO WHILE " + cond : test == Test::PreUntil ? "DO UNTIL " + cond : "DO");
+    p.block(body);
+    p.line(test == Test::PostWhile ? "LOOP WHILE " + cond : test == Test::PostUntil ? "LOOP UNTIL " + cond : "LOOP");
+}
+
+void ExitStmt::print(Printer& p) const {
+    switch (kind) {
+        case Kind::For: p.line("EXIT FOR"); break;
+        case Kind::Do: p.line("EXIT DO"); break;
+        case Kind::Sub: p.line("EXIT SUB"); break;
+        case Kind::Function: p.line("EXIT FUNCTION"); break;
+    }
+}
+
+void GotoStmt::print(Printer& p) const {
+    p.line(std::format("{} {}", gosub ? "GOSUB" : "GOTO", target.name));
+}
+
+void ReturnStmt::print(Printer& p) const { p.line("RETURN"); }
+
+void OnGotoStmt::print(Printer& p) const {
+    std::string line = std::format("ON {} {}", expr_str(selector.get()), gosub ? "GOSUB" : "GOTO");
+    for (std::size_t i = 0; i < targets.size(); ++i) {
+        line += i ? ", " : " ";
+        line += targets[i].name;
+    }
+    p.line(line);
+}
+
+void DataStmt::print(Printer& p) const {
+    std::string line = "DATA";
+    for (std::size_t i = 0; i < items.size(); ++i) {
+        line += i ? ", " : " ";
+        line += items[i].quoted ? std::format("\"{}\"", items[i].text) : std::format("[{}]", items[i].text);
+    }
+    p.line(line);
+}
+
+void ReadStmt::print(Printer& p) const { p.line("READ " + join_exprs(targets, ", ")); }
+
+void RestoreStmt::print(Printer& p) const {
+    p.line(target ? std::format("RESTORE {}", target->name) : std::string("RESTORE"));
+}
+
+void ConstStmt::print(Printer& p) const {
+    std::string line = "CONST";
+    for (std::size_t i = 0; i < defs.size(); ++i) {
+        line += i ? ", " : " ";
+        line += name_str(defs[i].name, defs[i].suffix) + " = " + expr_str(defs[i].value.get());
+    }
+    p.line(line);
+}
+
+void DimStmt::print(Printer& p) const {
+    std::string line = shared ? "DIM SHARED" : "DIM";
+    for (std::size_t i = 0; i < vars.size(); ++i) {
+        const auto& v = vars[i];
+        line += i ? ", " : " ";
+        line += name_str(v.name, v.suffix);
+        if (!v.is_array) continue;
+        line += '(';
+        for (std::size_t b = 0; b < v.bounds.size(); ++b) {
+            if (b) line += ", ";
+            if (v.bounds[b].lower) line += expr_str(v.bounds[b].lower.get()) + " TO ";
+            line += expr_str(v.bounds[b].upper.get());
+        }
+        line += ')';
+    }
+    p.line(line);
+}
+
+void ScopeStmt::print(Printer& p) const {
+    p.line(std::format("{} {}", kind == Kind::Shared ? "SHARED" : "STATIC", var_refs_str(vars)));
+}
+
+void OptionBaseStmt::print(Printer& p) const { p.line(std::format("OPTION BASE {}", base)); }
+
+void DefTypeStmt::print(Printer& p) const {
+    std::string line = to_upper(keyword);
+    for (std::size_t i = 0; i < ranges.size(); ++i) {
+        line += i ? ", " : " ";
+        line += ranges[i].first;
+        if (ranges[i].second != ranges[i].first) {
+            line += '-';
+            line += ranges[i].second;
+        }
+    }
+    p.line(line);
+}
+
+void DeclareStmt::print(Printer& p) const {
+    p.line(std::format("DECLARE {} {}{}", is_function ? "FUNCTION" : "SUB",
+                       name_str(name, suffix), params_str(params)));
+}
+
+void ProcedureStmt::print(Printer& p) const {
+    std::string_view kind = is_function ? "FUNCTION" : "SUB";
+    p.line(std::format("{} {}{}{}", kind, name_str(name, suffix), params_str(params),
+                       is_static ? " STATIC" : ""));
+    p.block(body);
+    p.line(std::format("END {}", kind));
+}
+
+void SwapStmt::print(Printer& p) const {
+    p.line(std::format("SWAP {}, {}", expr_str(first.get()), expr_str(second.get())));
+}
+
+void OnErrorStmt::print(Printer& p) const {
+    p.line(handler ? std::format("ON ERROR GOTO {}", handler->name) : std::string("ON ERROR GOTO 0"));
+}
+
+void ResumeStmt::print(Printer& p) const {
+    switch (kind) {
+        case Kind::Retry: p.line("RESUME"); break;
+        case Kind::Next: p.line("RESUME NEXT"); break;
+        case Kind::Label: p.line(std::format("RESUME {}", target->name)); break;
+    }
+}
+
+void ErrorStmt::print(Printer& p) const { p.line("ERROR " + expr_str(code.get())); }
+
+void RandomizeStmt::print(Printer& p) const {
+    p.line(seed ? "RANDOMIZE " + expr_str(seed.get()) : std::string("RANDOMIZE"));
+}
+
+void LoadStmt::print(Printer& p) const { p.line(std::format("LOAD \"{}\"", path)); }
+
+}  // namespace pasic::ast

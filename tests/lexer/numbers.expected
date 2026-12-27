@@ -1,0 +1,26 @@
+1:1^ integer 12 = 12
+1:4 number 1.5 = 1.5
+1:8 number .5 = 0.5
+1:11 number 1. = 1
+1:14 number 1E3 = 1000
+1:18 number 2D-4 = 2e-04
+1:23 number 1.5E+10 = 1.5e+10
+1:31 number 7e-1 = 0.7
+1:35 end of line
+2:1^ integer &H1F = 31
+2:6 integer &hff = 255
+2:11 integer &O17 = 15
+2:16 integer &17 = 15
+2:20 integer &HFFFFFFFFFFFFFFFF = -1
+2:38 end of line
+3:1^ integer 10% = 10
+3:5 integer 10& = 10
+3:9 number 2.5# = 2.5
+3:14 integer 3! = 3
+3:17 integer &H10% = 16
+3:22 end of line
+4:1^ integer 9223372036854775807 = 9223372036854775807
+4:21 number 9223372036854775808 = 9223372036854775808
+4:40 end of line
+5:1^ end of file
+exit: 0

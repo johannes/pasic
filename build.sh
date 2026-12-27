@@ -1,18 +1,21 @@
 #!/usr/bin/env bash
-set -e
+# Configure, build, and test PASIC. Runs inside the pasic-dev container
+# (see Makefile) or on any host with a C++23 compiler, CMake, and Ninja.
+#
+#   ./build.sh                  build and run tests
+#   ./build.sh --update-golden  regenerate tests/**/*.expected (review the diff!)
+set -euo pipefail
+cd "$(dirname "$0")"
 
-echo "=== PASIC: CMake/Ninja build helper ==="
-mkdir -p build
+GENERATOR="Unix Makefiles"
+command -v ninja >/dev/null 2>&1 && GENERATOR="Ninja"
+CXX="${CXX:-$(command -v clang++ || command -v c++)}"
 
-if command -v ninja >/dev/null 2>&1; then
-    GENERATOR="Ninja"
-    echo "(Using Ninja)"
-else
-    GENERATOR="Unix Makefiles"
-    echo "(Using Make)"
-fi
-
-cmake -B build -G "$GENERATOR" -DCMAKE_CXX_COMPILER=clang++
+cmake -S . -B build -G "$GENERATOR" -DCMAKE_CXX_COMPILER="$CXX"
 cmake --build build
 
-echo "=== Build Done ==="
+if [[ "${1:-}" == "--update-golden" ]]; then
+    PASIC_UPDATE_GOLDEN=1 ctest --test-dir build --output-on-failure
+else
+    ctest --test-dir build --output-on-failure
+fi

@@ -1,0 +1,5 @@
+err_unclosed.bas:2:5: error: FOR without NEXT
+err_unclosed.bas:5:1: error: WHILE without WEND
+err_unclosed.bas:8:1: error: SELECT CASE without END SELECT
+err_unclosed.bas:10:9: error: IF without END IF
+exit: 1

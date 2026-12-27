@@ -1,0 +1,9 @@
+NEXT
+WEND
+LOOP
+END IF
+END SELECT
+ELSE
+CASE 1
+EXIT
+PRINT "still parsed"

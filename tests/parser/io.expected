@@ -1,0 +1,23 @@
+PRINT
+PRINT "Hello, world!"
+PRINT "Total: " ; TOTAL#
+PRINT A , B , C
+PRINT A ; B ;
+PRINT "no newline" ,
+PRINT (TAB 10) ; "x" ; (SPC 3) ; "y"
+PRINT USING "##.##" ; X# ; Y#
+PRINT USING F$ ; A$
+PRINT "shorthand"
+REM "QuickBASIC allows omitting the ; between PRINT items"
+PRINT "a" B$ 1
+WRITE
+WRITE 1, "two", 3.5
+INPUT X
+INPUT PROMPT "Name" [?] N$
+INPUT PROMPT "Age" [no-?] A%
+INPUT [keep-cursor] PROMPT "Keep cursor" [?] K$
+INPUT A, B$, (C 1)
+LINE INPUT L$
+LINE INPUT PROMPT "Line: " L$
+LINE INPUT [keep-cursor] PROMPT "Keep: " L$
+exit: 0

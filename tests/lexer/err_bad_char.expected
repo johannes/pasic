@@ -1,0 +1,2 @@
+err_bad_char.bas:2:7: error: unexpected character '~'
+exit: 1

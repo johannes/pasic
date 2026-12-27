@@ -1,0 +1,24 @@
+REM "Precedence follows QuickBASIC (DESIGN.md 5.1)"
+LET X (neg (^ 2 2))
+LET X (^ (^ 2 3) 2)
+LET X (^ 2 (neg 1))
+LET X (- (+ A (* B C)) (/ D E))
+LET X (MOD (\ A B) C)
+LET X (+ (MOD A B) C)
+LET X (= A B)
+LET X (= (< 1 2) (neg 1))
+LET X (IMP (EQV (XOR (OR (AND (NOT (= A B)) C) D) E) F) G)
+LET X (NOT (NOT A))
+LET X (* (neg A) B)
+LET X (* (paren (+ A B)) C)
+LET X (+ (+ (A 1 2) (F# ())) (LEFT$ S$ 3))
+LET S$ (+ (+ "a" B$) "c")
+LET X (+ (+ (+ &H1F &O17) 1.5E3) 10#)
+REM "\ is integer division in operator position, PHP name in operand position"
+LET X% (\ A B)
+LET X% (\ (\STRLEN% B$) 2)
+LET X% (\ A (STRLEN% B$))
+LET R# (\SQRT# 144)
+LET R (\Foo\bar% 1)
+CONST M = \PHP_INT_MAX
+exit: 0

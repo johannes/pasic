@@ -1,0 +1,25 @@
+FOR i = 1 TO 3
+NEXT j
+SELECT CASE x
+    PRINT "before first case"
+    CASE 1
+END SELECT
+SELECT CASE x
+    CASE ELSE
+    CASE 1
+END SELECT
+OPTION BASE 2
+THEN = 1
+X = 
+X = (1 + 2
+X$ 5
+SUB Outer
+    SUB Inner
+    END SUB
+END SUB
+DO WHILE 1
+LOOP UNTIL 0
+RETURN Lbl
+GOTO
+CASE IS
+PRINT "recovered"

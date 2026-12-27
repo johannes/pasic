@@ -1,0 +1,2 @@
+err_unterminated_string.bas:1:7: error: unterminated string literal
+exit: 1

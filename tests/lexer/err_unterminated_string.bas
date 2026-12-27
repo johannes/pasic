@@ -1,0 +1,2 @@
+PRINT "abc
+PRINT 1
