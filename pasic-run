@@ -6,6 +6,7 @@
 #
 #   ./pasic-run [php options] program.bas [arguments]
 #   ./pasic-run -d pasic.audio=out.wav -d pasic.lpt1=printer.txt money.bas
+#   ./pasic-run -m                  (the PHP extensions that are enabled)
 #
 # On a terminal the console capability renders with ANSI and reads the
 # keyboard. Sound goes to the host's PipeWire/PulseAudio server when its
@@ -22,7 +23,9 @@ if [ ! -f "$ext" ]; then
     exit 1
 fi
 
-set -- php -n -d extension=/pasic/build/src/pasic.so "$@"
+# The container's php.ini and conf.d apply (the common extensions and
+# opcache, see the Dockerfile); pass -n for PHP without them.
+set -- php -d extension=/pasic/build/src/pasic.so "$@"
 tty=-i
 if [ -t 0 ] && [ -t 1 ]; then tty=-it; fi
 audio=""
