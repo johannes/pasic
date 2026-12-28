@@ -6,6 +6,9 @@
 ' to collide with PHP's own functions. A FUNCTION's suffix is its PHP
 ' return type.
 '
+' PRINT writes a PHP object through its __toString method, as echo does:
+' a ReflectionType prints as the type's name.
+'
 ' A TYPE is a PHP class as well, pasic\<name>, and a record variable is an
 ' object of it: the last part reflects on one.
 '
@@ -78,7 +81,7 @@ SUB Describe (fn@)
         first% = 0
     NEXT
     PRINT ")";
-    IF METHOD%(fn@, "hasReturnType") THEN PRINT ": "; \STRVAL$(METHOD@(fn@, "getReturnType"));
+    IF METHOD%(fn@, "hasReturnType") THEN PRINT ": "; METHOD@(fn@, "getReturnType");
     PRINT " in "; \BASENAME$(METHOD$(fn@, "getFileName"));
     PRINT " lines"; METHOD%(fn@, "getStartLine"); "to"; METHOD%(fn@, "getEndLine")
 END SUB
@@ -92,7 +95,7 @@ SUB DescribeRecord (obj@)
     PRINT ", extends "; METHOD$(METHOD@(cls@, "getParentClass"), "getName");
     PRINT ", TYPE in "; \BASENAME$(METHOD$(cls@, "getFileName")); " line"; METHOD%(cls@, "getStartLine")
     FOREACH prop@ IN METHOD@(cls@, "getProperties")
-        PRINT "  "; \STRVAL$(METHOD@(prop@, "getType")); " $"; METHOD$(prop@, "getName");
+        PRINT "  "; METHOD@(prop@, "getType"); " $"; METHOD$(prop@, "getName");
         IF METHOD%(prop@, "isReadOnly") THEN PRINT " (readonly)";
         IF METHOD%(prop@, "hasHooks") THEN PRINT " (set hook)";
         PRINT " = "; \JSON_ENCODE$(METHOD@(prop@, "getValue", obj@))

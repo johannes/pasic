@@ -4,14 +4,9 @@ Status: implemented (Zend backend). User documentation: docs/extensions/arrays.m
 
 ## Motivation
 
-PHP data is mostly arrays: decoded JSON, database rows, configuration, `$_GET`-style maps, results of `explode()` and `preg_match()`. PASIC could hold them in `@` values and walk them with `FOREACH`, but it could not:
+PHP data is mostly arrays: decoded JSON, database rows, configuration, `$_GET`-style maps, results of `explode()` and `preg_match()`. A program reads one element by key (`row["city"]`), changes elements, appends to lists, removes keys, tests whether a key exists, and builds arrays to pass to PHP: `PDOStatement::execute([$a, $b])`, `json_encode()`, `http_build_query()`.
 
-- read one element by key: `row["city"]` needed a loop over all columns;
-- change an element, append to a list, or remove a key;
-- build an array to pass to PHP: `PDOStatement::execute([$a, $b])`, `json_encode()`, `http_build_query()` needed PHP helper functions;
-- test whether a key exists without a `\ARRAY_KEY_EXISTS%` call.
-
-This design adds a small set of intrinsics with QuickBASIC's usual shape: a typed function to read, a statement form to write, like `MID$` and `MID$(…) =`. They compile to PHP's own array opcodes, so they are as fast as PHP code and work on `ArrayAccess` objects too.
+PASIC has a small set of intrinsics for this, with QuickBASIC's usual shape: a typed function to read, a statement form to write, like `MID$` and `MID$(…) =`. They compile to PHP's own array opcodes, so they are as fast as PHP code and work on `ArrayAccess` objects too.
 
 ## Summary
 
@@ -80,7 +75,7 @@ empty@ = ARRAY@()
 ```
 
 - `ARRAY@(v1, …)` is a list with keys 0, 1, …; `MAP@(k1, v1, …)` takes key/value pairs (an odd number of arguments is a compile error). Values and keys follow the rules above. Both compile to `INIT_ARRAY` / `ADD_ARRAY_ELEMENT`; with constant arguments, the array is a compile-time literal, as PHP makes for `[1, 2, 3]`.
-- QuickBASIC's true is -1, and PHP's `json_encode()` writes -1 for it. Booleans are not a PASIC type: a PHP `true` comes from `\BOOLVAL@(-1)` (a `CONST` cannot hold it, because constants are not opaque). This is a known gap, deferred (see Decisions).
+- QuickBASIC's true is -1, and PHP's `json_encode()` writes -1 for it. Booleans are not a PASIC type: a PHP `true` comes from `\BOOLVAL@(-1)` (a `CONST` cannot hold it, because constants are not opaque). See Rules.
 
 ## BASIC arrays and PHP arrays: TOARRAY@, FROMARRAY
 
@@ -154,10 +149,8 @@ Error 73 for all of them, like the other PHP operations; `TOARRAY@`/`FROMARRAY` 
 - `examples/addressbook.bas` reads a `FETCH_ASSOC` row with `ITEM` and passes `ARRAY@(…)` to `execute()`.
 - Run with the JIT off, tracing and function JIT, and the full opcache optimizer: same output. Valgrind: no errors or leaks, also for exceptions thrown by `ArrayAccess` methods in the middle of a chain.
 
-## Decisions
-
-The open questions of the design, as decided:
+## Rules
 
 1. Missing keys give `null`/empty (no strict mode, no `DEFAULT` clause), like the superglobal helpers. `HASITEM%` tells missing from empty.
 2. Appending is the statement `APPEND a@ [, key …], value`, not `ITEM(a@,) = v`.
-3. Booleans for PHP are deferred: `@` conversions of -1/0 stay integers, `\BOOLVAL@(-1)` gives `true`. To be decided together with named arguments for `METHOD`.
+3. PASIC has no Boolean type: `@` conversions of -1/0 are integers, and `\BOOLVAL@(-1)` gives `true`.

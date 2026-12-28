@@ -26,7 +26,7 @@ FOREACH word$ IN \EXPLODE@(" ", "the quick brown fox")
     PRINT UCASE$(word$)
 NEXT
 
-scores@ = \JSON_DECODE@("{""ann"": 12, ""bob"": 7}", -1)
+scores@ = MAP@("ann", 12, "bob", 7)
 FOREACH name$, points% IN scores@
     PRINT name$; points%
 NEXT
@@ -53,6 +53,8 @@ NEXT
   ```
 
 - For an array of records, the value variable is a record of the same `TYPE`.
+
+To read one element, a loop is not needed: `ITEM$(row@, "city")` reads it by its key, and `HASITEM%` tests for it ([PHP arrays](arrays.md)). `FOREACH` is for visiting every element.
 
 ## Rules
 

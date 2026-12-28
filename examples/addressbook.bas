@@ -62,15 +62,14 @@ PRINT
 oldest@ = METHOD@(METHOD@(db@, "query", "SELECT name, age FROM people ORDER BY age DESC LIMIT 1"), "fetch")
 PRINT "Oldest: "; ITEM$(oldest@, "name"); ","; ITEM%(oldest@, "age")
 
-' Columns bound to @ variables: PDO writes them on every fetch
+' Columns bound to @ variables: PDO writes them on every fetch. PRINT
+' writes PHP values as PHP's echo does, without BASIC's blanks
 PRINT
 q@ = METHOD@(db@, "query", "SELECT name, age FROM people WHERE city = 'Berlin' ORDER BY age DESC")
 METHOD q@, "bindColumn", 1, who@
 METHOD q@, "bindColumn", 2, years@
 DO WHILE METHOD%(q@, "fetch", BOUND)
-    who$ = who@
-    years = years@
-    PRINT who$; " is"; years; "years old"
+    PRINT who@; " is "; years@; " years old"
 LOOP
 
 ' Updates report the rows they changed
@@ -102,10 +101,7 @@ SUB AddPerson (db@, name$, city$, age%)
     IF \IS_NULL%(insert@) THEN
         insert@ = METHOD@(db@, "prepare", "INSERT INTO people (name, city, age) VALUES (?, ?, ?)")
     END IF
-    METHOD insert@, "bindValue", 1, name$
-    METHOD insert@, "bindValue", 2, city$
-    METHOD insert@, "bindValue", 3, age%, INTPARAM
-    METHOD insert@, "execute"
+    METHOD insert@, "execute", ARRAY@(name$, city$, age%)
 END SUB
 
 SUB ShowPeople (db@, title$, minAge%)

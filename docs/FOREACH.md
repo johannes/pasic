@@ -4,7 +4,7 @@ Status: implemented (Zend backend and IR interpreter; PHP sources need the Zend 
 
 ## Motivation
 
-PHP data reaches PASIC as opaque `@` values: query results, decoded JSON, `explode()` output, iterators. PASIC can store and pass them along, but it cannot look inside them. Today the only way is a PHP wrapper per use (`\COUNT%`, then `\MY_GET$(a@, i%)`), which does not work for string keys or iterators. BASIC arrays also lack a loop that takes the bounds from the array itself.
+PHP data reaches PASIC as opaque `@` values: query results, decoded JSON, `explode()` output, iterators. Many of them are visited element by element, and iterators can only be visited that way. QuickBASIC's `FOR` needs the bounds of an array, which `FOREACH` takes from the array itself. Single elements are read with `ITEM` (docs/PHPARRAYS.md).
 
 `FOREACH` walks two kinds of source with the same statement: BASIC arrays declared with `DIM` (or `REDIM`), and PHP values held in `@` variables (arrays and `Traversable` objects). It hands each key and value to ordinary typed BASIC variables, so the loop body stays fully typed.
 
@@ -33,7 +33,7 @@ FOREACH word$ IN \EXPLODE@(" ", "the quick brown fox")
 NEXT
 
 ' Key and value, each with its own type
-scores@ = \JSON_DECODE@("{""ann"": 12, ""bob"": 7}", -1)
+scores@ = MAP@("ann", 12, "bob", 7)
 FOREACH name$, points% IN scores@
     PRINT name$; points%
 NEXT

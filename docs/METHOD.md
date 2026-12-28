@@ -50,7 +50,7 @@ CONST FETCH.MODE% = \PDO::ATTR_DEFAULT_FETCH_MODE
 METHOD db@, "setAttribute", FETCH.MODE%, FETCH.ASSOC%
 METHOD db@, "exec", "CREATE TABLE t (name TEXT, n INTEGER)"
 stmt@ = METHOD@(db@, "prepare", "INSERT INTO t VALUES (?, ?)")
-METHOD stmt@, "execute", \EXPLODE@(",", "ann,3")
+METHOD stmt@, "execute", ARRAY@("ann", 3)
 count% = METHOD%(METHOD@(db@, "query", "SELECT COUNT(*) FROM t"), "fetchColumn")
 
 ' DateTime: chained calls

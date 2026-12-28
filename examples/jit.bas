@@ -24,14 +24,10 @@ elapsed# = TIMER - start#
 
 IF ENVIRON$("JITINFO") <> "" THEN
     PRINT USING "Time: ##.### s"; elapsed#
-    status@ = \OPCACHE_GET_STATUS@(0)
+    IF \FUNCTION_EXISTS%("opcache_get_status") THEN status@ = \OPCACHE_GET_STATUS@(0)
     IF \IS_ARRAY%(status@) THEN
-        FOREACH k$, v@ IN status@
-            IF k$ = "jit" THEN
-                FOREACH name$, value$ IN v@
-                    PRINT "  jit "; name$; ": "; value$
-                NEXT
-            END IF
+        FOREACH name$, value@ IN ITEM@(status@, "jit")
+            PRINT "  jit "; name$; ": "; value@
         NEXT
     ELSE
         PRINT "  opcache is not enabled"

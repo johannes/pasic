@@ -1,16 +1,16 @@
 Hello, reflection
 Hello PHP!! 4  3 
 
-pasic\twice(&$n): int in reflection.bas lines 107 to 109 
-pasic\greeting(&$who, &$times): string in reflection.bas lines 111 to 113 
-pasic\average(&$values): float in reflection.bas lines 115 to 121 
-pasic\hello(&$who): void in reflection.bas lines 123 to 125 
-pasic\swap2(&$a, &$b): void in reflection.bas lines 127 to 129 
-pasic\find(&$name): string in reflection.bas lines 64 to 69 
-pasic\describe(&$fn): void in reflection.bas lines 71 to 84 
+pasic\twice(&$n): int in reflection.bas lines 110 to 112 
+pasic\greeting(&$who, &$times): string in reflection.bas lines 114 to 116 
+pasic\average(&$values): float in reflection.bas lines 118 to 124 
+pasic\hello(&$who): void in reflection.bas lines 126 to 128 
+pasic\swap2(&$a, &$b): void in reflection.bas lines 130 to 132 
+pasic\find(&$name): string in reflection.bas lines 67 to 72 
+pasic\describe(&$fn): void in reflection.bas lines 74 to 87 
 NoSuchSub: not a PHP function
 
-pasic\Marker, final, extends PasicRecord, TYPE in reflection.bas line 28 
+pasic\Marker, final, extends PasicRecord, TYPE in reflection.bas line 31 
   string $label (set hook) = "start   "
   float $weight = 2.5
   pasic\Cell $at (readonly) = {"row":3,"col":7}

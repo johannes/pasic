@@ -151,19 +151,17 @@ FUNCTION InsertPerson$ (db@, v$())
     slug$ = base$
     copy = 1
     DO
-        METHOD taken@, "bindValue", 1, slug$
-        METHOD taken@, "execute"
+        METHOD taken@, "execute", ARRAY@(slug$)
         IF METHOD%(taken@, "fetchColumn") = 0 THEN EXIT DO
         copy = copy + 1
         slug$ = base$ + "-" + N$(copy)
     LOOP
 
+    ' The parameters: the slug, then v$(1) to v$(7). TOARRAY@ makes a PHP
+    ' array of v$() with the subscripts as keys; array_merge numbers the
+    ' elements of both arrays from 0.
     insert@ = METHOD@(db@, "prepare", "INSERT INTO people (slug, name, street, zip, city, country, email, phone) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
-    METHOD insert@, "bindValue", 1, slug$
-    FOR i = 1 TO FIELDS
-        METHOD insert@, "bindValue", i + 1, v$(i)
-    NEXT
-    METHOD insert@, "execute"
+    METHOD insert@, "execute", \ARRAY_MERGE@(ARRAY@(slug$), TOARRAY@(v$()))
     InsertPerson$ = slug$
 END FUNCTION
 
@@ -178,7 +176,7 @@ FUNCTION UrlName$ (text$)
 END FUNCTION
 
 ' The list of people. PDO writes the columns into the bound @ variables on
-' every fetch.
+' every fetch; passed to H$, they convert to strings like an assignment.
 SUB ListPeople (db@)
     PageStart "Address book"
     q@ = METHOD@(db@, "query", "SELECT slug, name, city, country FROM people ORDER BY name COLLATE NOCASE")
@@ -189,9 +187,8 @@ SUB ListPeople (db@)
     PRINT "<table>"
     PRINT "<tr><th>Name</th><th>City</th><th>Country</th></tr>"
     DO WHILE METHOD%(q@, "fetch", BOUND)
-        slug$ = slug@: name$ = name@: city$ = city@: country$ = country@
-        PRINT "<tr><td><a href='/address/"; H$(slug$); "'>"; H$(name$); "</a></td>";
-        PRINT "<td>"; H$(city$); "</td><td>"; H$(country$); "</td></tr>"
+        PRINT "<tr><td><a href='/address/"; H$(slug@); "'>"; H$(name@); "</a></td>";
+        PRINT "<td>"; H$(city@); "</td><td>"; H$(country@); "</td></tr>"
         people = people + 1
     LOOP
     PRINT "</table>"
@@ -204,8 +201,7 @@ END SUB
 SUB ShowPerson (db@, slug$)
     DIM p AS Person
     q@ = METHOD@(db@, "prepare", "SELECT * FROM people WHERE slug = ?")
-    METHOD q@, "bindValue", 1, slug$
-    METHOD q@, "execute"
+    METHOD q@, "execute", ARRAY@(slug$)
     row@ = METHOD@(q@, "fetchObject", PERSONCLASS$)
     IF NOT \IS_OBJECT%(row@) THEN
         NotFound "There is no such address."

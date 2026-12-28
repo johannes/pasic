@@ -1,19 +1,19 @@
 # Records as PHP classes
 
-Status: implemented (Zend backend; the IR interpreter keeps records as values and raises error 73 where they meet PHP). User documentation: docs/extensions/records.md. This note records the design and where the implementation differs from the first draft. Relates to DESIGN.md sections 8.1 (conversions), 9 (`@` values), 12.1 (`PasicArray`), 18.2 (PHP calls PASIC procedures), and 24 (items 3 and 8), and to docs/PHPARRAYS.md.
+Status: implemented (Zend backend; the IR interpreter keeps records as values and raises error 73 where they meet PHP). User documentation: docs/extensions/records.md. This note describes the design and its implementation. Relates to DESIGN.md sections 8.1 (conversions), 9 (`@` values), 12.1 (`PasicArray`), 18.2 (PHP calls PASIC procedures), and 24 (items 3 and 8), and to docs/PHPARRAYS.md.
 
 ## Motivation
 
-A `TYPE … END TYPE` record was a PHP array, keyed by the upper-case field name. That works inside PASIC, but it stops at the border to PHP:
+PHP code meets PASIC records in several places:
 
-- Records could not be passed to PHP functions or methods (a compile error), so `\JSON_ENCODE$(p)`, `\VAR_DUMP(p)`, or handing a record to a PHP template was impossible.
-- PHP code could not call a `SUB` or `FUNCTION` that has a record parameter (DESIGN.md section 24, item 8).
-- Elements of record arrays were read-only from PHP (`PasicArray`), and PHP code that read one got an array with upper-case keys, no types, and no fixed-length padding.
-- PHP had no way to make a record: a PHP library cannot return "a `Person`" to PASIC, and `PDO::FETCH_CLASS` could not fill one.
+- Records are passed to PHP functions and methods: `\JSON_ENCODE$(p)`, `\VAR_DUMP(p)`, a record handed to a PHP template.
+- PHP code calls `SUB`s and `FUNCTION`s that have record parameters (DESIGN.md section 24, item 8).
+- PHP code reads and writes elements of record arrays through `PasicArray`, and expects typed values with QuickBASIC's fixed-length padding.
+- PHP code makes records: a PHP library returns "a `Person`" to PASIC, and `PDO::FETCH_CLASS` fills one.
 
-This design turns every `TYPE` into a PHP class and every record variable into an object of that class. The fields become typed properties, so PHP sees and enforces the field types, and fixed-length strings and nested records keep their QuickBASIC rules through property hooks and `readonly`. All records share one base class, `PasicRecord`, for what every record can do: construction with named fields, copying, arrays, and the binary image of `GET`/`PUT`.
+So every `TYPE` is a PHP class, and every record variable is an object of that class. The fields are typed properties, so PHP sees and enforces the field types, and fixed-length strings and nested records keep their QuickBASIC rules through property hooks and `readonly`. All records share one base class, `PasicRecord`, for what every record can do: construction with named fields, copying, arrays, and the binary image of `GET`/`PUT`.
 
-For PASIC programs nothing changes: records are still values, `a = b` still copies, and `LEN`, `GET`, `PUT`, `SWAP`, and nested fields work as before.
+For PASIC programs, records are values, as in QuickBASIC: `a = b` copies, and `LEN`, `GET`, `PUT`, `SWAP`, and nested fields work as QuickBASIC defines them.
 
 ## Summary
 
@@ -80,12 +80,12 @@ final class Account extends \PasicRecord {
 |---|---|---|
 | `INTEGER`, `LONG` | `int` | `0` |
 | `SINGLE`, `DOUBLE` | `float` | `0.0` |
-| `STRING * n` | `string`, `set` hook: `n` bytes (padded with spaces, or cut) | `n` NUL bytes, as before |
+| `STRING * n` | `string`, `set` hook: `n` bytes (padded with spaces, or cut) | `n` NUL bytes |
 | `AS OtherType` | `readonly OtherType` | a new object, made with the record |
 
-- Numeric fields are plain typed properties, **without hooks**. PASIC's own writes always have the right type already (the compiler converts before it stores), so PHP's type check costs nothing there, and both PASIC and PHP code use the VM's fast path for declared properties: a cached offset instead of the hash lookup of the old arrays. Reads and writes of numeric fields got faster (see Performance).
+- Numeric fields are plain typed properties, **without hooks**. PASIC's own writes always have the right type already (the compiler converts before it stores), so PHP's type check costs nothing there, and both PASIC and PHP code use the VM's fast path for declared properties: a cached offset instead of a hash lookup (see Performance).
 - **Writes from PHP follow PHP's typed-property rules**, not those of DESIGN.md section 8.1. Most cases agree: `"12"` becomes 12, `"abc"` and arrays are a `TypeError`, which PASIC sees as error 13. Three cases differ, and are documented: `true` becomes `1`, not `-1`; `null` is a `TypeError`, not 0; and `1.5` into an `int` field is truncated with PHP's deprecation notice (or a `TypeError` under `strict_types`), where PASIC raises error 13. Hooks on numeric fields could apply PASIC's rules exactly, but every PASIC access would then go through the hook. See the open questions.
-- **Fixed-length strings** keep QuickBASIC's invariant, that a `STRING * n` field always has exactly `n` bytes, through a `set` hook. PHP's `$a->owner = "Ann"` stores `"Ann"` and 17 spaces, as `a.owner = "Ann"` does. Reading has no hook. PASIC's writes also go through the hook, a PHP function call: about three times slower than an array store was (see Performance). PASIC writes could call a runtime function that stores into the property slot directly, since the compiler has padded the value already; that is left until a program needs it.
+- **Fixed-length strings** keep QuickBASIC's invariant, that a `STRING * n` field always has exactly `n` bytes, through a `set` hook. PHP's `$a->owner = "Ann"` stores `"Ann"` and 17 spaces, as `a.owner = "Ann"` does. Reading has no hook. PASIC's writes also go through the hook, a PHP function call (see Performance). PASIC writes could call a runtime function that stores into the property slot directly, since the compiler has padded the value already; that is left until a program needs it.
 - **Nested records** are separate objects, held in `readonly` properties. The object is made once, together with its parent, and never replaced. Its fields can change, from PASIC (`acc.opened.day = 3`) and from PHP (`$acc->opened->day = 3`, which `readonly` allows, because it is shallow). PHP's `$acc->opened = $other` is an `Error` ("Cannot modify readonly property"). PASIC's `acc.opened = d` is a record copy (below), not a property write. That way a nested record can never be shared between two parents, and it is never null.
 
 ### PasicRecord: the base class
@@ -130,22 +130,22 @@ PHP destroys user classes at the end of every request, so this happens once per 
 
 ### Variables, arrays, and assignment
 
-- `DIM a AS Account` makes an object (runtime function `RecordNew`, which takes the value layout for the interpreter and the class for Zend). So do procedure entry and `STATIC` records on the first call, as before.
-- `DIM a(1 TO n) AS Account`, `REDIM`, and `ERASE` make one object per element, eagerly, in the runtime's `dim` and `array_reset`. Before, the elements were copy-on-write copies of one template, which cost almost nothing until they were written. A large record array now costs more memory and time at `DIM`: about 0.15 µs per element (see Performance). Elements created on first use would avoid that, at the cost of a check on every element access; that is left open.
+- `DIM a AS Account` makes an object (runtime function `RecordNew`, which takes the value layout for the interpreter and the class for Zend). So do procedure entry and `STATIC` records on the first call.
+- `DIM a(1 TO n) AS Account`, `REDIM`, and `ERASE` make one object per element, eagerly, in the runtime's `dim` and `array_reset`. That costs memory and time at `DIM`: about 0.15 µs per element (see Performance). Elements created on first use would avoid that, at the cost of a check on every element access; that is left open.
 - **The invariant: a record object belongs to exactly one PASIC variable or array element**, for as long as that exists. PASIC never stores the same object in two places. PHP code may hold more handles to it (below).
 - `a = b`, `a(i) = b`, `a = b(j).inner` copy the fields into the existing object of the target (runtime function `RecordAssign`). This keeps the invariant, and PHP code that holds the target object sees the new values, as it would for the variable.
 - `SWAP a, b` of whole records exchanges their fields (`RecordSwap`), not their objects: a nested record's object cannot be replaced (it is `readonly`), and each object stays with its variable.
-- `GET`/`PUT`, `LEN`, `FOREACH` over an array of records (which copies into the loop variable), `READ` into fields, and `SWAP` of fields work as before, on the properties.
+- `GET`/`PUT`, `LEN`, `FOREACH` over an array of records (which copies into the loop variable), `READ` into fields, and `SWAP` of fields work on the properties.
 - `LSET` and `RSET` on a fixed-length field are assignments: the field's length is known, so `LSET` pads and `RSET` pads on the left, without the runtime's by-reference `LSET`. A hooked property cannot be passed by reference.
-- `FOREACH` over an array of records walks a copy-on-write snapshot of the array, as for other arrays. The snapshot holds the same element objects, so changes to the fields of later elements inside the loop are visible to it (they were not before).
+- `FOREACH` over an array of records walks a copy-on-write snapshot of the array, as for other arrays. The snapshot holds the same element objects, so changes to the fields of later elements inside the loop are visible to it.
 
 ### Procedures
 
-PASIC passes arguments by reference. A record argument is passed as its object (the IR marks it with `ir::Arg::record`), not as a PHP reference: a reference to a nested record's `readonly` property is not possible, and none is needed, because an assignment to the parameter copies fields into the object. Field changes and whole-record assignments reach the caller, as before. Expressions cannot be records (no record functions in QuickBASIC), so no copies are needed. The interpreter ignores the mark and passes the place, as for any argument.
+PASIC passes arguments by reference. A record argument is passed as its object (the IR marks it with `ir::Arg::record`), not as a PHP reference: a reference to a nested record's `readonly` property is not possible, and none is needed, because an assignment to the parameter copies fields into the object. Field changes and whole-record assignments reach the caller. Expressions cannot be records (no record functions in QuickBASIC), so no copies are needed. The interpreter ignores the mark and passes the place, as for any argument.
 
 ### PHP calls with records
 
-Lifting the compile error:
+A record can be an argument of a PHP call:
 
 ```basic
 DIM p AS Person
@@ -156,7 +156,7 @@ METHOD view@, "render", "person.html", p
 ```
 
 - A record argument is **the object itself**, not a copy: if PHP changes `$p->city`, PASIC sees the change afterwards. This is the same sharing as for whole arrays, which PHP gets as a `PasicArray`. A PHP function that keeps the object (`$this->person = $p`) keeps the live record, and later changes from PASIC are visible to it. PHP code that wants a snapshot clones it.
-- A record field (`p.city`) is an ordinary value argument, as before.
+- A record field (`p.city`) is an ordinary value argument.
 - PASIC sends a record as a value (the object handle), never as a PHP reference, so a PHP function with a by-reference parameter (`&$x`) cannot replace the record with something else.
 
 ### Records and `@`
@@ -208,22 +208,22 @@ echo $p->greeted;          // 1: the procedure changed the object
 ### PasicArray of records
 
 - `$a[3]` and `$a->get(3)` return the element's object, live. PHP can change its fields.
-- `$a[3] = $record` copies the fields into the element's object (`copyFrom`): it is no longer an error. A value of another class is a `TypeError`.
+- `$a[3] = $record` copies the fields into the element's object (`copyFrom`). A value of another class is a `TypeError`.
 - `toArray()` returns the objects, not copies. Iteration does the same.
 
 ### Globals
 
 Module-level record variables are PHP globals (DESIGN.md section 24, item 3), so `$GLOBALS['ACC']` is the `pasic\Account` object. PHP code that replaces the global with another value breaks the PASIC program, as it can with arrays: the next field access is a PHP `Error` or warning. PASIC does not check every access for this.
 
-Implementing this showed that a record `acc` and an opaque variable `acc@` were the same PHP variable, because neither type added a character to the variable's name. Opaque variables now end in `@` (`ACC@`), as `%`, `$`, and `#` variables end in theirs.
+Opaque variables end in `@` (`ACC@`), as `%`, `$`, and `#` variables end in theirs, so a record `acc` and an opaque variable `acc@` are different PHP variables.
 
 ## Implementation
 
 ### IR and lowering
 
-- Field steps of a `Place` path are string constants, the PHP property name; array keys are integers. The Zend backend tells them apart by that, so the IR needed no new step kind.
+- Field steps of a `Place` path are string constants, the PHP property name; array keys are integers. The Zend backend tells them apart by that; the IR has no separate step kind.
 - The lowerer's `RecordType` has the PHP class name, the PHP name of each field (`RecordField::php`), the value layout `spec` for `RecordNew` (used by the interpreter), the class `layout`, and the `TYPE`'s location.
-- New runtime functions (`src/ir/runtime_functions.hpp`): `RecordClass` (module start), `RecordAssign`, `RecordSwap`, `RecordToPhp` (`x@ = p`), `RecordFromPhp` (`p = x@`), and `RecordCheck` (record parameters). Record assignments in `store()` lower to `RecordAssign` or `RecordFromPhp`; a record stored in an opaque place converts with `RecordToPhp`. Initialization (`DIM`, statics) still assigns the new record directly.
+- Runtime functions (`src/ir/runtime_functions.hpp`): `RecordClass` (module start), `RecordAssign`, `RecordSwap`, `RecordToPhp` (`x@ = p`), `RecordFromPhp` (`p = x@`), and `RecordCheck` (record parameters). Record assignments in `store()` lower to `RecordAssign` or `RecordFromPhp`; a record stored in an opaque place converts with `RecordToPhp`. Initialization (`DIM`, statics) assigns the new record directly.
 - `ir::Arg::record` marks a record passed by reference; see Procedures.
 - The IR interpreter keeps its own record representation (maps of fields, copied on write): `RecordAssign` and `RecordSwap` assign and exchange the values, `RecordClass` and `RecordCheck` do nothing, and `RecordToPhp`/`RecordFromPhp` raise error 73. It runs the same golden tests (`tests/zend/records.bas`).
 
@@ -239,12 +239,6 @@ Implementing this showed that a record `acc` and an opaque variable `acc@` were 
 - The runtime's `dim` and `array_reset` make an object per element when the default value is a record.
 - `PasicArray` (`src/zend/interop.cpp`): assigning an element of a record array copies the fields (`assign_record`).
 
-### Compatibility
-
-- PASIC programs behave as before. The golden tests pass unchanged, and pass under opcache with the tracing JIT, also from opcache's cache.
-- PHP code that looked at records as arrays (`$GLOBALS['P']['X']`, or elements of a record `PasicArray`) breaks. That representation was documented only as the current state, and the project is pre-1.0.
-- What was a compile error (records passed to PHP) now works, and so does what was a PHP `Error` (writing record array elements).
-
 ### Tests
 
 - `tests/zend/records.bas` (both backends): nested records, copies, `SWAP`, `LSET`/`RSET` on fields, records passed to SUBs, `ERASE`.
@@ -254,17 +248,17 @@ Implementing this showed that a record `acc` and an opaque variable `acc@` were 
 
 ### Performance
 
-Measured with PHP 8.4 in the dev container, the array records before this change against the objects, with `pasic.so` built as `Release` (`build.sh` builds without optimization, which makes the runtime's C++ several times slower) and the best of five runs:
+Measured with PHP 8.4 in the dev container, with `pasic.so` built as `Release` (`build.sh` builds without optimization, which makes the runtime's C++ several times slower), the best of five runs:
 
-| Loop | Arrays | Objects | Arrays, JIT | Objects, JIT |
-|---|---|---|---|---|
-| 2,000,000 × two numeric field updates | 188 ms | 130 ms | 114 ms | 89 ms |
-| 200,000 × element field writes `big(i).x = i` | 53 ms | 14 ms | 47 ms | 10 ms |
-| 500,000 × fixed-length string writes | 19 ms | 55 ms | 13 ms | 49 ms |
-| 500,000 × record copies `q = p` | 16 ms | 26 ms | 9 ms | 18 ms |
-| `DIM big(1 TO 200000)` | 2 ms | 17 ms | 2 ms | 17 ms |
+| Loop | Interpreted | JIT |
+|---|---|---|
+| 2,000,000 × two numeric field updates | 130 ms | 89 ms |
+| 200,000 × element field writes `big(i).x = i` | 14 ms | 10 ms |
+| 500,000 × fixed-length string writes | 55 ms | 49 ms |
+| 500,000 × record copies `q = p` | 26 ms | 18 ms |
+| `DIM big(1 TO 200000)` | 17 ms | 17 ms |
 
-Field access is faster: a cached property offset instead of a hash lookup, and no separation of the array. Fixed-length writes pay for the hook, record copies for a runtime call (where an array copy was a reference count), and `DIM` for one object per element.
+Field access uses a cached property offset and does not separate an array. Fixed-length writes pay for the hook, record copies for a runtime call, and `DIM` for one object per element.
 
 What makes the record operations cheaper:
 

@@ -28,7 +28,7 @@ Each helper takes the suffixes `$`, `%`, `&`, `!`, `#`, and `@` (`ENVIRON` all b
 
 - A missing entry or `null` gives the default, or without one 0, `""`, or `null`.
 - An empty string requested as a number also gives the default (a form field left empty).
-- Anything else converts by the [result rules for PHP calls](php-functions.md#results): `GET%("page")` with `?page=abc` is error 13, and so is an array (`?tag[]=a`) requested as a string. Use the `@` form for values that may be arrays.
+- Anything else converts by the [result rules for PHP calls](php-functions.md#results): `GET%("page")` with `?page=abc` is error 13, and so is an array (`?tag[]=a`) requested as a string. Use the `@` form for values that may be arrays, and read their elements with [`ITEM`](arrays.md): `ITEM$(GET@("tag"), 0)`.
 - PHP Booleans become -1 and 0.
 
 ## ENVIRON$ and COMMAND$

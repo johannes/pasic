@@ -33,6 +33,7 @@ greeting$ = \App\Text\GREET$("Ann")      ' a function in a namespace
 ```basic
 found% = \PREG_MATCH%("/(\d+)-(\d+)/", "call 555-1234", m@)
 PRINT \IMPLODE$(" / ", m@)       ' 555-1234 / 555 / 1234
+PRINT ITEM$(m@, 2)                ' 1234
 ```
 
 PHP's -1/0 convention for truth is BASIC's: PASIC has no Boolean, so pass `-1` or `0` where PHP expects `bool`. PHP converts them as usual (`-1` is true).

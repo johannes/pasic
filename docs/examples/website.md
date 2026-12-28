@@ -120,13 +120,12 @@ METHOD q@, "bindColumn", 1, slug@
 METHOD q@, "bindColumn", 2, name@
 ...
 DO WHILE METHOD%(q@, "fetch", BOUND)
-    slug$ = slug@: name$ = name@: city$ = city@: country$ = country@
-    PRINT "<tr><td><a href='/address/"; H$(slug$); "'>"; H$(name$); "</a></td>";
+    PRINT "<tr><td><a href='/address/"; H$(slug@); "'>"; H$(name@); "</a></td>";
     ...
 LOOP
 ```
 
-`fetch` returns `true` while there are rows, which `METHOD%` turns into -1, so `DO WHILE` works as usual. Assigning `name@` to `name$` converts the PHP value. A `NULL` column becomes `""`.
+`fetch` returns `true` while there are rows, which `METHOD%` turns into -1, so `DO WHILE` works as usual. `H$` takes a string, so `H$(name@)` converts the PHP value as `name$ = name@` would, and a `NULL` column becomes `""`.
 
 ### Showing one address: a row as a record
 
@@ -190,7 +189,13 @@ END IF
 - PHP's `filter_var()` returns the address, or `false` when it is not valid. `\FILTER_VAR@` keeps the result as it is, and `\IS_STRING%` tests it.
 - After a successful save, a `303 See Other` redirect sends the browser to the new address's page. Reloading that page does not post the form again. The `-1` is PHP's `true` for `header()`'s `$replace` parameter.
 
-`InsertPerson$` binds the slug and the seven values with `bindValue` and returns the slug, for the redirect.
+`InsertPerson$` passes the slug and the seven values to `execute` as one PHP array, and returns the slug, for the redirect:
+
+```basic
+METHOD insert@, "execute", \ARRAY_MERGE@(ARRAY@(slug$), TOARRAY@(v$()))
+```
+
+`TOARRAY@(v$())` copies the BASIC array into a PHP array whose keys are the subscripts, 1 to 7. PHP's `array_merge` numbers the elements of the two arrays from 0, as `execute` wants them for its `?` placeholders ([PHP arrays](../extensions/arrays.md)).
 
 ### URLs from names
 
@@ -214,6 +219,6 @@ The function is not called `Slug$`, because, as in QuickBASIC, a function and a 
 
 ## Ideas for extending it
 
-- Edit and delete addresses: an `UPDATE` or `DELETE` statement with `bindValue`, behind `/address/<name>/edit` and a form that posts to `/address/<name>`.
+- Edit and delete addresses: an `UPDATE` or `DELETE` statement with `execute`, behind `/address/<name>/edit` and a form that posts to `/address/<name>`.
 - Search: `GET /?q=…`, read with `GET$("q")`, and `WHERE name LIKE ?`.
 - Another database: change the DSN in `OpenDatabase@`, for example to `mysql:host=…;dbname=…`, and pass a user and password to `NEW@`.

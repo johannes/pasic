@@ -7,7 +7,7 @@ db@ = NEW@("PDO", "sqlite::memory:")
 METHOD db@, "exec", "CREATE TABLE people (name TEXT, age INTEGER)"
 
 stmt@ = METHOD@(db@, "prepare", "INSERT INTO people VALUES (?, ?)")
-METHOD stmt@, "execute", \EXPLODE@(",", "Ann,34")
+METHOD stmt@, "execute", ARRAY@("Ann", 34)
 
 n% = METHOD%(METHOD@(db@, "query", "SELECT COUNT(*) FROM people"), "fetchColumn")
 PRINT n%; "people"
