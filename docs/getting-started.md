@@ -36,7 +36,7 @@ echo pasic\total(3, 4), "\n";  // calls FUNCTION Total% from report.bas
 
 See [Calling PASIC from PHP](extensions/calling-from-php.md).
 
-Web servers work too (for example PHP-FPM with the extension loaded): `PRINT` writes to the response, and `GET$`, `POST$`, `COOKIE$`, and `SERVER$` read the request ([PHP variables](extensions/php-variables.md)).
+Web servers work too (for example PHP-FPM with the extension loaded): `PRINT` writes to the response, and `GET$`, `POST$`, `COOKIE$`, and `SERVER$` read the request ([PHP variables](extensions/php-variables.md)). The [address book website](examples/website.md) is a complete example that runs on PHP's built-in web server.
 
 ## Compile errors and runtime errors
 

@@ -1,0 +1,10 @@
+#!/bin/sh
+# Serves the address book website with PHP's built-in web server in the
+# pasic-dev container, at http://localhost:8080 (PORT=8000 ./serve for
+# another port). app.bas is the server's router script. Stop it with Ctrl-C.
+# Build first (make build).
+set -eu
+port=${PORT:-8080}
+cd "$(dirname "$0")"
+echo "Address book at http://localhost:$port/"
+exec ../../pasic-run --port "$port" -S "0.0.0.0:$port" app.bas

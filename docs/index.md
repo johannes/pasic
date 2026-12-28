@@ -16,6 +16,7 @@ These pages assume that you know QuickBASIC or QBasic. They do not explain BASIC
 - **[Getting started](getting-started.md)** shows how to build PASIC and run programs, from the command line and from PHP.
 - **[QuickBASIC compatibility](qbasic/index.md)** goes through the language area by area: what works as in QuickBASIC, what works differently, and what is left out.
 - **[PASIC extensions](extensions/index.md)** describes the features that QuickBASIC does not have, mostly for working with PHP.
+- **[Examples](examples/website.md)** walk through complete programs, such as a small website.
 
 ## At a glance
 

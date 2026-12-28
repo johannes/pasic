@@ -62,3 +62,5 @@ nav:
       - Request and environment data: extensions/php-variables.md
       - LOAD: extensions/load.md
       - Calling PASIC from PHP: extensions/calling-from-php.md
+  - Examples:
+      - Address book website: examples/website.md
