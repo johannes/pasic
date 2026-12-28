@@ -58,6 +58,7 @@ std::string_view op_name(Op op) {
         case Op::CmpGe: return "ge";
         case Op::BoolToInt: return "bool2int";
         case Op::ToDouble: return "todouble";
+        case Op::PhpToString: return "phpstring";
         case Op::Load: return "load";
         case Op::Store: return "store";
         case Op::Call: return "call";

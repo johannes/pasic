@@ -92,6 +92,7 @@ enum class Op : std::uint8_t {
     CmpEq, CmpNe, CmpLt, CmpLe, CmpGt, CmpGe,  // numeric; result Bool
     BoolToInt,    // result = a ? -1 : 0
     ToDouble,     // result = (double)a, a integer
+    PhpToString,  // result (string) = a (opaque) as PHP's echo and (string) convert it
     Load,         // result = place (non-empty path)
     Store,        // place (non-empty path) = a
     Call,         // [result =] fn(args...)

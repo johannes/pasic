@@ -17,11 +17,11 @@ nothing@ = \ERROR_GET_LAST@()           ' maybe null
 - Read, change, and build PHP arrays with [`ITEM`, `APPEND`, `ARRAY@`, and `MAP@`](arrays.md).
 - Assign them to a typed variable, which converts the value by the [result rules](php-functions.md#results): `n% = count@`, `s$ = name@`. A value that does not convert is error 13.
 - Assign a number or string to them: `v@ = 42`, `v@ = "text"`.
+- `PRINT` them: they print as PHP's `echo` prints them (`42`, `2.5`, `true` as `1`, `null` as nothing), not with BASIC's blanks around numbers. [More](../qbasic/input-output.md#opaque-values)
 
 ## What you cannot do
 
 - Arithmetic, comparisons, and string operations: `a@ + 1` and `a@ = b@` are compile errors (type mismatch). Convert first, or use PHP: `\IS_NULL%(v@)`, `\IN_ARRAY%(x$, list@)`.
-- `PRINT` an `@` value directly. Convert it first (`PRINT s$` after `s$ = v@`), or use `\PRINT_R(v@)` or `\VAR_DUMP(v@)`.
 - Use an `@` value as a `CONST`, a record field, or a file record.
 
 ## Lifetime

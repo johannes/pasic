@@ -1148,10 +1148,11 @@ private:
                 set_result(o, in.result);
                 return {};
             }
-            case Op::ToDouble: {
+            case Op::ToDouble:
+            case Op::PhpToString: {
                 zend_op* o = new_op(ZEND_CAST, in.loc);
                 set_operand(o->op1, o->op1_type, in.a);
-                o->extended_value = IS_DOUBLE;
+                o->extended_value = in.op == Op::ToDouble ? IS_DOUBLE : IS_STRING;
                 set_result(o, in.result);
                 return {};
             }

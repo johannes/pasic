@@ -445,7 +445,7 @@ The implementation must correctly handle:
 
 An opaque value is not synonymous with a PHP object. It can contain any PHP value.
 
-*Current state:* `@` is a type of its own in the IR (`Type::Opaque`); on Zend the variable simply holds the zval, so PHP's reference counting, copy-on-write, and garbage collection apply unchanged. `@` variables start as `null`, can be assigned any scalar or another `@` value, passed to and returned from `SUB`/`FUNCTION`, stored in `@` arrays, and assigned to typed variables (converted by the rules of section 8.1). Arithmetic, comparisons, and `PRINT` of `@` values are compile errors (type mismatch).
+*Current state:* `@` is a type of its own in the IR (`Type::Opaque`); on Zend the variable simply holds the zval, so PHP's reference counting, copy-on-write, and garbage collection apply unchanged. `@` variables start as `null`, can be assigned any scalar or another `@` value, passed to and returned from `SUB`/`FUNCTION`, stored in `@` arrays, and assigned to typed variables (converted by the rules of section 8.1). Arithmetic and comparisons of `@` values are compile errors (type mismatch). `PRINT` writes an `@` value as PHP's `echo` does (IR `PhpToString`, on Zend a `CAST` to string).
 
 ## 10. PHP classes and methods
 

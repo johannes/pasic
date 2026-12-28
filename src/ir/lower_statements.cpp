@@ -146,6 +146,9 @@ Result<void> lower_print(Lowerer& l, const PrintStmt& s) {
                         PASIC_TRY(v, l.to_integer(std::move(v), item.expr->loc));
                     }
                     if (v.type == Type::Record || v.type == Type::Array) return make_error(item.expr->loc, "type mismatch");
+                    // A PHP value prints as PHP's echo prints it: no blanks
+                    // around numbers, "" for null, "1" or "" for booleans.
+                    if (v.type == Type::Opaque) v = l.emit_op(Op::PhpToString, Type::String, std::move(v), {}, item.expr->loc);
                     RuntimeFn fn = v.type == Type::String    ? RuntimeFn::PrintString
                                    : v.type == Type::Integer ? RuntimeFn::PrintInteger
                                                              : RuntimeFn::PrintDouble;

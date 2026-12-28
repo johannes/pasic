@@ -581,6 +581,7 @@ private:
             case Op::ItemSet:
             case Op::ItemRemove:
             case Op::ArrayNew: rt::raise(73, "PHP arrays need the Zend backend");
+            case Op::PhpToString: rt::raise(73, "PHP values need the Zend backend");
             case Op::Call: {
                 Val r = runtime(f, in);
                 if (!in.result.is_none()) set(f, in.result, std::move(r));

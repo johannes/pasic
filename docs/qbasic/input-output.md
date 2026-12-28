@@ -31,4 +31,4 @@ On a web server there is no keyboard: input is empty, and the first `INPUT` rais
 
 ### Opaque values
 
-`PRINT` does not convert PHP values held in `@` variables. Assign the value to a typed variable first (`s$ = v@`) or call a PHP function such as `\PRINT_R` or `\VAR_DUMP`.
+`PRINT` writes a PHP value held in an `@` variable as PHP's `echo` does: numbers without the blanks BASIC puts around them (`42`, `2.5`, `1.0E+100`), `null` and `false` as nothing, `true` as `1`, and objects through their `__toString` method. An array prints `Array` with PHP's warning, and an object without `__toString` is a PHP `Error` (ERR 255). For a BASIC-style number, assign it to a typed variable first (`n% = v@`); for a look inside arrays and objects, use `\PRINT_R(v@)` or `\VAR_DUMP(v@)`.

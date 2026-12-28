@@ -53,7 +53,7 @@ pasic_golden_suite(ir "$<TARGET_FILE:pasic>|--ir")
 # Cross-backend: PHP's error messages, php:// streams, PHP interop, and the
 # console make these Zend-only.
 pasic_golden_suite(interp "$<TARGET_FILE:pasic>|--run" DIR zend BAS_ONLY
-    EXCLUDE compile_error runtime_error on_error files interop console play foreach_php foreach_native objects record_objects php_arrays)
+    EXCLUDE compile_error runtime_error on_error files interop console play foreach_php foreach_native objects record_objects php_arrays print_php)
 
 if(PASIC_HAVE_PHP)
     find_program(PHP_EXECUTABLE NAMES php8.4 php REQUIRED)
