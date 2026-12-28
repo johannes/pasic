@@ -53,6 +53,28 @@ namespace {
 
 zend_string* intern(std::string_view s) { return zend_new_interned_string(zend_string_init(s.data(), s.size(), 0)); }
 
+// A PASIC name as a PHP identifier: lower case, without the type suffix
+// and the "()" of array names. TWICE% -> twice, VALUES#() -> values.
+std::string php_identifier(std::string_view name) {
+    if (name.ends_with("()")) name.remove_suffix(2);
+    if (!name.empty() && std::string_view("%&!#$@").find(name.back()) != std::string_view::npos) name.remove_suffix(1);
+    std::string out(name);
+    for (char& c : out) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    return out;
+}
+
+// The PHP type of a FUNCTION result of type `t` (and the type a parameter
+// is converted to on entry), as a type mask; 0 for none (arrays, records,
+// '@').
+std::uint32_t php_type_mask(ir::Type t) {
+    switch (t) {
+        case ir::Type::Integer: return MAY_BE_LONG;
+        case ir::Type::Double: return MAY_BE_DOUBLE;
+        case ir::Type::String: return MAY_BE_STRING;
+        default: return 0;
+    }
+}
+
 std::string lower(std::string_view s) {
     std::string r(s);
     for (char& c : r) {
@@ -99,6 +121,31 @@ public:
             o->result.var = EX_NUM_TO_VAR(i);
             o->op1.num = i + 1;
             o->op2.num = MAY_BE_ANY;
+        }
+        // PHP code may pass any value (the parameters have no PHP types, see
+        // new_function): a typed parameter of another type is converted
+        // as a PHP value is (error 13 if it cannot be), in place, so a
+        // variable passed by reference keeps the converted value. PASIC
+        // callers pass the right types, so this is one TYPE_CHECK each.
+        for (std::uint32_t i = 0; i < fn_.params.size(); ++i) {
+            std::uint32_t mask = php_type_mask(fn_.vars[i].type);
+            if (!mask) continue;
+            Value param = Value::var(i, fn_.vars[i].type);
+            Value ok = fresh_temp(IS_TMP_VAR, ir::Type::Bool);
+            zend_op* check = new_op(ZEND_TYPE_CHECK, fn_.loc);
+            set_operand(check->op1, check->op1_type, param);
+            check->extended_value = mask;
+            set_result(check, ok, IS_TMP_VAR);
+            zend_op* skip = new_op(ZEND_JMPNZ, fn_.loc);
+            set_operand(skip->op1, skip->op1_type, ok);
+            std::uint32_t skip_at = op_->last - 1;
+            std::int64_t kind = mask == MAY_BE_LONG ? 0 : mask == MAY_BE_DOUBLE ? 1 : 2;  // php_kind()
+            Value converted = fresh_temp(IS_VAR, fn_.vars[i].type);
+            std::string err = call_known(runtime_function_name(ir::RuntimeFn::FromPhp),
+                                         {ir::Arg{param}, ir::Arg{Value::of_int(kind)}}, converted, fn_.loc);
+            if (!err.empty()) return err;
+            assign_cv(i, converted, fn_.loc);
+            op_->opcodes[skip_at].op2.opline_num = op_->last;
         }
         std::uint32_t extra_base = static_cast<std::uint32_t>(cv_names_.size());
         for (const auto& v : extra_globals_) cv_names_.push_back(v.name);
@@ -983,19 +1030,49 @@ zend_op_array* new_function(const ir::Function& fn, const ir::Module& module) {
     op_array->function_name = zend_string_init(fn.name.data(), fn.name.size(), 0);
     op_array->fn_flags |= ZEND_ACC_TOP_LEVEL;
     op_array->line_start = fn.loc.line ? static_cast<std::uint32_t>(fn.loc.line) : 1u;
+    // The PHP signature, for PHP callers and reflection: parameters named
+    // like PHP variables (N% is $n), and a return type: int, float, or
+    // string by the FUNCTION's suffix, void for a SUB. Parameters by
+    // reference "prefer" a reference, as for PHP's array_multisort():
+    // variables are passed by reference, so the procedure can change them
+    // as in PASIC, and expressions by value (PASIC passes them as copies
+    // too). The parameters have no PHP types: PHP's JIT takes a typed
+    // by-reference parameter to always hold a reference, which a value
+    // passed to a "prefer reference" parameter is not. run() converts them
+    // instead.
     auto n = static_cast<std::uint32_t>(fn.params.size());
     op_array->num_args = n;
     op_array->required_num_args = n;
-    if (n) {
-        auto* info = static_cast<zend_arg_info*>(ecalloc(n, sizeof(zend_arg_info)));
-        for (std::uint32_t i = 0; i < n; ++i) {
-            info[i].name = zend_string_init(fn.vars[i].name.data(), fn.vars[i].name.size(), 0);
-            info[i].type.ptr = nullptr;
-            info[i].type.type_mask = static_cast<std::uint32_t>(_ZEND_ARG_INFO_FLAGS(fn.params[i] ? 1 : 0, 0, 0));
-            info[i].default_value = nullptr;
-        }
-        op_array->arg_info = info;
+    std::uint32_t result_mask = fn.kind == ir::Function::Kind::Sub ? MAY_BE_VOID : 0;  // the handler: none
+    if (fn.kind == ir::Function::Kind::Function) {
+        result_mask = fn.result_var ? php_type_mask(fn.vars[*fn.result_var].type) : 0;
     }
+    // With a return type, arg_info[-1] holds it (destroy_op_array frees
+    // from there); without one, there is no such entry.
+    std::uint32_t ret = result_mask ? 1 : 0;
+    if (n + ret == 0) return op_array;
+    auto* info = static_cast<zend_arg_info*>(ecalloc(n + ret, sizeof(zend_arg_info)));
+    if (ret) {
+        info[0].type.type_mask = result_mask;
+        op_array->fn_flags |= ZEND_ACC_HAS_RETURN_TYPE;
+    }
+    std::vector<std::string> used;
+    for (std::uint32_t i = 0; i < n; ++i) {
+        zend_arg_info& a = info[i + ret];
+        std::string name = php_identifier(fn.vars[i].name);
+        // A% and A$ are different PASIC variables, but one PHP name.
+        std::string base = name;
+        for (int k = 2; std::ranges::find(used, name) != used.end(); ++k) name = std::format("{}{}", base, k);
+        used.push_back(name);
+        a.name = zend_string_init(name.data(), name.size(), 0);
+        a.type.ptr = nullptr;
+        std::uint32_t mode = fn.params[i] ? ZEND_SEND_PREFER_REF : 0;
+        a.type.type_mask = static_cast<std::uint32_t>(_ZEND_ARG_INFO_FLAGS(mode, 0, 0));
+        // Callers check the first arguments' send mode in fn_flags.
+        if (mode && i + 1 <= MAX_ARG_FLAG_NUM) ZEND_SET_ARG_FLAG(reinterpret_cast<zend_function*>(op_array), i + 1, mode);
+        a.default_value = nullptr;
+    }
+    op_array->arg_info = info + ret;
     return op_array;
 }
 
@@ -1012,13 +1089,14 @@ zend_op_array* compile(std::string_view source, zend_string* path, const ir::Low
     if (!module) {
         throw_compile_errors(module.error());
     } else {
-        // Function names: pasic\<name>, lower case with the type suffix
-        // (pasic\twice%), predictable for PHP code and reflection. Two files
+        // Function names: pasic\<name>, lower case without the type suffix
+        // (FUNCTION Twice% is pasic\twice), predictable, and callable from
+        // PHP code as pasic\twice($n). Two files
         // with the same procedure name cannot be loaded together, as with
         // PHP functions. The ON ERROR handler is internal and named after
         // the file: pasic\.handler:<path>.
         Names names;
-        for (const auto& f : module->procedures) names.procedures.push_back("pasic\\" + lower(f.name));
+        for (const auto& f : module->procedures) names.procedures.push_back("pasic\\" + php_identifier(f.name));
         names.handler = module->handler ? std::format("pasic\\.handler:{}", std::string_view(ZSTR_VAL(path), ZSTR_LEN(path))) : "";
         std::vector<Diagnostic> clashes;
         for (std::size_t i = 0; i < module->procedures.size(); ++i) {
@@ -1075,10 +1153,9 @@ zend_op_array* compile(std::string_view source, zend_string* path, const ir::Low
         auto add_function = [&](const ir::Function& fn, const std::string& name) {
             if (!err.empty()) return;
             zend_op_array* op_array = new_function(fn, *module);
-            if (fn.kind != ir::Function::Kind::Handler) {  // pasic\TWICE%, as PHP names namespaced functions
+            if (fn.kind != ir::Function::Kind::Handler) {  // pasic\twice, as PHP names namespaced functions
                 zend_string_release(op_array->function_name);
-                std::string qualified = "pasic\\" + fn.name;
-                op_array->function_name = zend_string_init(qualified.data(), qualified.size(), 0);
+                op_array->function_name = zend_string_init(name.data(), name.size(), 0);
             }
             Emitter emitter(op_array, fn, *module, names);
             emitter.set_static_prefix(name);

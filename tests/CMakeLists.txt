@@ -61,7 +61,7 @@ if(PASIC_HAVE_PHP)
     # examples/: skipped unless PHP has PDO's SQLite driver (DEPENDENCIES.md).
     execute_process(COMMAND ${PHP_EXECUTABLE} -m OUTPUT_VARIABLE php_modules ERROR_QUIET)
     if(php_modules MATCHES "pdo_sqlite")
-        pasic_golden_suite(examples "${PHP_EXECUTABLE}|-d|extension=${PASIC_PHP_EXTENSION}" DIR ../examples BAS_ONLY)
+        pasic_golden_suite(examples "${PHP_EXECUTABLE}|-d|extension=${PASIC_PHP_EXTENSION}" DIR ../examples)
     else()
         message(STATUS "pdo_sqlite not found: examples/ tests skipped")
     endif()

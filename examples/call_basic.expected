@@ -1,0 +1,17 @@
+******************
+* PASIC from PHP *
+******************
+area: 13.5
+label: 2 x 5 = 10
+fib(50): 12586269025
+grown: 3 x 4.5
+areas: 10, 40, 90
+named: 16
+pasic\area(&$w, &$h): float  [geometry.inc.bas line 9]
+pasic\label(&$w, &$h): string  [geometry.inc.bas line 13]
+pasic\fib(&$n): int  [geometry.inc.bas line 17]
+pasic\grow(&$w, &$h, &$factor): void  [geometry.inc.bas line 26]
+pasic\banner(&$text): void  [geometry.inc.bas line 31]
+fib("12"): 144
+PasicError 13: Type mismatch: "many" is not a number
+exit: 0

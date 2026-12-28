@@ -31,6 +31,12 @@ RUN apt-get update && \
     apt-get clean && \
     rm -rf /var/lib/apt/lists/*
 
+# Enable the extensions for every SAPI (the packages normally do this; be
+# explicit, so they are available even if a package's postinst did not run).
+# opcache is a zend_extension and needs no extension= line from us.
+RUN phpenmod -v 8.4 -s ALL pdo_sqlite sqlite3 mbstring intl dom simplexml xml xmlreader xmlwriter xsl curl bcmath gmp zip readline opcache \
+    && php -m | grep -qx pdo_sqlite && php -m | grep -qx mbstring && php -m | grep -qx intl
+
 WORKDIR /workspace
 
 

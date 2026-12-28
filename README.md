@@ -36,7 +36,8 @@ Examples (run with `./pasic-run examples/<name>.bas`):
 
 - `examples/addressbook.bas`: an address book in an in-memory SQLite database through PDO (needs the `pdo_sqlite` extension).
 - `examples/jit.bas`: integer and floating-point loops to compare PHP's JIT with the interpreter; run with `JITINFO=1` for timings and JIT status.
-- `examples/reflection.bas`: PASIC `SUB`s and `FUNCTION`s are PHP functions (`pasic\<name>`, such as `pasic\twice%`); the program finds and describes its own procedures with PHP's Reflection API.
+- `examples/call_basic.php`: PHP code calling the `SUB`s and `FUNCTION`s of a PASIC library (`examples/geometry.inc.bas`): values and variables by reference, callbacks, named arguments, and reflection.
+- `examples/reflection.bas`: PASIC `SUB`s and `FUNCTION`s are PHP functions (`pasic\<name>`, such as `pasic\twice` for `Twice%`); the program finds and describes its own procedures with PHP's Reflection API.
 
 In the PHP CLI, the console capability adds `CLS`, `LOCATE`, `COLOR`, `INKEY$`, `PLAY`/`SOUND`/`BEEP` with real audio, `LPRINT`, `PEEK`/`POKE`, and a small `CALL ABSOLUTE` (DESIGN.md §14.9). Elsewhere these statements are compile errors. With it, QBasic's `MONEY.BAS` and `NIBBLES.BAS` run unchanged:
 

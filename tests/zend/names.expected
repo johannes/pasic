@@ -1,9 +1,21 @@
 Hello, from names_a
 pasic\hello: exists
-pasic\twice%: exists
-pasic\TWICE%: exists
+pasic\twice: exists
+pasic\TWICE: exists
+pasic\twice%: missing
 pasic\nosuch: missing
-pasic\TWICE% 1 parameter, by reference: true
-ParseError: cannot redeclare SUB HELLO: PHP function pasic\hello already exists (declared in names_a.inc.bas on line 6)
+pasic\twice(&$n (or a value)): int
+pasic\hello(&$who (or a value)): void
+pasic\both(&$a (or a value), &$a2 (or a value)): void
+42
+14 7
+6 3
+2 'x!'
+PasicError 13: Type mismatch: "seven" is not a number
+PasicError 13: Type mismatch: 2.5 is not an integer
+PasicError 13: Type mismatch: an array can only be stored in an opaque (@) variable
+ArgumentCountError: Too few arguments to function pasic\twice(), 0 passed in names.php on line 32 and exactly 1 expected
+8
+ParseError: cannot redeclare SUB HELLO: PHP function pasic\hello already exists (declared in names_a.inc.bas on line 7)
 Hello, PHP
 exit: 0
