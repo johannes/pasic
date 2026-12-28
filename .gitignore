@@ -6,3 +6,4 @@ tests/nibbles/NIBBLES.BAS
 examples/*.actual
 site/
 examples/website/addresses.db
+tests/nibbles/NIBBLES-TIMED.BAS
