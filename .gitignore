@@ -7,3 +7,7 @@ examples/*.actual
 site/
 examples/website/addresses.db
 tests/nibbles/NIBBLES-TIMED.BAS
+# phpize output (PIE builds from php-ext/, see composer.json)
+php-ext/*
+!php-ext/config.m4
+!php-ext/Makefile.frag

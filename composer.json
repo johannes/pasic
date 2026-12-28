@@ -1,0 +1,20 @@
+{
+    "name": "johannes/pasic",
+    "description": "PASIC: a QuickBASIC dialect that compiles to Zend opcodes and runs inside PHP",
+    "type": "php-ext",
+    "license": "BSD-3-Clause",
+    "homepage": "https://johannes.github.io/pasic/",
+    "authors": [
+        {"name": "Johannes Schlüter"}
+    ],
+    "require": {
+        "php": ">=8.4,<8.5"
+    },
+    "php-ext": {
+        "extension-name": "pasic",
+        "support-zts": false,
+        "os-families": ["linux"],
+        "build-path": "php-ext",
+        "download-url-method": ["pre-packaged-binary", "composer-default"]
+    }
+}

@@ -59,6 +59,17 @@ NIBBLES times its delay loop against `TIMER` at the start, which on a fast machi
 | `pasic.lpt1` | empty | File or stream that `LPRINT` appends to; empty means no printer (error 25) |
 | `pasic.audio` | `auto` | `auto` (audio device on a terminal), `device`, `off`, or a `*.wav` file to record to |
 
+## Installing with PIE
+
+Releases carry pre-built binaries for PHP 8.4 (NTS) on Linux x86_64 and arm64 with glibc (the release notes give the minimum glibc version). [PIE](https://github.com/php/pie) installs them; PASIC is not on Packagist, so add the repository first:
+
+```sh
+pie repository:add vcs https://github.com/johannes/pasic
+pie install johannes/pasic
+```
+
+Without a matching binary, PIE builds from source through `php-ext/config.m4`, which checks for the toolchain below and then runs CMake.
+
 ## Building and testing
 
 Development happens in a C++23/Clang container with PHP 8.4:
