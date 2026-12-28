@@ -1,12 +1,13 @@
 # Example: an address book website
 
-`examples/website/` is a small web application written entirely in PASIC. It lists people, shows one person's address, and adds new addresses through a form. The data lives in an SQLite database in memory.
+`examples/website/` is a small web application written entirely in PASIC. It lists people, shows one person's address, and adds new addresses through a form. The data is kept in an SQLite database file.
 
 | File | Purpose |
 |---|---|
 | `app.bas` | The whole application, about 250 lines of BASIC |
 | `style.css` | The stylesheet, which `app.bas` serves itself |
 | `serve` | Starts the site in the dev container |
+| `addresses.db` | The database, created by the first request (not in the repository) |
 
 ## Running it
 
@@ -25,7 +26,7 @@ Without the container, with PHP 8.4, `pdo_sqlite`, and the extension built:
 php -d extension=build/src/pasic.so -S localhost:8080 examples/website/app.bas
 ```
 
-The addresses are kept until the server stops. When it starts again, the sample data is back.
+The first request creates `examples/website/addresses.db` with five sample people. Addresses you add stay in that file across server restarts. Delete the file to start again with the sample data.
 
 ## The pages
 
@@ -82,22 +83,21 @@ END FUNCTION
 
 A second helper, `N$`, turns a number into text without the leading space that `PRINT` and `STR$` add to positive numbers.
 
-### A database that lasts between requests
+### The database file
 
-An in-memory SQLite database normally disappears at the end of the request. The program opens it as a *persistent* PDO connection. PHP keeps that connection, and with it the database, open in the server process:
+Every request opens the database file next to `app.bas`. SQLite creates the file if it does not exist:
 
 ```basic
-CONST PERSISTENT = \PDO::ATTR_PERSISTENT
-
-options@ = \ARRAY_FILL@(PERSISTENT, 1, -1)       ' [PDO::ATTR_PERSISTENT => -1]
-db@ = NEW@("PDO", "sqlite::memory:", user@, password@, options@)
+file$ = \DIRNAME$(SERVER$("SCRIPT_FILENAME")) + "/addresses.db"
+db@ = NEW@("PDO", "sqlite:" + file$)
+METHOD db@, "setAttribute", ERRMODE, EXCEPTIONS
+METHOD db@, "exec", "CREATE TABLE IF NOT EXISTS people (id INTEGER PRIMARY KEY, name TEXT NOT NULL, ...)"
 ```
 
-- `\ARRAY_FILL@` builds the options array in one call. PASIC has no syntax for PHP arrays yet.
-- `user@` and `password@` are never assigned, so they are `null`, which is what PDO expects for SQLite.
-- `CREATE TABLE IF NOT EXISTS` and a `COUNT(*)` check make sure the sample people are inserted only on the first request. They come from `DATA` lines, read with `RESTORE People` and `READ`.
-
-This works because PHP's built-in server handles requests one at a time in one process. A server with several worker processes, such as PHP-FPM, would give each worker its own database. A real application would use an SQLite file or another database server.
+- `SERVER$("SCRIPT_FILENAME")` is the path of `app.bas`, so the file is found wherever the server was started.
+- With `ERRMODE_EXCEPTION`, an SQL error is a PHP exception, which ends the request with an error message (or could be trapped with `ON ERROR`).
+- `CREATE TABLE IF NOT EXISTS` and a `COUNT(*)` check make sure the sample people are inserted only into a new, empty database. They come from `DATA` lines, read with `RESTORE People` and `READ`.
+- The connection closes at the end of each request, when `db@` goes away. Because the data is in a file, any PHP server works, also PHP-FPM with several worker processes. The directory must be writable by the server's user.
 
 ### Listing: columns bound to `@` variables
 
@@ -163,4 +163,4 @@ END IF
 
 - Edit and delete addresses: an `UPDATE` or `DELETE` statement with `bindValue`, behind `?action=edit` and a form that posts.
 - Search: `GET$("q")` and `WHERE name LIKE ?`.
-- Keep the data: open `sqlite:addresses.db` instead of `sqlite::memory:`, and drop the persistent option.
+- Another database: change the DSN in `OpenDatabase@`, for example to `mysql:host=…;dbname=…`, and pass a user and password to `NEW@`.

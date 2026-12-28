@@ -37,7 +37,7 @@ NEXT
 Examples (run with `./pasic-run examples/<name>.bas`):
 
 - `examples/addressbook.bas`: an address book in an in-memory SQLite database through PDO (needs the `pdo_sqlite` extension).
-- `examples/website/`: an address book website in PASIC alone, on PHP's built-in web server (`examples/website/serve`, then http://localhost:8080/); docs/examples/website.md walks through it.
+- `examples/website/`: an address book website in PASIC alone, with an SQLite database file, on PHP's built-in web server (`examples/website/serve`, then http://localhost:8080/); docs/examples/website.md walks through it.
 - `examples/jit.bas`: integer and floating-point loops to compare PHP's JIT with the interpreter; run with `JITINFO=1` for timings and JIT status.
 - `examples/call_basic.php`: PHP code calling the `SUB`s and `FUNCTION`s of a PASIC library (`examples/geometry.inc.bas`): values and variables by reference, callbacks, named arguments, and reflection.
 - `examples/reflection.bas`: PASIC `SUB`s and `FUNCTION`s are PHP functions (`pasic\<name>`, such as `pasic\twice` for `Twice%`); the program finds and describes its own procedures with PHP's Reflection API.

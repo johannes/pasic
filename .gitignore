@@ -5,3 +5,4 @@ tests/money/MONEY.BAS
 tests/nibbles/NIBBLES.BAS
 examples/*.actual
 site/
+examples/website/addresses.db

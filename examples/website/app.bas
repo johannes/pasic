@@ -1,9 +1,8 @@
 ' Address book website: a PASIC program as a web application.
 '
-' Lists people, shows one address, and adds new ones. The addresses are in an
-' SQLite database in memory. A persistent PDO connection keeps the database
-' alive between requests for as long as the server runs; restarting the
-' server starts again with the sample data.
+' Lists people, shows one address, and adds new ones. The addresses are in
+' the SQLite database file addresses.db next to this file, which the first
+' request creates with sample data. Delete the file to start again.
 '
 '   examples/website/serve        in the container: http://localhost:8080/
 '   php -d extension=build/src/pasic.so -S localhost:8080 examples/website/app.bas
@@ -19,7 +18,6 @@ DEFINT A-Z
 
 CONST ERRMODE = \PDO::ATTR_ERRMODE
 CONST EXCEPTIONS = \PDO::ERRMODE_EXCEPTION
-CONST PERSISTENT = \PDO::ATTR_PERSISTENT
 CONST ASSOC = \PDO::FETCH_ASSOC
 CONST BOUND = \PDO::FETCH_BOUND
 CONST VALIDEMAIL = \FILTER_VALIDATE_EMAIL
@@ -85,13 +83,11 @@ DATA "Clara Jensen", "Nørregade 7", "1165", "Copenhagen", "Denmark", "", "+45 3
 DATA "David Moreau", "3 rue des Lilas", "69003", "Lyon", "France", "david@example.net", ""
 DATA "Emma Rossi", "Via Roma 21", "40121", "Bologna", "Italy", "emma@example.org", "+39 051 555 0199"
 
-' Connects to the database, creating and filling it on the first request.
+' Connects to the database file next to this program; SQLite creates it on
+' the first request, and the table is filled with the sample people.
 FUNCTION OpenDatabase@ ()
-    ' The options array [PDO::ATTR_PERSISTENT => -1]: PHP keeps the
-    ' connection, and with it the in-memory database, after the request.
-    ' user@ and password@ are never assigned, so they are null.
-    options@ = \ARRAY_FILL@(PERSISTENT, 1, -1)
-    db@ = NEW@("PDO", "sqlite::memory:", user@, password@, options@)
+    file$ = \DIRNAME$(SERVER$("SCRIPT_FILENAME")) + "/addresses.db"
+    db@ = NEW@("PDO", "sqlite:" + file$)
     METHOD db@, "setAttribute", ERRMODE, EXCEPTIONS
     METHOD db@, "exec", "CREATE TABLE IF NOT EXISTS people (id INTEGER PRIMARY KEY, name TEXT NOT NULL, street TEXT, zip TEXT, city TEXT, country TEXT, email TEXT, phone TEXT)"
     IF METHOD%(METHOD@(db@, "query", "SELECT COUNT(*) FROM people"), "fetchColumn") = 0 THEN
