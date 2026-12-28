@@ -27,17 +27,30 @@ struct Field {
     std::int64_t size;    // bytes in files: 2/4, 4/8, the string length; nested: its size
     std::uint32_t offset; // the property slot (OBJ_PROP)
     zend_class_entry* nested = nullptr;
+    const struct Layout* inner = nullptr;  // the nested record's layout
+};
+
+// Every record class has its own object handlers, which lead to its layout:
+// an object finds its layout without a lookup.
+struct RecordHandlers {
+    zend_object_handlers handlers;
+    const struct Layout* layout;
 };
 
 struct Layout {
     std::string text;  // the LAYOUT string the class was declared with
     std::vector<Field> fields;
     std::int64_t size = 0;
+    RecordHandlers handlers{};
 };
 
 // The record classes of this request. PHP destroys user classes at the end
-// of every request, and the TYPE's module code declares them again.
-thread_local std::unordered_map<const zend_class_entry*, Layout>* layouts = nullptr;
+// of every request, and the TYPE's module code declares them again. The
+// objects' handlers live in the layouts, and PHP frees the last objects
+// after RSHUTDOWN: a request's layouts are freed when the next one starts.
+using LayoutMap = std::unordered_map<const zend_class_entry*, Layout>;
+thread_local LayoutMap* layouts = nullptr;
+thread_local LayoutMap* finished_layouts = nullptr;
 thread_local std::unordered_map<std::string, zend_class_entry*>* classes_by_name = nullptr;
 
 void throw_error(int code, std::string detail = {}) {
@@ -62,41 +75,50 @@ const Layout* layout_of(const zend_class_entry* ce) {
     return last_layout;
 }
 
+zend_object* record_clone(zend_object* old);
+
+// The layout of a record object, or nullptr if it is none.
+const Layout* layout_of(const zend_object* obj) {
+    if (obj->handlers->clone_obj != record_clone) return nullptr;
+    return reinterpret_cast<const RecordHandlers*>(obj->handlers)->layout;
+}
+
 std::string class_label(const zval* v) {
     if (Z_TYPE_P(v) == IS_OBJECT) return std::format("an object of class {}", sv(Z_OBJCE_P(v)->name));
     return std::string(zend_zval_type_name(v));
 }
 
-zend_object* record_create(zend_class_entry* ce);
-
-// The nested records of a new object: objects of their own, held in
-// readonly properties, which C code may initialize directly.
-void init_nested(zend_object* obj, const Layout& layout) {
+// A new record of a class with its layout. The nested records are objects
+// of their own, held in readonly properties, which C code may initialize
+// directly.
+zend_object* new_record(zend_class_entry* ce, const Layout& layout) {
+    zend_object* obj = zend_objects_new(ce);
+    object_properties_init(obj, ce);
+    obj->handlers = &layout.handlers.handlers;
     for (const Field& f : layout.fields) {
         if (f.kind != 'r') continue;
         zval* slot = OBJ_PROP(obj, f.offset);
-        ZVAL_OBJ(slot, record_create(f.nested));
+        ZVAL_OBJ(slot, new_record(f.nested, *f.inner));
         Z_PROP_FLAG_P(slot) = 0;
     }
+    return obj;
 }
 
+// create_object of the record classes: new, PDO, reflection, ...
 zend_object* record_create(zend_class_entry* ce) {
+    if (const Layout* layout = layout_of(ce)) return new_record(ce, *layout);
     zend_object* obj = zend_objects_new(ce);
     object_properties_init(obj, ce);
     obj->handlers = &record_handlers;
-    if (const Layout* layout = layout_of(ce)) {
-        init_nested(obj, *layout);
-    } else {
-        zend_throw_error(nullptr, "%s: only PASIC TYPEs extend PasicRecord", ZSTR_VAL(ce->name));
-    }
+    zend_throw_error(nullptr, "%s: only PASIC TYPEs extend PasicRecord", ZSTR_VAL(ce->name));
     return obj;
 }
 
 // clone: a deep copy; the nested records are cloned too.
 zend_object* record_clone(zend_object* old) {
     zend_object* obj = zend_objects_clone_obj(old);
-    obj->handlers = &record_handlers;
-    if (const Layout* layout = layout_of(obj->ce)) {
+    obj->handlers = old->handlers;
+    if (const Layout* layout = layout_of(old)) {
         for (const Field& f : layout->fields) {
             if (f.kind != 'r') continue;
             zval* slot = OBJ_PROP(obj, f.offset);
@@ -125,7 +147,7 @@ void copy_fields(zend_object* dst, zend_object* src, const Layout& layout) {
         zval* s = slot_of(src, f);
         if (f.kind == 'r') {
             if (Z_TYPE_P(d) == IS_OBJECT && Z_TYPE_P(s) == IS_OBJECT) {
-                if (const Layout* inner = layout_of(f.nested)) copy_fields(Z_OBJ_P(d), Z_OBJ_P(s), *inner);
+                copy_fields(Z_OBJ_P(d), Z_OBJ_P(s), *f.inner);
             }
             continue;
         }
@@ -143,7 +165,7 @@ void swap_fields(zend_object* a, zend_object* b, const Layout& layout) {
         zval* y = slot_of(b, f);
         if (f.kind == 'r') {
             if (Z_TYPE_P(x) == IS_OBJECT && Z_TYPE_P(y) == IS_OBJECT) {
-                if (const Layout* inner = layout_of(f.nested)) swap_fields(Z_OBJ_P(x), Z_OBJ_P(y), *inner);
+                swap_fields(Z_OBJ_P(x), Z_OBJ_P(y), *f.inner);
             }
             continue;
         }
@@ -160,7 +182,7 @@ zend_object* record_in(zval* v, const zend_class_entry* ce) {
     ZVAL_DEREF(v);
     if (Z_TYPE_P(v) != IS_OBJECT) return nullptr;
     zend_object* obj = Z_OBJ_P(v);
-    if (ce ? obj->ce != ce : !layout_of(obj->ce)) return nullptr;
+    if (ce ? obj->ce != ce : !layout_of(obj)) return nullptr;
     return obj;
 }
 
@@ -189,7 +211,7 @@ bool set_field(zend_object* obj, const Layout& layout, zend_string* name, zval* 
     zval* slot = slot_of(obj, *f);
     if (Z_TYPE_P(value) == IS_ARRAY) return fill(Z_OBJ_P(slot), Z_ARRVAL_P(value));
     if (zend_object* src = record_in(value, f->nested)) {
-        copy_fields(Z_OBJ_P(slot), src, *layout_of(f->nested));
+        copy_fields(Z_OBJ_P(slot), src, *f->inner);
         return true;
     }
     zend_type_error("%s::$%s must be a %s record or an array, %s given", ZSTR_VAL(obj->ce->name), ZSTR_VAL(name),
@@ -198,7 +220,7 @@ bool set_field(zend_object* obj, const Layout& layout, zend_string* name, zval* 
 }
 
 bool fill(zend_object* obj, HashTable* values) {
-    const Layout* layout = layout_of(obj->ce);
+    const Layout* layout = layout_of(obj);
     if (!layout) return false;
     zend_string* key;
     zend_ulong index;
@@ -216,7 +238,7 @@ bool fill(zend_object* obj, HashTable* values) {
 }
 
 void to_array(zend_object* obj, zval* out) {
-    const Layout* layout = layout_of(obj->ce);
+    const Layout* layout = layout_of(obj);
     array_init_size(out, layout ? static_cast<std::uint32_t>(layout->fields.size()) : 0);
     if (!layout) return;
     for (const Field& f : layout->fields) {
@@ -246,7 +268,7 @@ void encode(zend_object* obj, const Layout& layout, std::string& out) {
                 break;
             }
             case 'r':
-                if (Z_TYPE_P(s) == IS_OBJECT) encode(Z_OBJ_P(s), *layout_of(f.nested), out);
+                if (Z_TYPE_P(s) == IS_OBJECT) encode(Z_OBJ_P(s), *f.inner, out);
                 break;
         }
     }
@@ -257,7 +279,7 @@ void decode(zend_object* obj, const Layout& layout, std::string_view& in) {
         zval* d = slot_of(obj, f);
         auto n = static_cast<std::size_t>(f.size);
         if (f.kind == 'r') {
-            if (Z_TYPE_P(d) == IS_OBJECT) decode(Z_OBJ_P(d), *layout_of(f.nested), in);
+            if (Z_TYPE_P(d) == IS_OBJECT) decode(Z_OBJ_P(d), *f.inner, in);
             continue;
         }
         std::string_view part = in.substr(0, n);
@@ -301,6 +323,7 @@ bool parse_layout(zend_class_entry* ce, std::string_view text, Layout& out) {
             const Layout* inner = f.nested ? layout_of(f.nested) : nullptr;
             if (!inner) return false;
             f.kind = 'r';
+            f.inner = inner;
             f.size = inner->size;
         } else {
             std::int64_t n = 0;
@@ -370,7 +393,8 @@ bool is_record(zval* v) { return record_in(v, nullptr) != nullptr; }
 
 void new_record_like(zval* out, zval* prototype) {
     ZVAL_DEREF(prototype);
-    object_init_ex(out, Z_OBJCE_P(prototype));
+    zend_object* proto = Z_OBJ_P(prototype);
+    ZVAL_OBJ(out, new_record(proto->ce, *layout_of(proto)));
 }
 
 bool assign_record(zval* target, zval* value) {
@@ -381,21 +405,24 @@ bool assign_record(zval* target, zval* value) {
                         class_label(value).c_str());
         return false;
     }
-    copy_fields(dst, src, *layout_of(dst->ce));
+    copy_fields(dst, src, *layout_of(dst));
     return true;
 }
 
 void records_request_start() {
     last_class = nullptr;
     last_layout = nullptr;
-    layouts = new std::unordered_map<const zend_class_entry*, Layout>();
+    delete finished_layouts;
+    finished_layouts = nullptr;
+    layouts = new LayoutMap();
     classes_by_name = new std::unordered_map<std::string, zend_class_entry*>();
 }
 
 void records_request_end() {
     last_class = nullptr;
     last_layout = nullptr;
-    delete layouts;
+    delete finished_layouts;
+    finished_layouts = layouts;
     layouts = nullptr;
     delete classes_by_name;
     classes_by_name = nullptr;
@@ -456,7 +483,7 @@ PHP_METHOD(PasicRecord, toBytes) {
     zend_object* obj = self(execute_data);
     std::string out;
     try {
-        encode(obj, *layout_of(obj->ce), out);
+        encode(obj, *layout_of(obj), out);
     } catch (const rt::BasicError& e) {
         throw_error(e.code, e.detail);
         RETURN_THROWS();
@@ -470,7 +497,7 @@ PHP_METHOD(PasicRecord, fromBytes) {
         Z_PARAM_STR(bytes)
     ZEND_PARSE_PARAMETERS_END();
     zend_object* obj = self(execute_data);
-    const Layout& layout = *layout_of(obj->ce);
+    const Layout& layout = *layout_of(obj);
     if (static_cast<std::int64_t>(ZSTR_LEN(bytes)) != layout.size) {
         std::string why = std::format("must be {} bytes long for {}, not {}", layout.size, sv(obj->ce->name), ZSTR_LEN(bytes));
         zend_argument_value_error(1, "%s", why.c_str());
@@ -551,11 +578,20 @@ const zend_function_entry record_methods[] = {
 
 // (class, layout, line, file): declares the class of a TYPE when the module
 // starts, or checks that the class of that name has the same layout.
+zend_long frameless_base();
+
 PHP_FUNCTION(pasic_rt_record_class) {
     zend_string *name, *layout, *file;
-    zend_long line;
-    ARGS("SSlS", &name, &layout, &line, &file);
+    zend_long line, frameless = -1;
+    ARGS("SSlS|l", &name, &layout, &line, &file, &frameless);
     if (!layouts) return;
+    if (frameless != frameless_base()) {
+        // The code calls frameless handlers by their index in PHP's table,
+        // which depends on the extensions loaded before PASIC.
+        zend_throw_error(nullptr, "PASIC: %s was compiled with other PHP extensions loaded (clear the opcache file cache)",
+                         ZSTR_VAL(file));
+        RETURN_THROWS();
+    }
     if (zend_class_entry* existing = lookup(name)) {
         const Layout* known = layout_of(existing);
         if (known && known->text == sv(layout)) return;
@@ -588,7 +624,9 @@ PHP_FUNCTION(pasic_rt_record_class) {
         zend_throw_error(nullptr, "PASIC: cannot declare the class of TYPE %s", ZSTR_VAL(name));
         RETURN_THROWS();
     }
-    layouts->emplace(ce, std::move(parsed));
+    auto [it, added] = layouts->emplace(ce, std::move(parsed));
+    std::memcpy(&it->second.handlers.handlers, &record_handlers, sizeof(zend_object_handlers));
+    it->second.handlers.layout = &it->second;
 }
 
 // (spec, class) -> a new record of the class.
@@ -607,73 +645,130 @@ PHP_FUNCTION(pasic_rt_record_new) {
     object_init_ex(return_value, ce);
 }
 
+// The record operations of compiled code. Each has a frameless variant
+// (PHP 8.4's FRAMELESS_ICALL opcodes, which call without a frame), that the
+// backend uses; the ordinary function is for anything else that calls it.
+
 // (record, record): copies the fields of the second into the first.
-PHP_FUNCTION(pasic_rt_record_assign) {
-    zval *target, *value;
-    ZEND_PARSE_PARAMETERS_START(2, 2)
-        Z_PARAM_ZVAL(target)
-        Z_PARAM_ZVAL(value)
-    ZEND_PARSE_PARAMETERS_END();
+void record_assign_impl(zval* target, zval* value) {
     zend_object* dst = record_in(target, nullptr);
     zend_object* src = dst ? record_in(value, dst->ce) : nullptr;
     if (!src) {
         throw_error(13, std::format("a record is {}", class_label(dst ? value : target)));
-        RETURN_THROWS();
+        return;
     }
-    copy_fields(dst, src, *layout_of(dst->ce));
+    copy_fields(dst, src, *layout_of(dst));
 }
 
-PHP_FUNCTION(pasic_rt_record_swap) {
-    zval *a, *b;
-    ARGS("zz", &a, &b);
+void record_swap_impl(zval* a, zval* b) {
     zend_object* x = record_in(a, nullptr);
     zend_object* y = x ? record_in(b, x->ce) : nullptr;
     if (!y) {
         throw_error(13, std::format("a record is {}", class_label(x ? b : a)));
-        RETURN_THROWS();
+        return;
     }
-    swap_fields(x, y, *layout_of(x->ce));
+    swap_fields(x, y, *layout_of(x));
 }
 
 // (record) -> a copy, for an opaque variable.
-PHP_FUNCTION(pasic_rt_record_to_php) {
-    zval* rec;
-    ARGS("z", &rec);
+void record_to_php_impl(zval* return_value, zval* rec) {
     zend_object* obj = record_in(rec, nullptr);
     if (!obj) {
         throw_error(13, std::format("a record is {}", class_label(rec)));
-        RETURN_THROWS();
+        return;
     }
     RETURN_OBJ(record_clone(obj));
 }
 
 // (record, value, class): copies the fields of a record object of the
 // record's class.
-PHP_FUNCTION(pasic_rt_record_from_php) {
-    zval *target, *value;
-    zend_string* name;
-    ARGS("zzS", &target, &value, &name);
+void record_from_php_impl(zval* target, zval* value, zval* name) {
     zend_object* dst = record_in(target, nullptr);
     zend_object* src = dst ? record_in(value, dst->ce) : nullptr;
     if (!src) {
-        throw_error(13, std::format("expected a {} record, not {}", sv(name), class_label(value)));
-        RETURN_THROWS();
+        throw_error(13, std::format("expected a {} record, not {}",
+                                    Z_TYPE_P(name) == IS_STRING ? sv(Z_STR_P(name)) : "", class_label(value)));
+        return;
     }
-    copy_fields(dst, src, *layout_of(dst->ce));
+    copy_fields(dst, src, *layout_of(dst));
 }
 
 // (value, class): a record parameter must get a record of its class.
-PHP_FUNCTION(pasic_rt_record_check) {
-    zval* value;
-    zend_string* name;
-    ZEND_PARSE_PARAMETERS_START(2, 2)
-        Z_PARAM_ZVAL(value)
-        Z_PARAM_STR(name)
-    ZEND_PARSE_PARAMETERS_END();
-    zend_class_entry* ce = class_named(name);
+void record_check_impl(zval* value, zval* name) {
+    if (Z_TYPE_P(name) != IS_STRING) {
+        zend_wrong_parameter_type_error(2, Z_EXPECTED_STRING, name);
+        return;
+    }
+    zend_class_entry* ce = class_named(Z_STR_P(name));
     if (ce && record_in(value, ce)) return;
-    throw_error(13, std::format("expected a {} record, not {}", sv(name), class_label(value)));
-    RETURN_THROWS();
+    throw_error(13, std::format("expected a {} record, not {}", sv(Z_STR_P(name)), class_label(value)));
+}
+
+PHP_FUNCTION(pasic_rt_record_assign) {
+    zval *target, *value;
+    ARGS("zz", &target, &value);
+    record_assign_impl(target, value);
+}
+ZEND_FRAMELESS_FUNCTION(record_assign, 2) {
+    (void)return_value;
+    record_assign_impl(arg1, arg2);
+}
+
+PHP_FUNCTION(pasic_rt_record_swap) {
+    zval *a, *b;
+    ARGS("zz", &a, &b);
+    record_swap_impl(a, b);
+}
+ZEND_FRAMELESS_FUNCTION(record_swap, 2) {
+    (void)return_value;
+    record_swap_impl(arg1, arg2);
+}
+
+PHP_FUNCTION(pasic_rt_record_to_php) {
+    zval* rec;
+    ARGS("z", &rec);
+    record_to_php_impl(return_value, rec);
+}
+ZEND_FRAMELESS_FUNCTION(record_to_php, 1) { record_to_php_impl(return_value, arg1); }
+
+PHP_FUNCTION(pasic_rt_record_from_php) {
+    zval *target, *value, *name;
+    ARGS("zzz", &target, &value, &name);
+    record_from_php_impl(target, value, name);
+}
+ZEND_FRAMELESS_FUNCTION(record_from_php, 3) {
+    (void)return_value;
+    record_from_php_impl(arg1, arg2, arg3);
+}
+
+PHP_FUNCTION(pasic_rt_record_check) {
+    zval *value, *name;
+    ARGS("zz", &value, &name);
+    record_check_impl(value, name);
+}
+ZEND_FRAMELESS_FUNCTION(record_check, 2) {
+    (void)return_value;
+    record_check_impl(arg1, arg2);
+}
+
+#define FRAMELESS(name, n)                                                                       \
+    const zend_frameless_function_info frameless_##name[] = {                                   \
+        {reinterpret_cast<void*>(ZEND_FRAMELESS_FUNCTION_NAME(name, n)), n}, {nullptr, 0}};
+FRAMELESS(record_assign, 2)
+FRAMELESS(record_swap, 2)
+FRAMELESS(record_to_php, 1)
+FRAMELESS(record_from_php, 3)
+FRAMELESS(record_check, 2)
+#undef FRAMELESS
+
+// Index of record_assign's frameless handler in PHP's table (which ends
+// with nullptr), or -1. The backend compiles this into RecordClass calls.
+zend_long frameless_base() {
+    void* handler = frameless_record_assign[0].handler;
+    for (zend_long i = 0; zend_flf_handlers && zend_flf_handlers[i]; ++i) {
+        if (zend_flf_handlers[i] == handler) return i;
+    }
+    return -1;
 }
 
 ZEND_BEGIN_ARG_INFO_EX(arginfo_any, 0, 0, 0)
@@ -683,10 +778,12 @@ ZEND_END_ARG_INFO()
 }  // namespace
 
 #define RECORD_ENTRY(name) ZEND_NS_FALIAS("PASIC\\Runtime", name, pasic_rt_##name, arginfo_any)
+#define FRAMELESS_ENTRY(name) \
+    ZEND_RAW_FENTRY(ZEND_NS_NAME("PASIC\\Runtime", #name), zif_pasic_rt_##name, arginfo_any, 0, frameless_##name, nullptr)
 
 const zend_function_entry record_functions[] = {
-    RECORD_ENTRY(record_class) RECORD_ENTRY(record_new) RECORD_ENTRY(record_assign) RECORD_ENTRY(record_swap)
-    RECORD_ENTRY(record_to_php) RECORD_ENTRY(record_from_php) RECORD_ENTRY(record_check)
+    RECORD_ENTRY(record_class) RECORD_ENTRY(record_new) FRAMELESS_ENTRY(record_assign) FRAMELESS_ENTRY(record_swap)
+    FRAMELESS_ENTRY(record_to_php) FRAMELESS_ENTRY(record_from_php) FRAMELESS_ENTRY(record_check)
     PHP_FE_END
 };
 

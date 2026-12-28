@@ -481,6 +481,7 @@ private:
         auto* fbc = static_cast<zend_function*>(zend_hash_find_ptr(CG(function_table), lcname));
         if (!fbc) return std::format("runtime function {} is not available", name);
         auto argc = static_cast<std::uint32_t>(args.size());
+        if (call_frameless(fbc, args, result, loc)) return {};
 
         zend_op* init = new_op(ZEND_INIT_FCALL, loc);
         init->extended_value = argc;
@@ -497,6 +498,69 @@ private:
         zend_op* do_call = new_op(zend_get_call_op(&init_copy, fbc), loc);
         if (!result.is_none()) set_result(do_call, result, IS_VAR);
         return {};
+    }
+
+    // Index of a frameless handler in PHP's table, as PHP's compiler finds it
+    // (the table ends with nullptr); UINT32_MAX if it is not there.
+    // Index of the first PASIC frameless handler (record_assign's), or -1.
+    static std::int64_t frameless_base() {
+        auto* fbc = static_cast<zend_function*>(zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("pasic\\runtime\\record_assign")));
+        const zend_frameless_function_info* info = fbc ? frameless_info(fbc, 2) : nullptr;
+        std::uint32_t index = info ? frameless_index(info->handler) : UINT32_MAX;
+        return index == UINT32_MAX ? -1 : index;
+    }
+
+    static std::uint32_t frameless_index(void* handler) {
+        for (std::uint32_t i = 0; zend_flf_handlers && zend_flf_handlers[i]; ++i) {
+            if (zend_flf_handlers[i] == handler) return i;
+        }
+        return UINT32_MAX;
+    }
+
+    // The frameless variant of an internal function for `argc` arguments, if
+    // it has one.
+    static const zend_frameless_function_info* frameless_info(const zend_function* fbc, std::size_t argc) {
+        if (fbc->type != ZEND_INTERNAL_FUNCTION || !fbc->internal_function.frameless_function_infos) return nullptr;
+        for (const auto* info = fbc->internal_function.frameless_function_infos; info->handler; ++info) {
+            if (info->num_args == argc) return info;
+        }
+        return nullptr;
+    }
+
+    // A call as FRAMELESS_ICALL_n (PHP 8.4): no call frame, the arguments are
+    // the operands. Only for by-value arguments; records count as values,
+    // since they are passed as their objects. False if not possible.
+    bool call_frameless(const zend_function* fbc, const std::vector<ir::Arg>& args, const Value& result,
+                        SourceLocation loc) {
+        if (args.size() > 3) return false;
+        const zend_frameless_function_info* info = frameless_info(fbc, args.size());
+        if (!info) return false;
+        std::uint32_t index = frameless_index(info->handler);
+        if (index == UINT32_MAX) return false;
+        for (const ir::Arg& a : args) {
+            if (a.ref && !a.record) return false;
+        }
+        std::vector<Value> values;
+        for (const ir::Arg& a : args) {
+            if (!a.ref) values.push_back(a.value);
+            else values.push_back(a.ref->path.empty() ? a.ref->base : fetch_for_read(*a.ref, Value::none(), loc));
+        }
+        zend_op* o = new_op(static_cast<std::uint8_t>(ZEND_FRAMELESS_ICALL_0 + args.size()), loc);
+        o->extended_value = index;
+        if (values.size() > 0) set_operand(o->op1, o->op1_type, values[0]);
+        if (values.size() > 1) set_operand(o->op2, o->op2_type, values[1]);
+        // The VM always writes the result: an unused one is a TMP to free.
+        Value out = result.is_none() ? fresh_temp(IS_TMP_VAR) : result;
+        set_result(o, out, IS_TMP_VAR);
+        if (values.size() > 2) {
+            zend_op* data = new_op(ZEND_OP_DATA, loc);
+            set_operand(data->op1, data->op1_type, values[2]);
+        }
+        if (result.is_none()) {
+            zend_op* f = new_op(ZEND_FREE, loc);
+            set_operand(f->op1, f->op1_type, out);
+        }
+        return true;
     }
 
     void call_named(std::string_view name, std::vector<Value> values, const Value& result, SourceLocation loc) {
@@ -885,6 +949,9 @@ private:
                     std::vector<ir::Arg> args(in.args.begin(), in.args.begin() + 3);
                     auto file = static_cast<std::size_t>(in.args[3].value.int_value);
                     args.push_back(ir::Arg{Value::of_string(file < module_.files.size() ? module_.files[file] : std::string())});
+                    // The frameless handlers' place in PHP's table, which the
+                    // compiled code uses: a cached file must run with the same.
+                    args.push_back(ir::Arg{Value::of_int(frameless_base())});
                     return call_known(runtime_function_name(in.fn), args, in.result, in.loc);
                 }
                 std::string err = call_known(runtime_function_name(in.fn), in.args, in.result, in.loc);

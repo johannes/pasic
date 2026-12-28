@@ -230,7 +230,8 @@ Implementing this showed that a record `acc` and an opaque variable `acc@` were 
 ### Zend backend
 
 - Field access: `FETCH_OBJ_R`, `FETCH_OBJ_W`, `ASSIGN_OBJ`, with constant property names and three cache slots each, as PHP compiles `$a->field`; `FETCH_OBJ_W` with `ZEND_FETCH_REF` + `SEND_REF` for a field passed by reference.
-- `record_class` gets the `TYPE`'s file name from `Module::files`.
+- `record_class` gets the `TYPE`'s file name from `Module::files`, and the index of PASIC's frameless handlers (see Performance).
+- Runtime functions with a frameless variant for their number of arguments are called with `FRAMELESS_ICALL_n`, when all arguments are values or records.
 
 ### Runtime
 
@@ -253,21 +254,29 @@ Implementing this showed that a record `acc` and an opaque variable `acc@` were 
 
 ### Performance
 
-Measured with PHP 8.4 in the dev container, before and after (the old array records against the new objects), without and with the tracing JIT:
+Measured with PHP 8.4 in the dev container, the array records before this change against the objects, with `pasic.so` built as `Release` (`build.sh` builds without optimization, which makes the runtime's C++ several times slower) and the best of five runs:
 
 | Loop | Arrays | Objects | Arrays, JIT | Objects, JIT |
 |---|---|---|---|---|
-| 2,000,000 × two numeric field updates | 195 ms | 133 ms | 119 ms | 94 ms |
-| 200,000 × element field writes `big(i).x = i` | 60 ms | 21 ms | 53 ms | 13 ms |
-| 500,000 × fixed-length string writes | 20 ms | 57 ms | 13 ms | 50 ms |
-| 500,000 × record copies `q = p` | 16 ms | 77 ms | 9 ms | 68 ms |
-| `DIM big(1 TO 200000)` | 2 ms | 32 ms | 2 ms | 30 ms |
+| 2,000,000 × two numeric field updates | 188 ms | 130 ms | 114 ms | 89 ms |
+| 200,000 × element field writes `big(i).x = i` | 53 ms | 14 ms | 47 ms | 10 ms |
+| 500,000 × fixed-length string writes | 19 ms | 55 ms | 13 ms | 49 ms |
+| 500,000 × record copies `q = p` | 16 ms | 26 ms | 9 ms | 18 ms |
+| `DIM big(1 TO 200000)` | 2 ms | 17 ms | 2 ms | 17 ms |
 
 Field access is faster: a cached property offset instead of a hash lookup, and no separation of the array. Fixed-length writes pay for the hook, record copies for a runtime call (where an array copy was a reference count), and `DIM` for one object per element.
+
+What makes the record operations cheaper:
+
+- **Frameless calls.** `record_assign`, `record_swap`, `record_check`, `record_to_php`, and `record_from_php` have frameless variants (PHP 8.4), and the backend calls them with `FRAMELESS_ICALL_n`: no call frame, the arguments are the opcode's operands. The opcodes name the handler by its index in PHP's table, which depends on the extensions loaded before PASIC; `record_class` gets the index the file was compiled with and stops with an error if it differs, so a file from opcache's file cache cannot call the wrong function.
+- **Object handlers per class.** Every record class has its own copy of the object handlers, followed by a pointer to its layout, so `copy_fields` and the other operations find the layout from `obj->handlers`, without a lookup. Because PHP frees the last objects after the module's RSHUTDOWN, a request's layouts (and with them the handlers) are freed when the next request starts.
+- Strings are not copied: a fixed-length field's string is shared, with PHP's reference count, until one of the records changes it.
+
+**Lazy elements with PHP's lazy objects** do not help `DIM`: a lazy ghost is a full object, property slots included, plus bookkeeping. Measured in PHP 8.4, making 200,000 ghosts takes 28 ms and 180 bytes each, against 18 ms and 116 bytes for ordinary objects. `DIM` already costs what PHP needs to make the objects (17 ms for 200,000).
 
 ## Open questions
 
 1. **PASIC's conversion rules for PHP writes to numeric fields.** With plain typed properties, PHP writes follow PHP's rules (`true` is 1, `null` is an error, fractions are truncated with a deprecation). `set` hooks on every numeric field would apply DESIGN.md section 8.1 exactly, at the cost of a hook call on every access: the fixed-length string row of the benchmark shows what that costs. Plain properties are kept.
-2. **Lazy elements for large record arrays**, if eager objects turn out to cost too much in real programs.
-3. **Faster fixed-length writes and copies from PASIC**, by storing into the property slots directly or inlining copies field by field.
+2. **Lazy elements for large record arrays**, if eager objects turn out to cost too much in real programs. This means elements that are `null` until first used, and a check on every element access, in compiled code and in the runtime (`PasicArray`, `FOREACH`, `GET`/`PUT`, `SWAP`, `ERASE`, `REDIM PRESERVE`); PHP's lazy objects cost more than eager ones (see Performance).
+3. **Faster fixed-length writes from PASIC**, by storing into the property slot directly, since the compiler has padded the value already.
 4. **Records as `FUNCTION` results.** QuickBASIC has none. With objects they would be easy, and useful for PHP callers (`function load(): pasic\Person`). This is left for later, as a PASIC extension.
