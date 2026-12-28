@@ -1074,7 +1074,9 @@ private:
             case RuntimeFn::IterOpen:
             case RuntimeFn::IterNext:
             case RuntimeFn::IterKey:
-            case RuntimeFn::IterValue: rt::raise(73, "PHP interop needs the Zend backend");
+            case RuntimeFn::IterValue:
+            case RuntimeFn::UsingValue:
+            case RuntimeFn::WriteValue: rt::raise(73, "PHP interop needs the Zend backend");
 
             default:
                 // The console capability (CLS, LOCATE, PLAY, ...) is not

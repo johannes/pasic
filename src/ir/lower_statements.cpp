@@ -121,6 +121,8 @@ Result<void> lower_print(Lowerer& l, const PrintStmt& s) {
             PASIC_TRY(Value v, l.expression(*item.expr));
             if (v.type == Type::String) {
                 l.emit_call_void(RuntimeFn::UsingString, {chan, std::move(v)}, item.expr->loc);
+            } else if (v.type == Type::Opaque) {
+                l.emit_call_void(RuntimeFn::UsingValue, {chan, std::move(v)}, item.expr->loc);
             } else {
                 PASIC_TRY(v, l.convert(std::move(v), Type::Double, item.expr->loc));
                 l.emit_call_void(RuntimeFn::UsingNumber, {chan, std::move(v)}, item.expr->loc);
@@ -171,6 +173,8 @@ Result<void> lower_write(Lowerer& l, const WriteStmt& s) {
         PASIC_TRY(Value v, l.expression(*s.values[i]));
         if (v.type == Type::String) {
             l.emit_call_void(RuntimeFn::WriteString, {chan, std::move(v)}, s.loc);
+        } else if (v.type == Type::Opaque) {
+            l.emit_call_void(RuntimeFn::WriteValue, {chan, std::move(v)}, s.loc);
         } else {
             PASIC_TRY(v, l.convert(std::move(v), Type::Double, s.values[i]->loc));
             l.emit_call_void(RuntimeFn::WriteNumber, {chan, std::move(v)}, s.loc);

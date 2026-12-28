@@ -32,3 +32,11 @@ On a web server there is no keyboard: input is empty, and the first `INPUT` rais
 ### Opaque values
 
 `PRINT` writes a PHP value held in an `@` variable as PHP's `echo` does: numbers without the blanks BASIC puts around them (`42`, `2.5`, `1.0E+100`), `null` and `false` as nothing, `true` as `1`, and objects through their `__toString` method. An array prints `Array` with PHP's warning, and an object without `__toString` is a PHP `Error` (ERR 255). For a BASIC-style number, assign it to a typed variable first (`n% = v@`); for a look inside arrays and objects, use `\PRINT_R(v@)` or `\VAR_DUMP(v@)`.
+
+`WRITE` writes an `@` value as a field that `INPUT #` reads back as the same value, by its PHP type: a string in quotes (`"007"` stays a string), a number in `WRITE`'s number format, `true` and `false` as `-1` and `0`, `null` as an empty field, and an object through `__toString`, in quotes. An array or another object is error 13.
+
+In `PRINT USING`, the field decides how an `@` value converts, as the type of a variable does in an assignment: a numeric field (`#`, `**`, `$$`, `^^^^`) takes it as `n# = v@` would (numeric strings work, `null` is 0, `true` is -1), a string field (`!`, `\  \`, `&`) as `s$ = v@` would (`null` is `""`, `true` is `"-1"`). A value that does not convert is error 13:
+
+```basic
+PRINT USING "& costs ##.##"; ITEM@(row@, "name"); ITEM@(row@, "price")   ' "9.5" or 9.5
+```

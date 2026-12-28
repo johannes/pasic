@@ -1,0 +1,11 @@
+"Ann","007",3,.25,-1,0,,1
+"a.txt"
+Ann|007| 3 |-1 ||
+error 13 Type mismatch: WRITE cannot write an array
+error 13 Type mismatch: WRITE cannot write an object
+Ann costs  9.50 (3 items, zip 007)
+0.25 -1  A
+error 13 Type mismatch: "Ann" is not a number
+error 13 Type mismatch: an array can only be stored in an opaque (@) variable
+end
+exit: 0

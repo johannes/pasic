@@ -111,6 +111,9 @@ public:
     // Returns literal text up to the next field, then the formatted item.
     std::string number(double v);
     std::string string(std::string_view s);
+    // Whether the next field takes a string (!, \  \, &); false for a
+    // numeric field, and for a format without fields (number() raises 5).
+    bool next_field_is_string() const;
     // Literal text up to the next field or the end of the format.
     std::string end();
 

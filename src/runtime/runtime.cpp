@@ -513,6 +513,21 @@ std::string UsingFormatter::literal() {
     }
 }
 
+bool UsingFormatter::next_field_is_string() const {
+    std::size_t p = pos_;
+    int wraps = 0;
+    for (;;) {
+        if (p >= format_.size()) {
+            if (++wraps > 1 || format_.empty()) return false;
+            p = 0;
+            continue;
+        }
+        if (starts_numeric_field(format_, p)) return false;
+        if (starts_string_field(format_, p)) return true;
+        p += format_[p] == '_' && p + 1 < format_.size() ? 2 : 1;
+    }
+}
+
 std::string UsingFormatter::number(double v) {
     std::string out = literal();
     if (!starts_numeric_field(format_, pos_)) raise(13);

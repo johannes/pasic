@@ -18,9 +18,13 @@
     X(UsingBegin, "using_begin")      /* (chan, format) PRINT USING */                     \
     X(UsingNumber, "using_number")    /* (chan, d) */                                      \
     X(UsingString, "using_string")    /* (chan, s) */                                      \
+    X(UsingValue, "using_value")      /* (chan, opaque) converted to what the next field  \
+                                         takes, as an assignment would */                  \
     X(UsingEnd, "using_end")          /* (chan) trailing literal text */                   \
     X(WriteString, "write_string")    /* (chan, s) quoted */                               \
     X(WriteNumber, "write_number")    /* (chan, d) */                                      \
+    X(WriteValue, "write_value")      /* (chan, opaque) by its PHP type: strings quoted,  \
+                                         numbers, booleans -1/0, null an empty field */      \
     X(WriteSeparator, "write_separator") /* (chan) ',' */                                  \
     /* INPUT, LINE INPUT */                                                                \
     X(InputBegin, "input_begin")      /* (prompt, question_mark, fields) keyboard: read a  \

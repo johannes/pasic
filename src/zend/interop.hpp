@@ -13,6 +13,10 @@ namespace pasic::zend_host {
 // PasicError, registered by the module; interop errors are thrown as it.
 extern zend_class_entry* error_class;
 
+// Converts a PHP value to an ir::php_kind (0 integer, 1 double, 2 string,
+// 3 opaque) by the PHP call result rules (DESIGN.md section 8.1); false
+// with error 13 thrown if it does not convert.
+bool convert_php(zval* v, zend_long kind, zval* out);
 // Registers PasicArray (MINIT).
 void register_interop_classes();
 

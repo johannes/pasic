@@ -945,6 +945,8 @@ ZEND_END_ARG_INFO()
 
 }  // namespace
 
+bool convert_php(zval* v, zend_long kind, zval* out) { return convert(v, kind, out); }
+
 #define INTEROP_ENTRY(name) ZEND_NS_FALIAS("PASIC\\Runtime", name, pasic_rt_##name, arginfo_any)
 
 const zend_function_entry interop_functions[] = {

@@ -567,6 +567,20 @@ RT_FUNCTION(using_string) {
     ARGS("lS", &chan, &s);
     GUARD_BEGIN output(chan).write(state().using_.string(sv(s))); GUARD_END
 }
+// PRINT USING with an @ value: the next field decides, as the type of a
+// variable decides in an assignment (n# = v@, s$ = v@).
+RT_FUNCTION(using_value) {
+    zend_long chan;
+    zval* v;
+    ARGS("lz", &chan, &v);
+    bool string_field = state().using_.next_field_is_string();
+    zval converted;
+    if (!pasic::zend_host::convert_php(v, string_field ? 2 : 1, &converted)) RETURN_THROWS();
+    std::string str = string_field ? std::string(sv(Z_STR(converted))) : std::string();
+    double num = string_field ? 0.0 : Z_DVAL(converted);
+    zval_ptr_dtor(&converted);
+    GUARD_BEGIN output(chan).write(string_field ? state().using_.string(str) : state().using_.number(num)); GUARD_END
+}
 RT_FUNCTION(using_end) {
     zend_long chan;
     ARGS("l", &chan);
@@ -583,6 +597,39 @@ RT_FUNCTION(write_number) {
     double v;
     ARGS("ld", &chan, &v);
     GUARD_BEGIN output(chan).write(rt::write_number(v)); GUARD_END
+}
+// WRITE with an @ value: a field that INPUT # reads back as the same
+// value, by the value's PHP type. Numbers in BASIC's WRITE format, true and
+// false as -1 and 0, null as an empty field; arrays and objects without
+// __toString are error 13.
+RT_FUNCTION(write_value) {
+    zend_long chan;
+    zval* v;
+    ARGS("lz", &chan, &v);
+    ZVAL_DEREF(v);
+    GUARD_BEGIN
+    switch (Z_TYPE_P(v)) {
+        case IS_UNDEF:
+        case IS_NULL: return;
+        case IS_FALSE: output(chan).write(rt::write_number(0)); return;
+        case IS_TRUE: output(chan).write(rt::write_number(-1)); return;
+        case IS_LONG: output(chan).write(rt::write_number(static_cast<double>(Z_LVAL_P(v)))); return;
+        case IS_DOUBLE: output(chan).write(rt::write_number(Z_DVAL_P(v))); return;
+        case IS_STRING: output(chan).write(rt::write_string(sv(Z_STR_P(v)))); return;
+        case IS_OBJECT:
+            if (Z_OBJCE_P(v)->__tostring) {
+                zend_string* s = zval_try_get_string_func(v);
+                if (!s) RETURN_THROWS();
+                std::string text = rt::write_string(sv(s));
+                zend_string_release(s);
+                output(chan).write(text);
+                return;
+            }
+            rt::raise(13, "WRITE cannot write an object");
+        default:
+            rt::raise(13, std::format("WRITE cannot write {}", Z_TYPE_P(v) == IS_ARRAY ? "an array" : "this value"));
+    }
+    GUARD_END
 }
 RT_FUNCTION(write_separator) {
     zend_long chan;
@@ -1399,7 +1446,7 @@ static const zend_function_entry pasic_functions[] = {
     RT_ENTRY(print_string) RT_ENTRY(print_integer) RT_ENTRY(print_double) RT_ENTRY(print_zone)
     RT_ENTRY(print_newline) RT_ENTRY(print_tab) RT_ENTRY(print_spc) RT_ENTRY(using_begin)
     RT_ENTRY(using_number) RT_ENTRY(using_string) RT_ENTRY(using_end) RT_ENTRY(write_string)
-    RT_ENTRY(write_number) RT_ENTRY(write_separator)
+    RT_ENTRY(write_number) RT_ENTRY(write_value) RT_ENTRY(using_value) RT_ENTRY(write_separator)
     RT_ENTRY(input_begin) RT_ENTRY(input_number) RT_ENTRY(input_string) RT_ENTRY(line_input)
     RT_ENTRY(cint) RT_ENTRY(int) RT_ENTRY(fix) RT_ENTRY(abs) RT_ENTRY(sgn) RT_ENTRY(sqr) RT_ENTRY(sin)
     RT_ENTRY(cos) RT_ENTRY(tan) RT_ENTRY(atn) RT_ENTRY(exp) RT_ENTRY(log) RT_ENTRY(rnd) RT_ENTRY(randomize)
