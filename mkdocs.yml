@@ -45,6 +45,7 @@ exclude_docs: |
 nav:
   - Home: index.md
   - Getting started: getting-started.md
+  - How it works: how-it-works.md
   - QuickBASIC compatibility:
       - Overview: qbasic/index.md
       - Source code: qbasic/source.md
