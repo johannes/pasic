@@ -2,7 +2,7 @@
 
 PASIC is a QuickBASIC-style BASIC dialect that compiles to Zend opcodes and runs inside PHP 8 as a native extension. See [DESIGN.md](DESIGN.md) for the language and architecture. Consult it before major design or implementation decisions.
 
-The user documentation is in [docs/](docs/index.md): what PASIC supports compared with QuickBASIC, and the PASIC extensions. Build it with `pip install -r docs/requirements.txt && mkdocs serve`; `.readthedocs.yaml` and `.github/workflows/docs.yml` publish it on Read the Docs or GitHub Pages.
+The user documentation is at **https://johannes.github.io/pasic/**: what PASIC supports compared with QuickBASIC, and the PASIC extensions. Its source is in [docs/](docs/index.md); build it locally with `pip install -r docs/requirements.txt && mkdocs serve`; `.readthedocs.yaml` and `.github/workflows/docs.yml` publish it on Read the Docs or GitHub Pages.
 
 ## Status
 
@@ -37,7 +37,7 @@ NEXT
 Examples (run with `./pasic-run examples/<name>.bas`):
 
 - `examples/addressbook.bas`: an address book in an in-memory SQLite database through PDO (needs the `pdo_sqlite` extension).
-- `examples/website/`: an address book website in PASIC alone, with an SQLite database file, on PHP's built-in web server (`examples/website/serve`, then http://localhost:8080/); docs/examples/website.md walks through it.
+- `examples/website/`: an address book website in PASIC alone, with an SQLite database file, on PHP's built-in web server (`examples/website/serve`, then http://localhost:8080/); [the documentation](https://johannes.github.io/pasic/examples/website/) walks through it.
 - `examples/jit.bas`: integer and floating-point loops to compare PHP's JIT with the interpreter; run with `JITINFO=1` for timings and JIT status.
 - `examples/call_basic.php`: PHP code calling the `SUB`s and `FUNCTION`s of a PASIC library (`examples/geometry.inc.bas`): values and variables by reference, callbacks, named arguments, and reflection.
 - `examples/reflection.bas`: PASIC `SUB`s and `FUNCTION`s are PHP functions (`pasic\<name>`, such as `pasic\twice` for `Twice%`); the program finds and describes its own procedures with PHP's Reflection API.
