@@ -48,8 +48,12 @@ binary form. The `pasic` CLI and the unit tests link libc++ dynamically.
 |---|---|---|
 | libpulse (PipeWire or PulseAudio), libasound (ALSA), JACK | Linux | Audio output |
 | PHP's PDO SQLite driver (`php8.4-sqlite3`, PHP-3.01; SQLite is public domain) | any | Only for `examples/addressbook.bas` and its test, which is skipped without it |
+| Common PHP extensions: mbstring, intl (ICU), XML (libxml2), cURL, BCMath, GMP, zip (libzip), readline (libedit); opcache | any | Enabled in the development container for PHP interop and examples; PASIC itself needs none of them |
 | CoreAudio | macOS | Audio output |
 | WASAPI / DirectSound / WinMM | Windows | Audio output |
+
+The development container also includes valgrind (GPL-2.0) and gdb (GPL-3.0)
+for checking the extension; they are tools, not dependencies.
 
 The development container includes `libpulse0` and `libasound2t64`, so
 `./pasic-run` can play sound through the host's PipeWire or PulseAudio

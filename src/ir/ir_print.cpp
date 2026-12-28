@@ -64,6 +64,9 @@ std::string_view op_name(Op op) {
         case Op::CallPhp: return "callphp";
         case Op::CallMethod: return "callmethod";
         case Op::CallNew: return "callnew";
+        case Op::IterBegin: return "iter.begin";
+        case Op::IterFetch: return "iter.fetch";
+        case Op::IterEnd: return "iter.end";
         case Op::Return: return "return";
         case Op::Jump: return "jump";
         case Op::JumpIfFalse: return "jumpif.false";
@@ -154,7 +157,8 @@ void print_function(std::string& out, const Module& module, const Function& fn) 
             for (const auto& [v, l] : in.cases) line += std::format(" {}->L{}", v, l);
             line += std::format(" else->L{}", in.label);
         }
-        if (in.op == Op::Jump || in.op == Op::JumpIfFalse || in.op == Op::JumpIfTrue || in.op == Op::Gosub) {
+        if (in.op == Op::Jump || in.op == Op::JumpIfFalse || in.op == Op::JumpIfTrue || in.op == Op::Gosub ||
+            in.op == Op::IterBegin || in.op == Op::IterFetch) {
             line += std::format(" -> L{}", in.label);
         }
         out += line + '\n';

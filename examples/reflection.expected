@@ -1,12 +1,12 @@
 Hello, reflection
 Hello PHP!! 4  3 
 
-TWICE%(&N%) in reflection.bas lines 66 to 68 
-GREETING$(&WHO$, &TIMES%) in reflection.bas lines 70 to 72 
-AVERAGE#(&VALUES#()) in reflection.bas lines 74 to 80 
-HELLO(&WHO$) in reflection.bas lines 82 to 84 
-SWAP2(&A%, &B%) in reflection.bas lines 86 to 88 
-FIND$(&NAME$) in reflection.bas lines 39 to 50 
-DESCRIBE(&FN) in reflection.bas lines 52 to 64 
+pasic\TWICE%(&N%) in reflection.bas lines 58 to 60 
+pasic\GREETING$(&WHO$, &TIMES%) in reflection.bas lines 62 to 64 
+pasic\AVERAGE#(&VALUES#()) in reflection.bas lines 66 to 72 
+pasic\HELLO(&WHO$) in reflection.bas lines 74 to 76 
+pasic\SWAP2(&A%, &B%) in reflection.bas lines 78 to 80 
+pasic\FIND$(&NAME$) in reflection.bas lines 39 to 42 
+pasic\DESCRIBE(&FN) in reflection.bas lines 44 to 56 
 NoSuchSub: not a PHP function
 exit: 0

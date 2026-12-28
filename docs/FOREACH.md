@@ -90,7 +90,7 @@ NEXT
 - A fixed-length string variable is padded or truncated as on assignment. A record variable can receive elements of a record array of the same `TYPE`. A record from PHP is a type mismatch, because PHP values have no PASIC record type.
 - After the loop the variables keep the last values assigned. If there are no elements, the body does not run and the variables are unchanged.
 - The source expression is evaluated once, before the first step.
-- `GOTO` out of the loop and `EXIT FOR` are allowed; `GOTO` into the body is not (the same check as for `FOR`). `RETURN` from a `GOSUB` inside the body behaves as in `FOR` loops.
+- `GOTO` out of the loop and `EXIT FOR` are allowed; `GOTO` into the body is not (the same check as for `FOR`). `RETURN` from a `GOSUB` inside the body behaves as in `FOR` loops. For PHP sources, every way out of the loop frees the iterator at once (see Implementation).
 
 ### PHP sources (`@`)
 
@@ -150,32 +150,43 @@ L_end:
 
 The walk is linear over the storage, so it works for any number of dimensions, also for array parameters whose dimensions are only known at run time. `ArrayCount` and `ArraySubscript` exist in both hosts; the interpreter runs this form fully.
 
-### PHP sources: iterator runtime functions
+### PHP sources: IR
 
-| Function | Meaning |
-|---|---|
-| `IterOpen(source) -> @` | Validates the source (error 13) and returns a `PASIC\Runtime\Iteration` object: a snapshot of an array with a hash position, or the object's `zend_object_iterator` (`get_iterator`, the same C interface `FE_RESET` uses: `Iterator`, `IteratorAggregate`, generators, internal classes such as `PDOStatement`), rewound. |
-| `IterNext(it) -> i` | Moves to the next element (the first on the first call) and keeps its key and value; -1 if there is one, 0 at the end. |
-| `IterKey(it) -> @`, `IterValue(it) -> @` | The current key and value; the targets convert them with `FromPhp`. |
+The lowering emits three backend-neutral operations; the iterator is a hidden variable of type `Opaque`, which a backend may use or not:
 
 ```
-.fe_iter = IterOpen(source)          ' hidden variable of type Opaque
+IterBegin .fe_iter = source, L_end   ' error 13 unless an array or a Traversable object
 L_top:
-  if not IterNext(.fe_iter) goto L_end
-  key   = IterKey(.fe_iter)          ' converted by the store
-  value = IterValue(.fe_iter)
+  IterFetch .fe_value, .fe_key = .fe_iter, L_end   ' next element, or jump at the end
+  key   = .fe_key                    ' converted by the store
+  value = .fe_value
   body
 L_next:
   goto L_top
 L_end:
-  .fe_iter = null                    ' releases the iterator at once
+  IterEnd .fe_iter                   ' releases the iterator
 ```
 
-The iterator lives in a hidden compiled variable, not a temporary, so `GOTO` out of the loop, `EXIT FOR`, errors, and `RESUME` need no special cleanup: the variable is freed with the frame or overwritten on the next run. The `Iteration` object takes part in cycle collection.
+Every jump out of the loop releases the iterators it leaves: `EXIT FOR`, `EXIT DO`, `EXIT SUB`/`FUNCTION`, `GOTO` and `ON … GOTO` to a label outside (also back to before the loop, which restarts it). For these the lowering emits `IterEnd .fe_iter, 1` (an early release) on the jump's path; for `ON … GOTO`, which is one `Switch`, through a small trampoline per case. `GOTO` or `GOSUB` into the body of a `FOREACH` over a PHP value is a compile error, because the iterator would not exist there.
 
-### Native opcodes on Zend (not done)
+### Zend: PHP's own opcodes
 
-Zend has dedicated opcodes (`FE_RESET_R`, `FE_FETCH_R`, `FE_FREE`). They would avoid three internal calls per step. `FE_RESET_R` leaves a live temporary that must be freed on every path out (`EXIT FOR`, `GOTO` to an outer label, `RESUME` into another statement, the `ON ERROR` catch block) and needs a live range for exceptions; a new IR form with explicit exit edges would carry that information. This is purely a performance step and should be measured first.
+| IR | Opcodes |
+|---|---|
+| `IterBegin` | `iter_check(source)` (error 13, see above), then `FE_RESET_R` into a loop `VAR`, jumping to `L_end` for an empty source |
+| `IterFetch` | `FE_FETCH_R` of the loop `VAR` straight into the value's CV, the key as its result `TMP`, jumping to `L_end` at the end |
+| `IterEnd` | `FE_FREE` of the loop `VAR`; an early release is marked `ZEND_FREE_ON_RETURN`, so it does not end the `VAR`'s live range |
+
+`pass_two` computes the loop's live range, so an exception inside the loop frees the iterator as for a PHP `foreach`. This is the same code PHP compiles for `foreach ($a as $k => $v)`, and the optimizer and the JIT treat it as such (array loops are compiled to direct hash walks).
+
+Two cases keep the iterator in its variable instead, as a `PASIC\Runtime\Iteration` object (`iter_open`, `iter_next`, `iter_key`, `iter_value`, a snapshot of an array with a hash position, or the object's `zend_object_iterator`, rewound):
+
+- Functions (and the module code) with `ON ERROR`: when an error is caught, PHP frees the live loop `VAR`s before the handler runs, and `RESUME` would continue the loop with a freed iterator. The variable survives the catch.
+- Functions with a `GOSUB` inside a `FOREACH` over a PHP value: `RETURN` jumps back through PHP's return dispatch (a `SWITCH` on the return address), so there are paths into the loop on which the loop `VAR` is not defined. Opcache's SSA construction cannot handle that (it crashes). Moving the subroutine body into a `SUB` avoids the fallback.
+
+The fallback costs three internal calls per element; both forms give the same results.
+
+Known limitation: a `GOSUB` subroutine that is outside the loop and leaves it with `GOTO` (not `RETURN`) skips the release of the loop's iterator; the iterator is then freed with the frame, at the end of the function or program.
 
 ### IR interpreter
 

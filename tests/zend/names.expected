@@ -1,0 +1,9 @@
+Hello, from names_a
+pasic\hello: exists
+pasic\twice%: exists
+pasic\TWICE%: exists
+pasic\nosuch: missing
+pasic\TWICE% 1 parameter, by reference: true
+ParseError: cannot redeclare SUB HELLO: PHP function pasic\hello already exists (declared in names_a.inc.bas on line 6)
+Hello, PHP
+exit: 0

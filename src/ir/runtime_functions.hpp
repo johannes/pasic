@@ -127,8 +127,10 @@
     X(Command, "command")             /* () -> COMMAND$ */                                 \
     X(LoadPhp, "load_php")            /* (path) LOAD "x.php": require once */              \
     X(ArrayObject, "array_object")    /* (&array, kind, length) -> PasicArray (opaque) */  \
+    X(IterCheck, "iter_check")        /* (value) -> value; error 13 unless an array or     \
+                                         Traversable  FOREACH on FE_RESET (Zend) */           \
     X(IterOpen, "iter_open")          /* (value) -> iteration (opaque); error 13 unless an  \
-                                         array or Traversable  FOREACH */                    \
+                                         array or Traversable  FOREACH with ON ERROR (Zend) */ \
     X(IterNext, "iter_next")          /* (iteration) -> i  -1: moved to the next element */ \
     X(IterKey, "iter_key")            /* (iteration) -> current key (opaque) */            \
     X(IterValue, "iter_value")        /* (iteration) -> current value (opaque) */          \

@@ -119,10 +119,22 @@ public:
     Value emit_call_ref(RuntimeFn fn, Type type, std::vector<Arg> args, SourceLocation loc);
 
     enum class LoopKind { For, Do };
-    void push_loop(LoopKind kind, std::uint32_t exit_label) { loops_.push_back({kind, exit_label}); }
+    // `iterator`: the variable of a FOREACH over a PHP value, released on
+    // every jump out of the loop.
+    void push_loop(LoopKind kind, std::uint32_t exit_label, std::optional<std::uint32_t> iterator = {}) {
+        loops_.push_back({kind, exit_label, iterator});
+    }
     void pop_loop() { loops_.pop_back(); }
     // Exit label of the innermost loop of `kind`, or nullopt.
     std::optional<std::uint32_t> loop_exit(LoopKind kind) const;
+    // EXIT FOR / EXIT DO: releases the iterators of the loops left.
+    Result<void> exit_loop(LoopKind kind, SourceLocation loc);
+    // GOTO label; ON GOTO / ON GOSUB / GOSUB targets are recorded with
+    // note_jump. Jumps out of FOREACH loops release their iterators; jumps
+    // into them are errors (finish_function).
+    void goto_label(const ast::LabelRef& target, SourceLocation loc);
+    void note_jump(std::size_t instr, std::optional<std::size_t> case_index, std::uint32_t label, bool gosub,
+                   SourceLocation loc);
 
     bool is_constant(std::string_view name) const;
     Result<void> define_constant(std::string_view name, lexer::Suffix suffix, Value value, SourceLocation loc);
@@ -189,7 +201,19 @@ private:
     struct Loop {
         LoopKind kind;
         std::uint32_t exit;
+        std::optional<std::uint32_t> iterator;
     };
+    struct PendingJump {
+        std::size_t instr;                     // index in fn_.code: Jump, Switch, or Gosub
+        std::optional<std::size_t> case_index; // Switch case
+        std::uint32_t label;
+        bool gosub;
+        std::vector<std::uint32_t> iterators;  // FOREACH iterators active at the jump
+        SourceLocation loc;
+    };
+    std::vector<std::uint32_t> active_iterators() const;
+    void release_iterators(std::size_t from_loop);
+    Result<void> resolve_jumps();
     struct ParamInfo {
         TypeInfo type;
         bool is_array = false;
@@ -299,6 +323,8 @@ private:
     std::map<std::string, Value, std::less<>> constants_;  // procedure-level CONST
     std::map<std::string, LabelInfo, std::less<>> labels_;
     std::vector<Loop> loops_;
+    std::vector<PendingJump> pending_jumps_;
+    std::map<std::uint32_t, std::vector<std::uint32_t>> label_iterators_;  // label id -> iterators at the label
     std::uint32_t end_label_ = 0;
     std::optional<std::uint32_t> current_stmt_;
     SourceLocation current_loc_;

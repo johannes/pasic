@@ -149,6 +149,154 @@
         }
       ],
       "purl": "pkg:generic/php-pdo-sqlite@8.4"
+    },
+    {
+      "type": "library",
+      "bom-ref": "php-ext-mbstring",
+      "name": "php mbstring",
+      "version": "8.4",
+      "description": "PHP extension (php8.4-mbstring), enabled in the development container; not linked or distributed.",
+      "scope": "optional",
+      "licenses": [
+        {
+          "license": {
+            "id": "PHP-3.01"
+          }
+        }
+      ],
+      "purl": "pkg:generic/php-ext-mbstring@8.4"
+    },
+    {
+      "type": "library",
+      "bom-ref": "php-ext-intl",
+      "name": "php intl",
+      "version": "8.4",
+      "description": "PHP extension (php8.4-intl) with ICU (Unicode-3.0), enabled in the development container; not linked or distributed.",
+      "scope": "optional",
+      "licenses": [
+        {
+          "expression": "PHP-3.01 AND Unicode-3.0"
+        }
+      ],
+      "purl": "pkg:generic/php-ext-intl@8.4"
+    },
+    {
+      "type": "library",
+      "bom-ref": "php-ext-xml",
+      "name": "php xml",
+      "version": "8.4",
+      "description": "PHP XML extensions (php8.4-xml: dom, simplexml, xml, xmlreader, xmlwriter, xsl) with libxml2 (MIT), development container only.",
+      "scope": "optional",
+      "licenses": [
+        {
+          "expression": "PHP-3.01 AND MIT"
+        }
+      ],
+      "purl": "pkg:generic/php-ext-xml@8.4"
+    },
+    {
+      "type": "library",
+      "bom-ref": "php-ext-curl",
+      "name": "php curl",
+      "version": "8.4",
+      "description": "PHP extension (php8.4-curl) with libcurl (curl license), development container only.",
+      "scope": "optional",
+      "licenses": [
+        {
+          "expression": "PHP-3.01 AND curl"
+        }
+      ],
+      "purl": "pkg:generic/php-ext-curl@8.4"
+    },
+    {
+      "type": "library",
+      "bom-ref": "php-ext-bcmath",
+      "name": "php bcmath",
+      "version": "8.4",
+      "description": "PHP extension (php8.4-bcmath), development container only.",
+      "scope": "optional",
+      "licenses": [
+        {
+          "license": {
+            "id": "PHP-3.01"
+          }
+        }
+      ],
+      "purl": "pkg:generic/php-ext-bcmath@8.4"
+    },
+    {
+      "type": "library",
+      "bom-ref": "php-ext-gmp",
+      "name": "php gmp",
+      "version": "8.4",
+      "description": "PHP extension (php8.4-gmp) with GMP (LGPL-3.0-or-later OR GPL-2.0-or-later), development container only.",
+      "scope": "optional",
+      "licenses": [
+        {
+          "expression": "PHP-3.01 AND (LGPL-3.0-or-later OR GPL-2.0-or-later)"
+        }
+      ],
+      "purl": "pkg:generic/php-ext-gmp@8.4"
+    },
+    {
+      "type": "library",
+      "bom-ref": "php-ext-zip",
+      "name": "php zip",
+      "version": "8.4",
+      "description": "PHP extension (php8.4-zip) with libzip (BSD-3-Clause), development container only.",
+      "scope": "optional",
+      "licenses": [
+        {
+          "expression": "PHP-3.01 AND BSD-3-Clause"
+        }
+      ],
+      "purl": "pkg:generic/php-ext-zip@8.4"
+    },
+    {
+      "type": "library",
+      "bom-ref": "php-ext-readline",
+      "name": "php readline",
+      "version": "8.4",
+      "description": "PHP extension (php8.4-readline) with libedit (BSD-3-Clause), development container only.",
+      "scope": "optional",
+      "licenses": [
+        {
+          "expression": "PHP-3.01 AND BSD-3-Clause"
+        }
+      ],
+      "purl": "pkg:generic/php-ext-readline@8.4"
+    },
+    {
+      "type": "application",
+      "bom-ref": "valgrind",
+      "name": "valgrind",
+      "version": "debian-trixie",
+      "description": "Memory checker, development container only (a tool, not a dependency).",
+      "scope": "excluded",
+      "licenses": [
+        {
+          "license": {
+            "id": "GPL-2.0-or-later"
+          }
+        }
+      ],
+      "purl": "pkg:generic/valgrind@debian-trixie"
+    },
+    {
+      "type": "application",
+      "bom-ref": "gdb",
+      "name": "gdb",
+      "version": "debian-trixie",
+      "description": "Debugger, development container only (a tool, not a dependency).",
+      "scope": "excluded",
+      "licenses": [
+        {
+          "license": {
+            "id": "GPL-3.0-or-later"
+          }
+        }
+      ],
+      "purl": "pkg:generic/gdb@debian-trixie"
     }
   ],
   "dependencies": [

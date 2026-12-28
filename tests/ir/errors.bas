@@ -65,3 +65,8 @@ fo@ = NEW@(5)
 METHOD o@, 5
 METHOD o@
 fo@ = NEW@("")
+GOTO inloop
+FOREACH fv IN fo@
+inloop:
+    GOSUB inloop
+NEXT

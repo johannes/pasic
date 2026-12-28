@@ -219,6 +219,107 @@ std::optional<std::uint32_t> Lowerer::loop_exit(LoopKind kind) const {
     return std::nullopt;
 }
 
+std::vector<std::uint32_t> Lowerer::active_iterators() const {
+    std::vector<std::uint32_t> out;
+    for (const auto& loop : loops_) {
+        if (loop.iterator) out.push_back(*loop.iterator);
+    }
+    return out;
+}
+
+// Releases the iterators of loops_[from_loop..] (innermost first), before a
+// jump out of them.
+void Lowerer::release_iterators(std::size_t from_loop) {
+    for (std::size_t i = loops_.size(); i-- > from_loop;) {
+        if (!loops_[i].iterator) continue;
+        Instr in(Op::IterEnd, current_loc_);
+        in.a = Value::var(*loops_[i].iterator, Type::Opaque);
+        in.b = Value::of_int(1);
+        emit(std::move(in));
+    }
+}
+
+Result<void> Lowerer::exit_loop(LoopKind kind, SourceLocation loc) {
+    for (std::size_t i = loops_.size(); i-- > 0;) {
+        if (loops_[i].kind != kind) continue;
+        release_iterators(i + 1);  // the loop's own iterator is released at its exit label
+        jump(loops_[i].exit);
+        return {};
+    }
+    return make_error(loc, kind == LoopKind::For ? "EXIT FOR not within FOR" : "EXIT DO not within DO");
+}
+
+void Lowerer::goto_label(const LabelRef& target, SourceLocation loc) {
+    std::uint32_t id = label_ref(target.name, target.loc);
+    jump(id);
+    note_jump(fn_.code.size() - 1, std::nullopt, id, false, loc);
+}
+
+void Lowerer::note_jump(std::size_t instr, std::optional<std::size_t> case_index, std::uint32_t label, bool gosub,
+                        SourceLocation loc) {
+    if (gosub && !active_iterators().empty()) fn_.gosub_in_iteration = true;
+    pending_jumps_.push_back(PendingJump{instr, case_index, label, gosub, active_iterators(), loc});
+}
+
+// Jumps between FOREACH loops over PHP values: leaving one releases its
+// iterator (code inserted before the jump, or a trampoline for ON GOTO
+// cases); entering one would use an iterator that was never started.
+Result<void> Lowerer::resolve_jumps() {
+    std::map<std::size_t, std::vector<Instr>> before;
+    std::map<std::size_t, std::vector<Instr>> after;
+    for (const auto& pj : pending_jumps_) {
+        auto it = label_iterators_.find(pj.label);
+        if (it == label_iterators_.end()) continue;  // undefined label: reported elsewhere
+        const std::vector<std::uint32_t>& target = it->second;
+        std::size_t common = 0;
+        while (common < pj.iterators.size() && common < target.size() && pj.iterators[common] == target[common]) {
+            ++common;
+        }
+        if (common < target.size()) {
+            report(Diagnostic{pj.loc, std::format("{} into a FOREACH loop over a PHP value is not allowed",
+                                                  pj.gosub ? "GOSUB" : "GOTO")});
+            continue;
+        }
+        if (pj.gosub || common == pj.iterators.size()) continue;
+        std::vector<Instr> frees;
+        for (std::size_t i = pj.iterators.size(); i-- > common;) {
+            Instr in(Op::IterEnd, pj.loc);
+            in.a = Value::var(pj.iterators[i], Type::Opaque);
+            in.b = Value::of_int(1);
+            frees.push_back(std::move(in));
+        }
+        if (!pj.case_index) {
+            auto& list = before[pj.instr];
+            for (auto& f : frees) list.push_back(std::move(f));
+            continue;
+        }
+        std::uint32_t trampoline = new_label();
+        auto& list = after[pj.instr];
+        Instr label(Op::Label, pj.loc);
+        label.label = trampoline;
+        list.push_back(std::move(label));
+        for (auto& f : frees) list.push_back(std::move(f));
+        Instr j(Op::Jump, pj.loc);
+        j.label = pj.label;
+        list.push_back(std::move(j));
+        fn_.code[pj.instr].cases[*pj.case_index].second = trampoline;
+    }
+    if (before.empty() && after.empty()) return {};
+    std::vector<Instr> code;
+    code.reserve(fn_.code.size());
+    for (std::size_t i = 0; i < fn_.code.size(); ++i) {
+        if (auto b = before.find(i); b != before.end()) {
+            for (auto& in : b->second) code.push_back(std::move(in));
+        }
+        code.push_back(std::move(fn_.code[i]));
+        if (auto a = after.find(i); a != after.end()) {
+            for (auto& in : a->second) code.push_back(std::move(in));
+        }
+    }
+    fn_.code = std::move(code);
+    return {};
+}
+
 void Lowerer::remark() {
     if (!fn_.traps_errors || !current_stmt_) return;
     Instr in(Op::StmtMark);
@@ -311,6 +412,7 @@ Result<void> Lowerer::define_label(std::string_view name, SourceLocation loc) {
     if (info.defined) return make_error(loc, std::format("duplicate label {}", name));
     info.defined = true;
     place(id);
+    label_iterators_[id] = active_iterators();
     return {};
 }
 
@@ -921,38 +1023,50 @@ Result<void> Lowerer::foreach(const ForEachStmt& s) {
         return make_error(src.loc, "FOREACH needs an @ value or a whole array written name()");
     }
     if (keys > 1) return make_error(s.targets[1]->loc, "a PHP value has one key: FOREACH key, value IN source");
+    // IterBegin/IterFetch/IterEnd: native FE_RESET/FE_FETCH/FE_FREE on Zend.
     Value it = hidden_variable(Type::Opaque, "fe_iter");
-    Instr open(Op::Assign, s.loc);
+    Value value = hidden_variable(Type::Opaque, "fe_value");
+    Value key = keys == 1 ? hidden_variable(Type::Opaque, "fe_key") : Value{};
+    Instr open(Op::IterBegin, s.loc);
     open.result = it;
-    open.a = emit_call(RuntimeFn::IterOpen, Type::Opaque, {std::move(source)}, s.loc);
+    open.a = std::move(source);
+    open.label = exit;
     emit(std::move(open));
 
     place(top);
     remark();
-    Instr done(Op::JumpIfFalse, s.loc);
-    done.a = emit_call(RuntimeFn::IterNext, Type::Integer, {it}, s.loc);
-    done.label = exit;
-    emit(std::move(done));
+    Instr fetch(Op::IterFetch, s.loc);
+    fetch.a = it;
+    fetch.result = value;
+    fetch.b = key;
+    fetch.label = exit;
+    emit(std::move(fetch));
     begin_element();
     if (keys == 1) {
         PASIC_TRY(LValue target, lvalue(*s.targets[0]));
-        PASIC_CHECK(store(target, emit_call(RuntimeFn::IterKey, Type::Opaque, {it}, s.loc), s.loc));
+        PASIC_CHECK(store(target, key, s.loc));
     }
     PASIC_TRY(LValue target, lvalue(*s.targets.back()));
-    PASIC_CHECK(store(target, emit_call(RuntimeFn::IterValue, Type::Opaque, {it}, s.loc), s.loc));
+    PASIC_CHECK(store(target, value, s.loc));
     end_element();
 
-    push_loop(LoopKind::For, exit);
+    push_loop(LoopKind::For, exit, it.index);
     Result<void> body = statements(s.body);
     pop_loop();
     PASIC_CHECK(body);
     place(next_element);
     jump(top);
     place(exit);
-    Instr release(Op::Assign, s.loc);  // frees the iterator (and its snapshot) at once
-    release.result = it;
-    release.a = Value::null();
+    Instr release(Op::IterEnd, s.loc);
+    release.a = it;
     emit(std::move(release));
+    for (const Value& v : {value, key}) {  // drop the last element now
+        if (v.is_none()) continue;
+        Instr clear(Op::Assign, s.loc);
+        clear.result = v;
+        clear.a = Value::null();
+        emit(std::move(clear));
+    }
     return {};
 }
 
@@ -1325,6 +1439,7 @@ Result<void> Lowerer::exit_procedure(bool function, SourceLocation loc) {
     if (mode_ != Mode::Procedure || !proc_ || proc_->is_function != function) {
         return make_error(loc, function ? "EXIT FUNCTION not within FUNCTION" : "EXIT SUB not within SUB");
     }
+    release_iterators(0);
     jump(end_label_);
     return {};
 }
@@ -1336,7 +1451,10 @@ Result<void> Lowerer::gosub(const LabelRef& target, SourceLocation loc) {
     Instr in(Op::Gosub, loc);
     in.a = Value::of_int(site);
     in.label = label_ref(target.name, target.loc);
+    std::uint32_t label = in.label;
     emit(std::move(in));
+    note_jump(fn_.code.size() - 1, std::nullopt, label, true, loc);
+    if (!active_iterators().empty()) fn_.gosub_in_iteration = true;
     place(ret);
     return {};
 }
@@ -1696,11 +1814,14 @@ void Lowerer::begin_function(Function::Kind kind, std::string name, Mode mode) {
     php_constants_.clear();
     labels_.clear();
     loops_.clear();
+    pending_jumps_.clear();
+    label_iterators_.clear();
     current_stmt_.reset();
     end_label_ = new_label();
 }
 
 Function Lowerer::finish_function() {
+    (void)resolve_jumps();
     for (const auto& [name, info] : labels_) {
         if (!info.defined) report(Diagnostic{info.first_ref, std::format("label not defined: {}", info.spelling)});
     }

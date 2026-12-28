@@ -206,7 +206,7 @@ Result<void> lower_end(Lowerer& l, const EndStmt& s) { return l.end_program(s.lo
 
 Result<void> lower_goto(Lowerer& l, const GotoStmt& s) {
     if (s.gosub) return l.gosub(s.target, s.loc);
-    l.jump(l.label_ref(s.target.name, s.target.loc));
+    l.goto_label(s.target, s.loc);
     return {};
 }
 
@@ -233,6 +233,10 @@ Result<void> lower_on_goto(Lowerer& l, const OnGotoStmt& s) {
         sw.cases.emplace_back(static_cast<std::int64_t>(i + 1), target);
     }
     l.emit(std::move(sw));
+    std::size_t sw_index = l.function().code.size() - 1;
+    for (std::size_t i = 0; i < s.targets.size() && !s.gosub; ++i) {
+        l.note_jump(sw_index, i, l.label_ref(s.targets[i].name, s.targets[i].loc), false, s.loc);
+    }
     if (s.gosub) {
         Function& fn = l.function();
         for (std::size_t i = 0; i < s.targets.size(); ++i) {
@@ -242,7 +246,9 @@ Result<void> lower_on_goto(Lowerer& l, const OnGotoStmt& s) {
             Instr g(Op::Gosub, s.loc);
             g.a = Value::of_int(site);
             g.label = l.label_ref(s.targets[i].name, s.targets[i].loc);
+            std::uint32_t label = g.label;
             l.emit(std::move(g));
+            l.note_jump(fn.code.size() - 1, std::nullopt, label, true, s.loc);
         }
     }
     l.place(after);
@@ -450,13 +456,7 @@ Result<void> lower_exit(Lowerer& l, const ExitStmt& s) {
     if (s.kind == ExitStmt::Kind::Sub || s.kind == ExitStmt::Kind::Function) {
         return l.exit_procedure(s.kind == ExitStmt::Kind::Function, s.loc);
     }
-    std::optional<std::uint32_t> target =
-        l.loop_exit(s.kind == ExitStmt::Kind::For ? Lowerer::LoopKind::For : Lowerer::LoopKind::Do);
-    if (!target) {
-        return make_error(s.loc, s.kind == ExitStmt::Kind::For ? "EXIT FOR not within FOR" : "EXIT DO not within DO");
-    }
-    l.jump(*target);
-    return {};
+    return l.exit_loop(s.kind == ExitStmt::Kind::For ? Lowerer::LoopKind::For : Lowerer::LoopKind::Do, s.loc);
 }
 
 // ------------------------------------------------------ declarations

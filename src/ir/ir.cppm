@@ -101,6 +101,14 @@ enum class Op : std::uint8_t {
                   // a opaque: an instance method of that object (error 13 if a is not an object);
                   // a string: a static method of the class named a
     CallNew,      // result (opaque) = new object of the class named a (string)(args...), as for CallPhp
+    // FOREACH over a PHP value (docs/FOREACH.md). The iterator `result`/`a`
+    // is a hidden opaque variable that only these operations touch; a
+    // backend may keep it elsewhere (Zend: a loop VAR).
+    IterBegin,    // iterator result = start iterating a (error 13 unless an array or Traversable);
+                  // if there is nothing to iterate, goto label
+    IterFetch,    // next element of iterator a into the opaque variables result (value) and
+                  // b (key; none: not needed); at the end goto label
+    IterEnd,      // release iterator a; b = 1: early, on a jump out of the loop
     Return,       // return from a procedure: a = FUNCTION value, handler resume mode, or none
     Jump,         // goto label
     JumpIfFalse,  // if a is false/zero goto label
@@ -171,6 +179,10 @@ struct Function {
     // ON ERROR support: errors inside this function are trapped and resumed
     // at resume_points (indexed by StmtMark ids).
     bool traps_errors = false;
+    // A GOSUB inside a FOREACH over a PHP value: RETURN may continue inside
+    // that loop from anywhere, so the iterator must live in its variable
+    // (a backend's loop-local storage would not be valid on every path).
+    bool gosub_in_iteration = false;
     std::vector<ResumePoint> resume_points;
     std::vector<std::uint32_t> gosub_returns;  // label per Gosub site
     // Main only: targets of `RESUME label`, resume mode 2 + index.

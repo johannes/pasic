@@ -1,8 +1,8 @@
 ' PASIC procedures are PHP functions. This program defines a few SUBs and
 ' FUNCTIONs, then looks itself up with PHP's Reflection API: the functions
 ' exist, with their parameters (by reference, as in QuickBASIC), file, and
-' lines. PHP names them pasic\p<hash of the file>\<name>, lower case, with
-' the type suffix, so they cannot collide with PHP functions.
+' lines. PHP names them pasic\<name>, lower case, with the type suffix:
+' predictable for PHP code, and unable to collide with PHP's own functions.
 '
 '   php -d extension=pasic.so examples/reflection.bas
 
@@ -34,23 +34,15 @@ DO
 LOOP UNTIL name$ = "NoSuchSub"
 END
 
-' The PHP name of a procedure of this program: search the user functions
-' for one ending in \<name>, lower case.
+' The PHP name of a procedure: pasic\<name>, lower case, with the suffix.
+' PHP's function names are case-insensitive anyway.
 FUNCTION Find$ (name$)
-    Find$ = ""
-    FOREACH group$, names@ IN \GET_DEFINED_FUNCTIONS@()
-        IF group$ = "user" THEN
-            FOREACH f$ IN names@
-                IF \STR_STARTS_WITH%(f$, "pasic\") AND \STR_ENDS_WITH%(f$, "\" + LCASE$(name$)) THEN
-                    IF \FUNCTION_EXISTS%(f$) THEN Find$ = f$
-                END IF
-            NEXT
-        END IF
-    NEXT
+    full$ = "pasic\" + LCASE$(name$)
+    IF \FUNCTION_EXISTS%(full$) THEN Find$ = full$ ELSE Find$ = ""
 END FUNCTION
 
 SUB Describe (fn@)
-    PRINT METHOD$(fn@, "getShortName"); "(";
+    PRINT METHOD$(fn@, "getName"); "(";
     first% = -1
     FOREACH p@ IN METHOD@(fn@, "getParameters")
         IF NOT first% THEN PRINT ", ";

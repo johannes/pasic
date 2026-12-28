@@ -695,6 +695,25 @@ PHP_FUNCTION(pasic_rt_iter_open) {
     if (!it) zend_hash_internal_pointer_reset_ex(Z_ARRVAL(o->source), &o->pos);
 }
 
+// The source of a FOREACH on FE_RESET_R: arrays and Traversable objects;
+// anything else is error 13 (PHP would warn, or walk an object's
+// properties).
+PHP_FUNCTION(pasic_rt_iter_check) {
+    zval* source;
+    ARGS("z", &source);
+    ZVAL_DEREF(source);
+    if (Z_TYPE_P(source) == IS_OBJECT && !Z_OBJCE_P(source)->get_iterator) {
+        throw_error(13, std::format("an object of class {} cannot be iterated (not Traversable)", sv(Z_OBJCE_P(source)->name)));
+        RETURN_THROWS();
+    }
+    if (Z_TYPE_P(source) != IS_ARRAY && Z_TYPE_P(source) != IS_OBJECT) {
+        throw_error(13, Z_TYPE_P(source) == IS_NULL ? std::string("null cannot be iterated")
+                                                    : std::format("{} cannot be iterated", zend_zval_type_name(source)));
+        RETURN_THROWS();
+    }
+    RETURN_COPY(source);
+}
+
 // Moves to the next element (the first on the first call): -1 if there is
 // one, 0 at the end.
 PHP_FUNCTION(pasic_rt_iter_next) {
@@ -781,7 +800,7 @@ ZEND_END_ARG_INFO()
 const zend_function_entry interop_functions[] = {
     INTEROP_ENTRY(from_php) INTEROP_ENTRY(php_constant) INTEROP_ENTRY(superglobal) INTEROP_ENTRY(environ_index)
     INTEROP_ENTRY(command) INTEROP_ENTRY(load_php)
-    INTEROP_ENTRY(iter_open) INTEROP_ENTRY(iter_next) INTEROP_ENTRY(iter_key) INTEROP_ENTRY(iter_value)
+    INTEROP_ENTRY(iter_check) INTEROP_ENTRY(iter_open) INTEROP_ENTRY(iter_next) INTEROP_ENTRY(iter_key) INTEROP_ENTRY(iter_value)
     ZEND_NS_FALIAS("PASIC\\Runtime", array_object, pasic_rt_array_object, arginfo_array_object)
     PHP_FE_END
 };

@@ -155,6 +155,8 @@ public:
             zend_op* o = &op_->opcodes[opline];
             if (o->opcode == ZEND_JMP) {
                 o->op1.opline_num = label_pos_[label];
+            } else if (o->opcode == ZEND_FE_FETCH_R) {
+                o->extended_value = label_pos_[label];
             } else {
                 o->op2.opline_num = label_pos_[label];
             }
@@ -479,6 +481,87 @@ private:
         }
     }
 
+    // FOREACH over a PHP value (docs/FOREACH.md). Normally PHP's own
+    // FE_RESET_R / FE_FETCH_R / FE_FREE, with the iterator in a loop VAR and
+    // the value fetched straight into its CV. With ON ERROR that does not
+    // work: when an error is caught, PHP frees the live loop VARs, and RESUME
+    // would continue the loop with a freed iterator. Nor with a GOSUB inside
+    // the loop: RETURN jumps to any return site, so the loop VAR would not be
+    // defined on every path into the loop (opcache's SSA crashes on that).
+    // There the iterator is a PASIC\Runtime\Iteration object in the
+    // variable's own CV instead.
+    std::string iterate(const Instr& in) {
+        std::uint32_t var = in.op == Op::IterBegin ? in.result.index : in.a.index;
+        Value iterator = Value::var(var, ir::Type::Opaque);
+        auto call = [&](ir::RuntimeFn fn, Value arg, Value& out) {
+            out = fresh_temp(IS_VAR, ir::Type::Opaque);
+            return call_known(runtime_function_name(fn), {ir::Arg{std::move(arg)}}, out, in.loc);
+        };
+        if (fn_.traps_errors || fn_.gosub_in_iteration) {  // see above and ir::Function
+            Value t;
+            std::string err;
+            switch (in.op) {
+                case Op::IterBegin:
+                    err = call(ir::RuntimeFn::IterOpen, in.a, t);
+                    assign_cv(var, t, in.loc);
+                    return err;
+                case Op::IterFetch: {
+                    err = call(ir::RuntimeFn::IterNext, iterator, t);
+                    zend_op* j = new_op(ZEND_JMPZ, in.loc);
+                    set_operand(j->op1, j->op1_type, t);
+                    fixups_.emplace_back(op_->last - 1, in.label);
+                    if (err.empty()) err = call(ir::RuntimeFn::IterValue, iterator, t);
+                    assign_cv(in.result.index, t, in.loc);
+                    if (!in.b.is_none()) {
+                        if (err.empty()) err = call(ir::RuntimeFn::IterKey, iterator, t);
+                        assign_cv(in.b.index, t, in.loc);
+                    }
+                    return err;
+                }
+                default:
+                    assign_cv(var, Value::null(), in.loc);
+                    return {};
+            }
+        }
+        auto [slot_it, fresh] = iter_slots_.try_emplace(var, Value{});
+        if (fresh) slot_it->second = fresh_temp(IS_VAR, ir::Type::Opaque);
+        std::uint32_t slot = slot_it->second.index;
+        switch (in.op) {
+            case Op::IterBegin: {
+                Value checked;  // error 13 unless an array or Traversable (FE_RESET_R would warn)
+                std::string err = call(ir::RuntimeFn::IterCheck, in.a, checked);
+                zend_op* r = new_op(ZEND_FE_RESET_R, in.loc);
+                set_operand(r->op1, r->op1_type, checked);
+                r->result_type = IS_VAR;
+                r->result.var = slot;
+                fixups_.emplace_back(op_->last - 1, in.label);
+                return err;
+            }
+            case Op::IterFetch: {
+                zend_op* f = new_op(ZEND_FE_FETCH_R, in.loc);
+                f->op1_type = IS_VAR;
+                f->op1.var = slot;
+                f->op2_type = IS_CV;
+                f->op2.var = EX_NUM_TO_VAR(in.result.index);
+                fixups_.emplace_back(op_->last - 1, in.label);
+                if (!in.b.is_none()) {
+                    Value key = fresh_temp(IS_TMP_VAR, ir::Type::Opaque);
+                    set_result(f, key, IS_TMP_VAR);
+                    assign_cv(in.b.index, key, in.loc);
+                }
+                return {};
+            }
+            default: {
+                zend_op* o = new_op(ZEND_FE_FREE, in.loc);
+                o->op1_type = IS_VAR;
+                o->op1.var = slot;
+                // A jump out of the loop: not the end of the VAR's live range.
+                if (in.b.kind == Value::Kind::Int && in.b.int_value == 1) o->extended_value = ZEND_FREE_ON_RETURN;
+                return {};
+            }
+        }
+    }
+
     // A class operand of NEW or a static call: CONST name (with its
     // lower-case form) or, for a computed name, a FETCH_CLASS result.
     void class_operand(zend_op* o, const Value& cls, Value fetched) {
@@ -732,6 +815,10 @@ private:
             case Op::CallMethod:
             case Op::CallNew:
                 return call_object(in);
+            case Op::IterBegin:
+            case Op::IterFetch:
+            case Op::IterEnd:
+                return iterate(in);
             case Op::CallPhp:
                 call_php(in);
                 return {};
@@ -829,6 +916,7 @@ private:
     std::uint32_t stmt_var_ = UINT32_MAX;
     std::uint32_t overflow_var_ = UINT32_MAX;  // .ovf, see checked()
     std::uint32_t object_var_ = UINT32_MAX;    // .obj, see call_object()
+    std::map<std::uint32_t, Value> iter_slots_;  // FOREACH iterator variable -> loop VAR, see iterate()
     std::string error_;
 };
 
@@ -924,25 +1012,39 @@ zend_op_array* compile(std::string_view source, zend_string* path, const ir::Low
     if (!module) {
         throw_compile_errors(module.error());
     } else {
-        // Function names: pasic\p<hash of path>[_n]\<name>
+        // Function names: pasic\<name>, lower case with the type suffix
+        // (pasic\twice%), predictable for PHP code and reflection. Two files
+        // with the same procedure name cannot be loaded together, as with
+        // PHP functions. The ON ERROR handler is internal and named after
+        // the file: pasic\.handler:<path>.
         Names names;
-        std::string prefix = std::format("pasic\\p{:08x}", static_cast<std::uint32_t>(ZSTR_HASH(path)));
-        auto make = [&](const std::string& p) {
-            names.procedures.clear();
-            for (const auto& f : module->procedures) names.procedures.push_back(p + "\\" + lower(f.name));
-            names.handler = module->handler ? p + "\\.handler" : "";
-        };
-        make(prefix);
-        for (int n = 2;; ++n) {
-            bool taken = false;
-            for (const auto& name : names.procedures) {
-                taken = taken || zend_hash_str_exists(CG(function_table), name.data(), name.size());
+        for (const auto& f : module->procedures) names.procedures.push_back("pasic\\" + lower(f.name));
+        names.handler = module->handler ? std::format("pasic\\.handler:{}", std::string_view(ZSTR_VAL(path), ZSTR_LEN(path))) : "";
+        std::vector<Diagnostic> clashes;
+        for (std::size_t i = 0; i < module->procedures.size(); ++i) {
+            const std::string& name = names.procedures[i];
+            auto* existing = static_cast<zend_function*>(zend_hash_str_find_ptr(CG(function_table), name.data(), name.size()));
+            if (!existing) continue;
+            const ir::Function& f = module->procedures[i];
+            std::string where;
+            if (existing->type == ZEND_USER_FUNCTION && existing->op_array.filename) {
+                zend_string* file = existing->op_array.filename;
+                where = std::format(" (declared in {} on line {})", std::string_view(ZSTR_VAL(file), ZSTR_LEN(file)),
+                                    existing->op_array.line_start);
             }
-            if (!names.handler.empty()) {
-                taken = taken || zend_hash_str_exists(CG(function_table), names.handler.data(), names.handler.size());
-            }
-            if (!taken) break;
-            make(std::format("{}_{}", prefix, n));
+            Diagnostic d{f.loc, std::format("cannot redeclare {} {}: PHP function {} already exists{}",
+                                            f.kind == ir::Function::Kind::Function ? "FUNCTION" : "SUB", f.name, name, where)};
+            if (f.loc.file != 0 && f.loc.file < module->files.size()) d.file = module->files[f.loc.file];
+            clashes.push_back(std::move(d));
+        }
+        if (!names.handler.empty() && zend_hash_str_exists(CG(function_table), names.handler.data(), names.handler.size())) {
+            clashes.push_back(Diagnostic{{1, 1}, "this file is already loaded (its ON ERROR handler exists)"});
+        }
+        if (!clashes.empty()) {
+            throw_compile_errors(clashes);
+            CG(in_compilation) = original_in_compilation;
+            zend_restore_compiled_filename(original_filename);
+            return nullptr;
         }
 
         // Globals used outside module-level code; main initializes them.
@@ -973,6 +1075,11 @@ zend_op_array* compile(std::string_view source, zend_string* path, const ir::Low
         auto add_function = [&](const ir::Function& fn, const std::string& name) {
             if (!err.empty()) return;
             zend_op_array* op_array = new_function(fn, *module);
+            if (fn.kind != ir::Function::Kind::Handler) {  // pasic\TWICE%, as PHP names namespaced functions
+                zend_string_release(op_array->function_name);
+                std::string qualified = "pasic\\" + fn.name;
+                op_array->function_name = zend_string_init(qualified.data(), qualified.size(), 0);
+            }
             Emitter emitter(op_array, fn, *module, names);
             emitter.set_static_prefix(name);
             err = finish(op_array, emitter);

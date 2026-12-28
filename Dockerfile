@@ -3,8 +3,11 @@ FROM ghcr.io/silkeh/clang:21
 
 # Install any missing utilities (image already includes clang/cmake/build tools).
 # libpulse0/libasound2t64: optional, let PLAY/SOUND reach the host's sound
-# server through ./pasic-run (DEPENDENCIES.md). php8.4-sqlite3: PDO's SQLite
-# driver, for examples/addressbook.bas and its test.
+# server through ./pasic-run (DEPENDENCIES.md).
+# Common PHP extensions, enabled by default (Debian's conf.d), for examples
+# and PHP interop: PDO SQLite (examples/addressbook.bas), mbstring, intl, XML
+# (DOM, SimpleXML, XMLReader/Writer), cURL, BCMath, GMP, zip, readline; opcache
+# is part of php8.4-cli. valgrind and gdb: for checking the extension.
 RUN apt-get update && \
     DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
         ninja-build \
@@ -12,6 +15,16 @@ RUN apt-get update && \
         php8.4-dev \
         php8.4-cli \
         php8.4-sqlite3 \
+        php8.4-mbstring \
+        php8.4-intl \
+        php8.4-xml \
+        php8.4-curl \
+        php8.4-bcmath \
+        php8.4-gmp \
+        php8.4-zip \
+        php8.4-readline \
+        valgrind \
+        gdb \
         libpulse0 \
         libasound2t64 \
         && \

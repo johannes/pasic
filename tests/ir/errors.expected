@@ -43,4 +43,5 @@ errors.bas:64:12: error: type mismatch: NEW expects a class name (a string)
 errors.bas:65:12: error: type mismatch: the method name must be a string
 errors.bas:66:1: error: METHOD expects an object or a class name, a method name, and the method's arguments
 errors.bas:67:12: error: empty class name
+errors.bas:68:1: error: GOTO into a FOREACH loop over a PHP value is not allowed
 exit: 1

@@ -3,3 +3,4 @@ build/
 tests/**/*.actual
 tests/money/MONEY.BAS
 tests/nibbles/NIBBLES.BAS
+examples/*.actual

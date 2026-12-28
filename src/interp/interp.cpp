@@ -566,6 +566,9 @@ private:
             case Op::CallPhp: rt::raise(73, "PHP functions need the Zend backend");
             case Op::CallMethod:
             case Op::CallNew: rt::raise(73, "PHP objects need the Zend backend");
+            case Op::IterBegin:
+            case Op::IterFetch:
+            case Op::IterEnd: rt::raise(73, "FOREACH over PHP values needs the Zend backend");
             case Op::Call: {
                 Val r = runtime(f, in);
                 if (!in.result.is_none()) set(f, in.result, std::move(r));
@@ -1048,6 +1051,7 @@ private:
             case RuntimeFn::PhpConstant:
             case RuntimeFn::LoadPhp:
             case RuntimeFn::ArrayObject:
+            case RuntimeFn::IterCheck:
             case RuntimeFn::IterOpen:
             case RuntimeFn::IterNext:
             case RuntimeFn::IterKey:
