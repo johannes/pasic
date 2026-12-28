@@ -1,6 +1,10 @@
 site_name: PASIC
 site_description: A QuickBASIC dialect that runs inside PHP
-# repo_url: https://github.com/<owner>/pasic    # set to show "Edit on GitHub" links
+site_author: Johannes Schlüter
+copyright: PASIC by Johannes Schlüter · <a href="https://github.com/johannes/pasic">github.com/johannes/pasic</a>
+repo_url: https://github.com/johannes/pasic
+repo_name: johannes/pasic
+edit_uri: edit/master/docs/
 docs_dir: docs
 strict: true
 validation:

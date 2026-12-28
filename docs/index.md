@@ -32,3 +32,7 @@ These pages assume that you know QuickBASIC or QBasic. They do not explain BASIC
 | Foreign calls | `CALL ABSOLUTE`, `CALL INTERRUPT`, `DECLARE … CDECL` | [PHP functions](extensions/php-functions.md), [objects](extensions/objects.md) |
 
 QBasic's sample programs `MONEY.BAS` and `NIBBLES.BAS` run without changes.
+
+## Source and author
+
+PASIC is written by Johannes Schlüter. The source code, issues, and these pages are on GitHub: [github.com/johannes/pasic](https://github.com/johannes/pasic).
