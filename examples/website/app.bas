@@ -10,9 +10,13 @@
 ' This file is the built-in server's router script: it runs for every
 ' request, and serves the stylesheet as well as the pages.
 '
-' Pages:  /                       the list
-'         ?action=show&id=n       one address
-'         ?action=add             the form; it posts back to the same URL
+' Pages:  GET  /                  the list
+'         GET  /address/anna-berger   one address, by the person's name
+'         GET  /new               the form for a new address
+'         POST /address           saves it and redirects to its page
+'
+' Each address's URL comes from the name: lower case, ASCII (with PHP's intl
+' extension), and a number added when two people have the same name.
 
 DEFINT A-Z
 
@@ -26,16 +30,20 @@ CONST URLPATH = \PHP_URL_PATH
 CONST FIELDS = 7
 CONST SEEOTHER = 303
 CONST NOTFOUND = 404
+CONST NOTALLOWED = 405
+CONST UNPROCESSABLE = 422
 
 DECLARE FUNCTION OpenDatabase@ ()
-DECLARE FUNCTION InsertPerson (db@, v$())
+DECLARE FUNCTION InsertPerson$ (db@, v$())
+DECLARE FUNCTION UrlName$ (text$)
 DECLARE FUNCTION FieldIndex (column$)
 DECLARE FUNCTION H$ (text$)
 DECLARE FUNCTION N$ (number)
 DECLARE SUB ListPeople (db@)
-DECLARE SUB ShowPerson (db@, id)
+DECLARE SUB ShowPerson (db@, slug$)
 DECLARE SUB AddForm (v$(), message$)
 DECLARE SUB SaveAddress (db@)
+DECLARE SUB NotFound (message$)
 DECLARE SUB PageStart (title$)
 DECLARE SUB PageEnd ()
 
@@ -46,8 +54,12 @@ FOR i = 1 TO FIELDS
     READ column$(i), label$(i)
 NEXT
 
-' The stylesheet next to this file; other paths are pages
-IF \PARSE_URL$(SERVER$("REQUEST_URI"), URLPATH) = "/style.css" THEN
+' The path of the URL, without the query string, picks the page
+path$ = \PARSE_URL$(SERVER$("REQUEST_URI"), URLPATH)
+method$ = SERVER$("REQUEST_METHOD")
+
+' The stylesheet next to this file
+IF path$ = "/style.css" THEN
     \HEADER("Content-Type: text/css")
     \READFILE(\DIRNAME$(SERVER$("SCRIPT_FILENAME")) + "/style.css")
     END
@@ -55,19 +67,26 @@ END IF
 
 db@ = OpenDatabase@
 
-SELECT CASE GET$("action")
-CASE "show"
-    ShowPerson db@, VAL(GET$("id"))
-CASE "add"
-    IF SERVER$("REQUEST_METHOD") = "POST" THEN
+IF path$ = "/" THEN
+    ListPeople db@
+ELSEIF path$ = "/new" THEN
+    DIM empty$(1 TO FIELDS)
+    AddForm empty$(), ""
+ELSEIF path$ = "/address" THEN
+    IF method$ = "POST" THEN
         SaveAddress db@
     ELSE
-        DIM empty$(1 TO FIELDS)
-        AddForm empty$(), ""
+        \HTTP_RESPONSE_CODE(NOTALLOWED)
+        \HEADER("Allow: POST")
+        PageStart "Method not allowed"
+        PRINT "<p>New addresses are posted here by the <a href='/new'>form</a>.</p>"
+        PageEnd
     END IF
-CASE ELSE
-    ListPeople db@
-END SELECT
+ELSEIF LEFT$(path$, 9) = "/address/" THEN
+    ShowPerson db@, MID$(path$, 10)
+ELSE
+    NotFound "There is no page at this address."
+END IF
 END
 
 Columns:
@@ -89,7 +108,7 @@ FUNCTION OpenDatabase@ ()
     file$ = \DIRNAME$(SERVER$("SCRIPT_FILENAME")) + "/addresses.db"
     db@ = NEW@("PDO", "sqlite:" + file$)
     METHOD db@, "setAttribute", ERRMODE, EXCEPTIONS
-    METHOD db@, "exec", "CREATE TABLE IF NOT EXISTS people (id INTEGER PRIMARY KEY, name TEXT NOT NULL, street TEXT, zip TEXT, city TEXT, country TEXT, email TEXT, phone TEXT)"
+    METHOD db@, "exec", "CREATE TABLE IF NOT EXISTS people (id INTEGER PRIMARY KEY, slug TEXT NOT NULL UNIQUE, name TEXT NOT NULL, street TEXT, zip TEXT, city TEXT, country TEXT, email TEXT, phone TEXT)"
     IF METHOD%(METHOD@(db@, "query", "SELECT COUNT(*) FROM people"), "fetchColumn") = 0 THEN
         DIM v$(1 TO FIELDS)
         RESTORE People
@@ -98,58 +117,78 @@ FUNCTION OpenDatabase@ ()
             FOR i = 1 TO FIELDS
                 READ v$(i)
             NEXT
-            id = InsertPerson(db@, v$())
+            slug$ = InsertPerson$(db@, v$())
         NEXT
     END IF
     OpenDatabase@ = db@
 END FUNCTION
 
-' Inserts one person (the values in column order) and returns the new id.
-FUNCTION InsertPerson (db@, v$())
-    insert@ = METHOD@(db@, "prepare", "INSERT INTO people (name, street, zip, city, country, email, phone) VALUES (?, ?, ?, ?, ?, ?, ?)")
+' Inserts one person (the values in column order) and returns the slug of
+' the new address's URL: the name's slug, or with -2, -3, ... added when
+' another person has it already.
+FUNCTION InsertPerson$ (db@, v$())
+    base$ = UrlName$(v$(1))
+    taken@ = METHOD@(db@, "prepare", "SELECT COUNT(*) FROM people WHERE slug = ?")
+    slug$ = base$
+    copy = 1
+    DO
+        METHOD taken@, "bindValue", 1, slug$
+        METHOD taken@, "execute"
+        IF METHOD%(taken@, "fetchColumn") = 0 THEN EXIT DO
+        copy = copy + 1
+        slug$ = base$ + "-" + N$(copy)
+    LOOP
+
+    insert@ = METHOD@(db@, "prepare", "INSERT INTO people (slug, name, street, zip, city, country, email, phone) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
+    METHOD insert@, "bindValue", 1, slug$
     FOR i = 1 TO FIELDS
-        METHOD insert@, "bindValue", i, v$(i)
+        METHOD insert@, "bindValue", i + 1, v$(i)
     NEXT
     METHOD insert@, "execute"
-    InsertPerson = METHOD%(db@, "lastInsertId")
+    InsertPerson$ = slug$
+END FUNCTION
+
+' "Clara Jensen" becomes "clara-jensen", "Søren Ørsted" "soren-orsted": ICU
+' turns the text into lower-case ASCII, and every run of other characters
+' becomes one "-".
+FUNCTION UrlName$ (text$)
+    s$ = \TRANSLITERATOR_TRANSLITERATE$("Any-Latin; Latin-ASCII; Lower()", text$)
+    s$ = \TRIM$(\PREG_REPLACE$("/[^a-z0-9]+/", "-", s$), "-")
+    IF s$ = "" THEN s$ = "person"
+    UrlName$ = s$
 END FUNCTION
 
 ' The list of people. PDO writes the columns into the bound @ variables on
 ' every fetch.
 SUB ListPeople (db@)
     PageStart "Address book"
-    q@ = METHOD@(db@, "query", "SELECT id, name, city, country FROM people ORDER BY name COLLATE NOCASE")
-    METHOD q@, "bindColumn", 1, id@
+    q@ = METHOD@(db@, "query", "SELECT slug, name, city, country FROM people ORDER BY name COLLATE NOCASE")
+    METHOD q@, "bindColumn", 1, slug@
     METHOD q@, "bindColumn", 2, name@
     METHOD q@, "bindColumn", 3, city@
     METHOD q@, "bindColumn", 4, country@
     PRINT "<table>"
     PRINT "<tr><th>Name</th><th>City</th><th>Country</th></tr>"
     DO WHILE METHOD%(q@, "fetch", BOUND)
-        id = id@
-        name$ = name@: city$ = city@: country$ = country@
-        PRINT "<tr><td><a href='/?action=show&amp;id="; N$(id); "'>"; H$(name$); "</a></td>";
+        slug$ = slug@: name$ = name@: city$ = city@: country$ = country@
+        PRINT "<tr><td><a href='/address/"; H$(slug$); "'>"; H$(name$); "</a></td>";
         PRINT "<td>"; H$(city$); "</td><td>"; H$(country$); "</td></tr>"
         people = people + 1
     LOOP
     PRINT "</table>"
-    PRINT "<p>"; N$(people); " people. <a class='button' href='/?action=add'>Add an address</a></p>"
+    PRINT "<p>"; N$(people); " people. <a class='button' href='/new'>Add an address</a></p>"
     PageEnd
 END SUB
 
 ' One address. The row comes back as a PHP array (column => value), which
 ' FOREACH walks.
-SUB ShowPerson (db@, id)
-    q@ = METHOD@(db@, "prepare", "SELECT * FROM people WHERE id = ?")
-    METHOD q@, "bindValue", 1, id
+SUB ShowPerson (db@, slug$)
+    q@ = METHOD@(db@, "prepare", "SELECT * FROM people WHERE slug = ?")
+    METHOD q@, "bindValue", 1, slug$
     METHOD q@, "execute"
     row@ = METHOD@(q@, "fetch", ASSOC)
     IF NOT \IS_ARRAY%(row@) THEN
-        \HTTP_RESPONSE_CODE(NOTFOUND)
-        PageStart "Not found"
-        PRINT "<p>There is no address number "; N$(id); ".</p>"
-        PRINT "<p><a href='/'>Back to the list</a></p>"
-        PageEnd
+        NotFound "There is no such address."
         EXIT SUB
     END IF
 
@@ -182,7 +221,7 @@ END SUB
 SUB AddForm (v$(), message$)
     PageStart "Add an address"
     IF message$ <> "" THEN PRINT "<p class='error'>"; H$(message$); "</p>"
-    PRINT "<form method='post' action='/?action=add'>"
+    PRINT "<form method='post' action='/address'>"
     FOR i = 1 TO FIELDS
         SELECT CASE column$(i)
         CASE "email": kind$ = "email"
@@ -198,20 +237,22 @@ SUB AddForm (v$(), message$)
     PageEnd
 END SUB
 
-' Handles the posted form: shows it again with a message, or saves the
-' address and redirects to its page (POST, redirect, GET).
+' Handles the posted form: shows it again with a message (status 422), or
+' saves the address and redirects to its page (POST, redirect, GET).
 SUB SaveAddress (db@)
     DIM v$(1 TO FIELDS)
     FOR i = 1 TO FIELDS
         v$(i) = \TRIM$(POST$(column$(i)))
     NEXT
     IF v$(1) = "" THEN
+        \HTTP_RESPONSE_CODE(UNPROCESSABLE)
         AddForm v$(), "Please enter a name."
     ELSEIF v$(6) <> "" AND NOT \IS_STRING%(\FILTER_VAR@(v$(6), VALIDEMAIL)) THEN
+        \HTTP_RESPONSE_CODE(UNPROCESSABLE)
         AddForm v$(), "That e-mail address does not look right."
     ELSE
-        id = InsertPerson(db@, v$())
-        \HEADER("Location: /?action=show&id=" + N$(id), -1, SEEOTHER)
+        slug$ = InsertPerson$(db@, v$())
+        \HEADER("Location: /address/" + slug$, -1, SEEOTHER)
     END IF
 END SUB
 
@@ -220,6 +261,15 @@ FUNCTION FieldIndex (c$)
         IF column$(i) = c$ THEN FieldIndex = i: EXIT FUNCTION
     NEXT
 END FUNCTION
+
+' A 404 page; the status code is set before the first PRINT
+SUB NotFound (message$)
+    \HTTP_RESPONSE_CODE(NOTFOUND)
+    PageStart "Not found"
+    PRINT "<p>"; H$(message$); "</p>"
+    PRINT "<p><a href='/'>Back to the list</a></p>"
+    PageEnd
+END SUB
 
 SUB PageStart (title$)
     PRINT "<!DOCTYPE html>"

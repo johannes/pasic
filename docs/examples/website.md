@@ -4,7 +4,7 @@
 
 | File | Purpose |
 |---|---|
-| `app.bas` | The whole application, about 250 lines of BASIC |
+| `app.bas` | The whole application, about 300 lines of BASIC |
 | `style.css` | The stylesheet, which `app.bas` serves itself |
 | `serve` | Starts the site in the dev container |
 | `addresses.db` | The database, created by the first request (not in the repository) |
@@ -21,7 +21,7 @@ BIND=0.0.0.0 examples/website/serve # reachable from other machines
 
 Stop it with Ctrl-C. `serve` calls `pasic-run --port 8080 -S 0.0.0.0:8080 app.bas`. The `--port` option of `pasic-run` publishes the container's port on `localhost` only, unless an address is given (`--port 0.0.0.0:8080`).
 
-Without the container, with PHP 8.4, `pdo_sqlite`, and the extension built:
+Without the container, with PHP 8.4, `pdo_sqlite`, `intl`, and the extension built:
 
 ```sh
 php -d extension=build/src/pasic.so -S localhost:8080 examples/website/app.bas
@@ -31,41 +31,50 @@ The first request creates `examples/website/addresses.db` with five sample peopl
 
 ## The pages
 
-| URL | Page |
+| Request | Page |
 |---|---|
-| `/` | The list of people, sorted by name |
-| `/?action=show&id=3` | One address. An unknown id gives a 404 page. |
-| `/?action=add` | The form for a new address. It posts back to the same URL. |
-| `/style.css` | The stylesheet |
+| `GET /` | The list of people, sorted by name |
+| `GET /address/clara-jensen` | One address. An unknown name gives a 404 page. |
+| `GET /new` | The form for a new address |
+| `POST /address` | Saves a new address and redirects to its page |
+| `GET /style.css` | The stylesheet |
+
+Any other path is a 404 page, and `GET /address` is a 405 (`Allow: POST`).
 
 ## How it works
 
 ### One BASIC file per request
 
-PHP's built-in web server runs a *router script* for every request. Here the router script is `app.bas` itself: the extension compiles it like a PHP file, and it runs from the top for each request. The module-level code looks at the request and decides what to do:
+PHP's built-in web server runs a *router script* for every request, whatever its path. Here the router script is `app.bas` itself: the extension compiles it like a PHP file, and it runs from the top for each request. The module-level code takes the path of the URL, without the query string, and the request method, and decides what to do:
 
 ```basic
-SELECT CASE GET$("action")
-CASE "show"
-    ShowPerson db@, VAL(GET$("id"))
-CASE "add"
-    IF SERVER$("REQUEST_METHOD") = "POST" THEN
+path$ = \PARSE_URL$(SERVER$("REQUEST_URI"), URLPATH)
+method$ = SERVER$("REQUEST_METHOD")
+...
+IF path$ = "/" THEN
+    ListPeople db@
+ELSEIF path$ = "/new" THEN
+    DIM empty$(1 TO FIELDS)
+    AddForm empty$(), ""
+ELSEIF path$ = "/address" THEN
+    IF method$ = "POST" THEN
         SaveAddress db@
     ELSE
-        DIM empty$(1 TO FIELDS)
-        AddForm empty$(), ""
+        ...                              ' 405 Method Not Allowed
     END IF
-CASE ELSE
-    ListPeople db@
-END SELECT
+ELSEIF LEFT$(path$, 9) = "/address/" THEN
+    ShowPerson db@, MID$(path$, 10)
+ELSE
+    NotFound "There is no page at this address."
+END IF
 ```
 
-`GET$`, `POST$`, and `SERVER$` read the request ([Request and environment data](../extensions/php-variables.md)). A missing parameter gives `""`, so `/` ends up in `CASE ELSE`.
+`SERVER$` and `POST$` read the request ([Request and environment data](../extensions/php-variables.md)). Behind another web server, such as nginx with PHP-FPM, the same URLs need a rewrite rule that sends every request to `app.bas`.
 
 The stylesheet is served by BASIC too, with two PHP calls:
 
 ```basic
-IF \PARSE_URL$(SERVER$("REQUEST_URI"), URLPATH) = "/style.css" THEN
+IF path$ = "/style.css" THEN
     \HEADER("Content-Type: text/css")
     \READFILE(\DIRNAME$(SERVER$("SCRIPT_FILENAME")) + "/style.css")
     END
@@ -92,12 +101,13 @@ Every request opens the database file next to `app.bas`. SQLite creates the file
 file$ = \DIRNAME$(SERVER$("SCRIPT_FILENAME")) + "/addresses.db"
 db@ = NEW@("PDO", "sqlite:" + file$)
 METHOD db@, "setAttribute", ERRMODE, EXCEPTIONS
-METHOD db@, "exec", "CREATE TABLE IF NOT EXISTS people (id INTEGER PRIMARY KEY, name TEXT NOT NULL, ...)"
+METHOD db@, "exec", "CREATE TABLE IF NOT EXISTS people (id INTEGER PRIMARY KEY, slug TEXT NOT NULL UNIQUE, name TEXT NOT NULL, ...)"
 ```
 
 - `SERVER$("SCRIPT_FILENAME")` is the path of `app.bas`, so the file is found wherever the server was started.
 - With `ERRMODE_EXCEPTION`, an SQL error is a PHP exception, which ends the request with an error message (or could be trapped with `ON ERROR`).
 - `CREATE TABLE IF NOT EXISTS` and a `COUNT(*)` check make sure the sample people are inserted only into a new, empty database. They come from `DATA` lines, read with `RESTORE People` and `READ`.
+- `slug` is the last part of the person's URL ([below](#urls-from-names)).
 - The connection closes at the end of each request, when `db@` goes away. Because the data is in a file, any PHP server works, also PHP-FPM with several worker processes. The directory must be writable by the server's user.
 
 ### Listing: columns bound to `@` variables
@@ -105,14 +115,13 @@ METHOD db@, "exec", "CREATE TABLE IF NOT EXISTS people (id INTEGER PRIMARY KEY, 
 The list binds the result columns to `@` variables, which PDO fills on every `fetch`:
 
 ```basic
-q@ = METHOD@(db@, "query", "SELECT id, name, city, country FROM people ORDER BY name COLLATE NOCASE")
-METHOD q@, "bindColumn", 1, id@
+q@ = METHOD@(db@, "query", "SELECT slug, name, city, country FROM people ORDER BY name COLLATE NOCASE")
+METHOD q@, "bindColumn", 1, slug@
 METHOD q@, "bindColumn", 2, name@
 ...
 DO WHILE METHOD%(q@, "fetch", BOUND)
-    id = id@
-    name$ = name@: city$ = city@: country$ = country@
-    PRINT "<tr><td><a href='/?action=show&amp;id="; N$(id); "'>"; H$(name$); "</a></td>";
+    slug$ = slug@: name$ = name@: city$ = city@: country$ = country@
+    PRINT "<tr><td><a href='/address/"; H$(slug$); "'>"; H$(name$); "</a></td>";
     ...
 LOOP
 ```
@@ -121,13 +130,13 @@ LOOP
 
 ### Showing one address: FOREACH over a row
 
-The detail page uses a prepared statement and fetches the row as a PHP array of column names and values. [`FOREACH`](../extensions/foreach.md) walks the array and stores the values in a BASIC array in column order:
+The detail page looks the person up by the slug from the URL with a prepared statement, and fetches the row as a PHP array of column names and values. [`FOREACH`](../extensions/foreach.md) walks the array and stores the values in a BASIC array in column order:
 
 ```basic
 row@ = METHOD@(q@, "fetch", ASSOC)
 IF NOT \IS_ARRAY%(row@) THEN
-    \HTTP_RESPONSE_CODE(NOTFOUND)
-    ...
+    NotFound "There is no such address."
+    EXIT SUB
 END IF
 
 DIM v$(1 TO FIELDS)
@@ -137,31 +146,53 @@ FOREACH c$, value$ IN row@
 NEXT
 ```
 
-`fetch` returns `false` when there is no such row, so `\IS_ARRAY%` tells the two cases apart. The status code must be set before the first `PRINT`, as with any HTTP header.
+`fetch` returns `false` when there is no such row, so `\IS_ARRAY%` tells the two cases apart. `NotFound` sets the status code 404 before its first `PRINT`, as with any HTTP header. The `id` and `slug` columns are not among the fields, so `FieldIndex` gives 0 for them.
 
 ### Adding an address: post, redirect, get
 
-The form posts to `/?action=add`. `SaveAddress` reads and trims the fields, then checks them:
+`/new` shows the form, which posts to `/address`. `SaveAddress` reads and trims the fields, then checks them:
 
 ```basic
 IF v$(1) = "" THEN
+    \HTTP_RESPONSE_CODE(UNPROCESSABLE)
     AddForm v$(), "Please enter a name."
 ELSEIF v$(6) <> "" AND NOT \IS_STRING%(\FILTER_VAR@(v$(6), VALIDEMAIL)) THEN
+    \HTTP_RESPONSE_CODE(UNPROCESSABLE)
     AddForm v$(), "That e-mail address does not look right."
 ELSE
-    id = InsertPerson(db@, v$())
-    \HEADER("Location: /?action=show&id=" + N$(id), -1, SEEOTHER)
+    slug$ = InsertPerson$(db@, v$())
+    \HEADER("Location: /address/" + slug$, -1, SEEOTHER)
 END IF
 ```
 
-- When a check fails, the form is shown again with the values that were entered, so nothing has to be typed twice.
+- When a check fails, the form is shown again, with status 422 and the values that were entered, so nothing has to be typed twice.
 - PHP's `filter_var()` returns the address, or `false` when it is not valid. `\FILTER_VAR@` keeps the result as it is, and `\IS_STRING%` tests it.
 - After a successful save, a `303 See Other` redirect sends the browser to the new address's page. Reloading that page does not post the form again. The `-1` is PHP's `true` for `header()`'s `$replace` parameter.
 
-`InsertPerson` binds the seven values with `bindValue` in a loop and returns `lastInsertId`, which `METHOD%` converts from PHP's string to an integer.
+`InsertPerson$` binds the slug and the seven values with `bindValue` and returns the slug, for the redirect.
+
+### URLs from names
+
+A person's URL is made from the name, so it can be read and typed: `/address/clara-jensen`. `UrlName$` uses two PHP functions:
+
+```basic
+FUNCTION UrlName$ (text$)
+    s$ = \TRANSLITERATOR_TRANSLITERATE$("Any-Latin; Latin-ASCII; Lower()", text$)
+    s$ = \TRIM$(\PREG_REPLACE$("/[^a-z0-9]+/", "-", s$), "-")
+    IF s$ = "" THEN s$ = "person"
+    UrlName$ = s$
+END FUNCTION
+```
+
+- The ICU transliterator of the `intl` extension turns any script into lower-case ASCII: "Søren Ørsted" becomes `soren-orsted`, and Japanese or Greek names are spelled in Latin letters.
+- Every run of other characters becomes one `-`, and `TRIM$` with PHP's second argument removes them from the ends.
+
+Two people can have the same name, so `InsertPerson$` checks whether the slug is taken and adds `-2`, `-3`, and so on until it is free. The `UNIQUE` constraint on the column makes sure that no two rows end up with the same URL.
+
+The function is not called `Slug$`, because, as in QuickBASIC, a function and a variable (`slug$`) cannot have the same name.
 
 ## Ideas for extending it
 
-- Edit and delete addresses: an `UPDATE` or `DELETE` statement with `bindValue`, behind `?action=edit` and a form that posts.
-- Search: `GET$("q")` and `WHERE name LIKE ?`.
+- Edit and delete addresses: an `UPDATE` or `DELETE` statement with `bindValue`, behind `/address/<name>/edit` and a form that posts to `/address/<name>`.
+- Search: `GET /?q=…`, read with `GET$("q")`, and `WHERE name LIKE ?`.
 - Another database: change the DSN in `OpenDatabase@`, for example to `mysql:host=…;dbname=…`, and pass a user and password to `NEW@`.
