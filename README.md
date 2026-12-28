@@ -96,3 +96,7 @@ The CLI reports errors as `file:line:col: error: message` and exits with code 1.
 - `tests/unit/`: C++ unit tests (statement registry extensibility).
 - `tests/money/`, `tests/nibbles/`: run QBasic's `MONEY.BAS` and `NIBBLES.BAS` with scripted keystrokes in snapshot mode (NIBBLES also records its music to a WAV file). Skipped unless the `fetch.sh` next to them has downloaded the program.
 - `tests/check_sbom.cmake`: vendored files match `sbom.cdx.json`.
+
+## License
+
+PASIC is licensed under the [BSD 3-Clause License](LICENSE), like PHP itself. Copyright © 2026 Johannes Schlüter. Vendored third-party code keeps its own license (DEPENDENCIES.md).

@@ -9,7 +9,13 @@
       "bom-ref": "pasic",
       "name": "pasic",
       "version": "0.1.0-dev",
-      "description": "QuickBASIC-style BASIC compiler to Zend opcodes, as a PHP extension"
+      "description": "QuickBASIC-style BASIC compiler to Zend opcodes, as a PHP extension",
+      "author": "Johannes Schlüter",
+      "licenses": [
+        {
+          "expression": "BSD-3-Clause"
+        }
+      ]
     }
   },
   "components": [

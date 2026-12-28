@@ -1,7 +1,7 @@
 site_name: PASIC
 site_description: A QuickBASIC dialect that runs inside PHP
 site_author: Johannes Schlüter
-copyright: PASIC by Johannes Schlüter · <a href="https://github.com/johannes/pasic">github.com/johannes/pasic</a>
+copyright: PASIC © 2026 Johannes Schlüter · BSD 3-Clause License · <a href="https://github.com/johannes/pasic">github.com/johannes/pasic</a>
 repo_url: https://github.com/johannes/pasic
 repo_name: johannes/pasic
 edit_uri: edit/master/docs/
