@@ -1,0 +1,46 @@
+MAIN <main>
+vars: A@:php(global) K$:str(global) ROWS@():arr<php>(global) .sub3:int L@:php(global) D#():arr<dbl>(global) E$():arr<str>(global) ITEM$():arr<str>(global)
+temps: 20
+  t7:arr = call dim(null, 0, 2)
+  ROWS@():arr = assign t7:arr
+  t10:arr = call dim(0d, 1, 3)
+  D#():arr = assign t10:arr
+  t16:arr = call dim("", 0, 3)
+  ITEM$():arr = assign t16:arr
+  t0:php = array.new []
+  t1:php = array.new ["k" => 1, "list" => t0:php]
+  A@:php = assign t1:php
+  K$:str = assign "k"
+  t2:php = item.get A@:php [K$:str]
+  t3:int = call from_php(t2:php, 0)
+  call print_integer(0, t3:int)
+  t4:bool = item.has A@:php ["list"][0]
+  t5:int = bool2int t4:bool
+  call print_integer(0, t5:int)
+  call print_newline(0)
+  item.set A@:php ["x"][2], "two"
+  t6:str = concat K$:str, "!"
+  item.set A@:php ["list"][], t6:php
+  item.remove A@:php ["x"]
+  t8:int = call index(ROWS@():arr, 1)
+  .sub3:int = assign t8:int
+  item.set ROWS@():arr[.sub3:int] ["n"], 1
+  t9:php = array.new [K$:php, 2]
+  L@:php = assign t9:php
+  t11:php = call array_to_php(D#():arr)
+  t12:php = callphp \COUNT(t11:php)
+  t13:int = call from_php(t12:php, 0)
+  call print_integer(0, t13:int)
+  call print_newline(0)
+  t14:arr = call array_from_php(D#():arr, L@:php, 0d, 1, 0, 1)
+  D#():arr = assign t14:arr
+  t15:arr = call array_from_php(E$():arr, L@:php, "", 2, 0, 0)
+  E$():arr = assign t15:arr
+  t17:int = call index(ITEM$():arr, 1)
+  store ITEM$():arr[t17:int], "x"
+  t18:int = call index(ITEM$():arr, 1)
+  t19:str = load ITEM$():arr[t18:int]
+  call print_string(0, t19:str)
+  call print_newline(0)
+  end
+exit: 0

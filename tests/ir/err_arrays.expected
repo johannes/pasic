@@ -1,0 +1,21 @@
+err_arrays.bas:4:7: error: ITEM needs a type suffix for its result (%, &, !, #, $, or @)
+err_arrays.bas:5:7: error: ITEM expects a container and one or more keys
+err_arrays.bas:6:17: error: a PHP array key is a string or an integer; use CINT for a number
+err_arrays.bas:8:13: error: ITEM needs an array in an @ value; strings are not containers
+err_arrays.bas:9:13: error: type mismatch: ITEM needs an array in an @ value
+err_arrays.bas:10:7: error: HASITEM% has the suffix % (-1 or 0)
+err_arrays.bas:11:6: error: MAP@ expects pairs of keys and values
+err_arrays.bas:12:6: error: ARRAY$ has the suffix @
+err_arrays.bas:13:6: error: type mismatch: ITEM(...) = needs an @ variable as its container
+err_arrays.bas:14:6: error: expected a variable
+err_arrays.bas:16:12: error: a BASIC array is not a PHP value; use TOARRAY@(nums())
+err_arrays.bas:17:1: error: APPEND expects an @ variable, optional keys, and a value
+err_arrays.bas:18:1: error: REMOVE expects an @ variable and one or more keys
+err_arrays.bas:19:1: error: REMOVE: missing argument
+err_arrays.bas:20:11: error: FROMARRAY expects an array written name()
+err_arrays.bas:22:11: error: FROMARRAY needs a one-dimensional array
+err_arrays.bas:23:19: error: type mismatch: FROMARRAY needs an array in an @ value
+err_arrays.bas:24:7: error: TOARRAY@ expects an array written name()
+err_arrays.bas:25:16: error: array not defined: nope()
+err_arrays.bas:26:11: error: a PHP array key is a string or an integer; use CINT for a number
+exit: 1

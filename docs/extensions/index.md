@@ -7,6 +7,7 @@ This section describes what PASIC adds to QuickBASIC. Most of it connects BASIC 
 | [PHP functions and constants](php-functions.md) | `\NAME%(…)` calls to any PHP function, `CONST X = \PHP_CONSTANT` |
 | [PHP values (`@`)](opaque-values.md) | The `@` type suffix for PHP values of any kind: arrays, objects, `null`, resources |
 | [Objects: NEW and METHOD](objects.md) | Creating PHP objects and calling their methods |
+| [PHP arrays: ITEM and ARRAY@](arrays.md) | Reading, writing, and building PHP arrays; copying between BASIC and PHP arrays |
 | [FOREACH](foreach.md) | A loop over BASIC arrays, PHP arrays, and PHP iterators |
 | [Request and environment data](php-variables.md) | `GET$`, `POST$`, `COOKIE$`, `SERVER$`, `GLOBAL$`, `ENVIRON%`, … with defaults |
 | [LOAD](load.md) | Using BASIC libraries and PHP files from a program |
@@ -28,7 +29,6 @@ These are described with the QuickBASIC feature they extend:
 
 ## Planned
 
-- Reading and writing elements of PHP arrays directly (`ITEM$(row@, "name")`, `ITEM(config@, "db") = …`) and building them (`ARRAY@(…)`, `MAP@(…)`). Until then, use `FOREACH` and PHP functions.
 - `ON ERROR RESUME NEXT` and `ON LOCAL ERROR GOTO`.
 - Array parameters for procedures called from PHP.
 

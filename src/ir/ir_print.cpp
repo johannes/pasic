@@ -65,6 +65,11 @@ std::string_view op_name(Op op) {
         case Op::CallPhp: return "callphp";
         case Op::CallMethod: return "callmethod";
         case Op::CallNew: return "callnew";
+        case Op::ItemGet: return "item.get";
+        case Op::ItemHas: return "item.has";
+        case Op::ItemSet: return "item.set";
+        case Op::ItemRemove: return "item.remove";
+        case Op::ArrayNew: return "array.new";
         case Op::IterBegin: return "iter.begin";
         case Op::IterFetch: return "iter.fetch";
         case Op::IterEnd: return "iter.end";
@@ -151,8 +156,22 @@ void print_function(std::string& out, const Module& module, const Function& fn) 
             }
             line += ')';
         }
+        bool item = in.op == Op::ItemGet || in.op == Op::ItemHas || in.op == Op::ItemSet || in.op == Op::ItemRemove;
+        if (item) {
+            line += " " + (in.op == Op::ItemSet || in.op == Op::ItemRemove ? place_str(fn, in.place) : value_str(fn, in.a)) + " ";
+            for (const auto& k : in.args) line += "[" + (k.value.is_none() ? std::string() : value_str(fn, k.value)) + "]";
+            if (in.op == Op::ItemSet) line += ", " + value_str(fn, in.a);
+        } else if (in.op == Op::ArrayNew) {
+            line += " [";
+            for (std::size_t i = 0; i + 1 < in.args.size(); i += 2) {
+                if (i) line += ", ";
+                if (!in.args[i].value.is_none()) line += value_str(fn, in.args[i].value) + " => ";
+                line += value_str(fn, in.args[i + 1].value);
+            }
+            line += ']';
+        }
         if (in.op == Op::Load || in.op == Op::Store) line += " " + place_str(fn, in.place);
-        if (!in.a.is_none() && in.op != Op::CallPhp && !php_object) line += (in.op == Op::Store ? ", " : " ") + value_str(fn, in.a);
+        if (!in.a.is_none() && in.op != Op::CallPhp && !php_object && !item) line += (in.op == Op::Store ? ", " : " ") + value_str(fn, in.a);
         if (!in.b.is_none() && !php_object) line += ", " + value_str(fn, in.b);
         if (in.op == Op::Switch) {
             for (const auto& [v, l] : in.cases) line += std::format(" {}->L{}", v, l);

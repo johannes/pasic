@@ -63,6 +63,7 @@ nav:
       - PHP functions and constants: extensions/php-functions.md
       - PHP values (@): extensions/opaque-values.md
       - "Objects: NEW and METHOD": extensions/objects.md
+      - "PHP arrays: ITEM and ARRAY@": extensions/arrays.md
       - FOREACH: extensions/foreach.md
       - Request and environment data: extensions/php-variables.md
       - LOAD: extensions/load.md

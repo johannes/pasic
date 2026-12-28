@@ -32,8 +32,8 @@ These are the differences that most often matter when porting a program:
 
 PASIC reserves a few words that QuickBASIC does not, so a QuickBASIC variable with one of these names must be renamed:
 
-- `FOREACH`, `LOAD`, and `METHOD` start statements ([extensions](../extensions/index.md)).
+- `FOREACH`, `LOAD`, `METHOD`, `REMOVE`, and `FROMARRAY` start statements ([extensions](../extensions/index.md)). `APPEND`, which QuickBASIC reserves for `OPEN`, is a statement too.
 
 - `GET`, `POST`, `COOKIE`, `SERVER`, and `GLOBAL` with a type suffix are [functions](../extensions/php-variables.md): a variable such as `server%` or `get$` cannot be read. Without a suffix (`post`) they are ordinary names.
 
-`NEW` and `METHOD` are functions only when they are followed by parentheses, so variables such as `new$` keep working. `IN` (in `FOREACH … IN`) and `EACH` are not reserved.
+`NEW`, `METHOD`, `ITEM`, `HASITEM`, `ARRAY`, `MAP`, and `TOARRAY` are functions only when they are followed by parentheses, so variables such as `new$` keep working; [an array](../extensions/arrays.md#names) named `item$()` keeps working too. `IN` (in `FOREACH … IN`) and `EACH` are not reserved.

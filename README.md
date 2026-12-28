@@ -32,6 +32,9 @@ FOREACH row@ IN METHOD@(db@, "query", "SELECT name FROM t")
         PRINT column$; " = "; value$             ' and BASIC arrays (a())
     NEXT
 NEXT
+row@ = \JSON_DECODE@(json$, -1)                  ' PHP arrays: ITEM, APPEND, ARRAY@, MAP@
+PRINT ITEM$(row@, "name"); \COUNT%(ITEM@(row@, "tags"))
+APPEND row@, "tags", "new"
 ```
 
 Examples (run with `./pasic-run examples/<name>.bas`):

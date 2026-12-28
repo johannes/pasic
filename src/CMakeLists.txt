@@ -8,6 +8,7 @@ add_library(pasic_frontend STATIC
     parser/core_statements.cpp
     ir/ir_print.cpp
     ir/lower.cpp
+    ir/lower_arrays.cpp
     ir/lower_intrinsics.cpp
     ir/lower_statements.cpp
     ir/pipeline.cpp

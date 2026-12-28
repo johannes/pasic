@@ -410,6 +410,8 @@ The implementation uses PHP 8 `zval` storage.
 
 PASIC does not inspect the internal structure of an opaque value. It does not provide direct PHP array indexing, object property access, or method invocation on `@` values.
 
+*Current state:* PHP arrays are read and changed through intrinsics rather than indexing syntax: `ITEM<suffix>(a@, key, …)` reads (a missing key is `null`), `ITEM(a@, key, …) = v` writes, `APPEND a@ [, key …], v` appends, `HASITEM%` is `isset()`, `REMOVE` is `unset()`, `ARRAY@(…)` and `MAP@(…)` build arrays, and `TOARRAY@(a())` / `FROMARRAY a(), src@` copy between BASIC and PHP arrays. They compile to PHP's array opcodes (`FETCH_DIM_IS`, `ASSIGN_DIM`, `UNSET_DIM`, `INIT_ARRAY`, …) with explicit checks for error 13; see docs/PHPARRAYS.md. Methods are called with `METHOD` (section 10); object properties remain unavailable.
+
 Opaque values can be stored, returned, and passed back to PHP functions.
 
 Example:
@@ -680,7 +682,7 @@ Selection criteria for the statement set:
 | Input | `INPUT`, `LINE INPUT` |
 | Errors | `ON ERROR GOTO`, `RESUME`, `ERROR n` (section 15) |
 | Program | `END`, `STOP`, `SYSTEM` (alias for `END`), `RANDOMIZE` |
-| PASIC extensions | `LOAD` (section 16), PHP calls as statements (section 8), `METHOD` (section 10), `FOREACH` |
+| PASIC extensions | `LOAD` (section 16), PHP calls as statements (section 8), `METHOD` (section 10), `FOREACH`, `ITEM(…) =`, `APPEND`, `REMOVE`, `FROMARRAY` (section 9, docs/PHPARRAYS.md) |
 
 Line labels may be alphanumeric (`Start:`) or, for compatibility, plain line numbers (`100 PRINT "x"`). A line number is a label.
 
@@ -1190,7 +1192,7 @@ The following areas require explicit specification before implementation:
 
 1. Exact PHP 8 minor-version support and Zend compilation compatibility. *Current state:* PHP 8.4 only (enforced at build time). Version-specific opcode details are confined to `src/zend/zend_backend.cpp`, which becomes the compatibility layer when more versions are supported.
 2. The compiler integration strategy for loading `.bas` files. *Current state:* the extension wraps `zend_compile_file` and compiles files ending in `.bas`, passing everything else to the previous handler. So `php prog.bas`, `include`, `require`, and `*_once` work. The hook is chained, not replaced: opcache wraps it, caches PASIC op_arrays like PHP ones, and the JIT compiles them. Compile errors are thrown as `ParseError` carrying the `.bas` file and line.
-3. The lifetime and scope of PASIC variables and program state across requests (none persists, by default) and across loaded files. *Decided:* module-level variables compile to compiled variables (CVs) of the file's op_array. They are therefore visible as PHP variables of the including scope (for example `${'COUNT%'}`), and a top-level `.bas` file's variables are PHP globals. This exposure is intended interop: PHP code included with `LOAD "x.php"` and `GLOBAL$()` see the same variables. Hidden compiler variables have names that are not valid PHP identifiers (`.stmt`, `.ovf`, `.diva`), so they cannot collide.
+3. The lifetime and scope of PASIC variables and program state across requests (none persists, by default) and across loaded files. *Decided:* module-level variables compile to compiled variables (CVs) of the file's op_array. They are therefore visible as PHP variables of the including scope (for example `${'COUNT%'}`), and a top-level `.bas` file's variables are PHP globals. This exposure is intended interop: PHP code included with `LOAD "x.php"` and `GLOBAL$()` see the same variables. Hidden compiler variables have names that are not valid PHP identifiers (`.stmt`, `.ovf`, `.diva`, `.item`), so they cannot collide.
 4. The precise semantics of `LOAD`, including repeated loads, load-once behavior, and how DATA, labels, `SHARED` variables, and procedures from several `.bas` files combine in the shared runtime. *Decided:* section 16.
 5. The exact source of `ENVIRON$` values (`getenv()` vs. `$_ENV`). *Decided:* the SAPI environment, then `getenv()` (section 11).
 6. The PHP-visible naming and registration strategy for V2 PASIC functions. *Decided:* section 18.2: `pasic\<name>` without the suffix, registered by the compile hook, a clash is a compile error.

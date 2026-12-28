@@ -153,6 +153,13 @@ public:
     Result<Value> php_object_call(bool is_new, const ast::ExprList& list, lexer::Suffix suffix, bool want_result,
                                   SourceLocation loc);
     Result<void> foreach(const ast::ForEachStmt& s);
+    // PHP arrays (docs/PHPARRAYS.md, lower_arrays.cpp). ITEM<suffix>(...),
+    // HASITEM%(...), ARRAY@(...), MAP@(...), TOARRAY@(a()) are functions
+    // only with parentheses, and only where no array of that name exists.
+    bool is_php_array_function(const ast::NameExpr& n) const;
+    std::optional<Result<Value>> php_array_function(const ast::NameExpr& n);
+    Result<void> item_assign(const ast::NameExpr& item, const ast::Expression& value, SourceLocation loc);
+    Result<void> php_array_statement(const ast::CommandStmt& s);  // APPEND, REMOVE, FROMARRAY
 
     // ---- procedures, scopes, declarations ----------------------------------
 
@@ -265,6 +272,12 @@ private:
     std::optional<Result<Value>> intrinsic(const ast::NameExpr& n);
     bool is_intrinsic(const ast::NameExpr& n) const;
     Result<Value> varptr(const ast::NameExpr& n, bool segment);
+    Result<Value> item_key(const ast::Expression& e);
+    Result<Value> item_value(const ast::Expression& e, lexer::Suffix suffix);
+    Result<Value> item_container(const ast::Expression& e, std::string_view what);
+    Result<Place> item_place(const ast::Expression& e, std::string_view what);
+    Result<std::vector<Arg>> item_keys(const ast::ExprList& list, std::size_t from, std::string_view what,
+                                       SourceLocation loc);
     Result<Value> binary(const ast::BinaryExpr& e);
     Result<Value> unary(const ast::UnaryExpr& e);
 

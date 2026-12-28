@@ -576,6 +576,11 @@ private:
             case Op::IterBegin:
             case Op::IterFetch:
             case Op::IterEnd: rt::raise(73, "FOREACH over PHP values needs the Zend backend");
+            case Op::ItemGet:
+            case Op::ItemHas:
+            case Op::ItemSet:
+            case Op::ItemRemove:
+            case Op::ArrayNew: rt::raise(73, "PHP arrays need the Zend backend");
             case Op::Call: {
                 Val r = runtime(f, in);
                 if (!in.result.is_none()) set(f, in.result, std::move(r));

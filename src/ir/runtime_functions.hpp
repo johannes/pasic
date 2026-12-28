@@ -135,6 +135,11 @@
     X(Command, "command")             /* () -> COMMAND$ */                                 \
     X(LoadPhp, "load_php")            /* (path) LOAD "x.php": require once */              \
     X(ArrayObject, "array_object")    /* (&array, kind, length) -> PasicArray (opaque) */  \
+    X(ArrayToPhp, "array_to_php")     /* (array) -> PHP array [subscript => value], nested \
+                                         per dimension; records copied  TOARRAY@ */          \
+    X(ArrayFromPhp, "array_from_php") /* (array, source, default, kind, length, fixed) ->  \
+                                         array of the source's elements; fixed: the bounds  \
+                                         of `array`, else of the integer keys  FROMARRAY */   \
     X(IterCheck, "iter_check")        /* (value) -> value; error 13 unless an array or     \
                                          Traversable  FOREACH on FE_RESET (Zend) */           \
     X(IterOpen, "iter_open")          /* (value) -> iteration (opaque); error 13 unless an  \

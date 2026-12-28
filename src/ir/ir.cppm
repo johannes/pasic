@@ -102,6 +102,17 @@ enum class Op : std::uint8_t {
                   // a opaque: an instance method of that object (error 13 if a is not an object);
                   // a string: a static method of the class named a
     CallNew,      // result (opaque) = new object of the class named a (string)(args...), as for CallPhp
+    // PHP arrays (docs/PHPARRAYS.md). The keys are args (by value): strings,
+    // integers, or opaque values; each walks one level deeper. Containers
+    // are arrays and ArrayAccess objects; a string is error 13.
+    ItemGet,      // result (opaque) = a[args...]; a missing level gives null, without a warning
+    ItemHas,      // result (bool) = isset(a[args...]); never an error
+    ItemSet,      // place[args...] = a (opaque, integer, double, or string); missing levels become
+                  // arrays; a last key none appends. Error 13 unless place holds an array, an
+                  // object, or null
+    ItemRemove,   // unset(place[args...]); a missing key is nothing. Error 13 as for ItemSet
+    ArrayNew,     // result (opaque) = a new array of args: key, value, key, value, ...; a key none
+                  // takes the next index
     // FOREACH over a PHP value (docs/FOREACH.md). The iterator `result`/`a`
     // is a hidden opaque variable that only these operations touch; a
     // backend may keep it elsewhere (Zend: a loop VAR).

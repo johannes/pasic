@@ -1005,6 +1005,8 @@ void register_core_statements(StatementRegistry& r) {
     r.add({"FOR", parse_for, {"TO", "STEP"}});
     r.add({"FOREACH", parse_foreach, {}});
     r.add({"METHOD", parse_command, {}});
+    // PHP arrays (docs/PHPARRAYS.md); APPEND is also OPEN's mode.
+    for (std::string kw : {"APPEND", "REMOVE", "FROMARRAY"}) r.add({kw, parse_command, {}});
     r.add({"WHILE", parse_while, {}});
     r.add({"DO", parse_do, {"UNTIL"}});
     r.add({"EXIT", parse_exit, {}});

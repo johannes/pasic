@@ -1,7 +1,8 @@
 ' A small address book in an in-memory SQLite database, through PHP's PDO:
 ' NEW creates the connection, METHOD calls its methods, FOREACH walks
-' result sets, and PDO's class constants come in through CONST. A TYPE is
-' a PHP class (pasic\Person), so PDO's fetchObject makes records of it.
+' result sets, ITEM reads the columns of a row, ARRAY@ builds parameter
+' lists, and PDO's class constants come in through CONST. A TYPE is a PHP
+' class (pasic\Person), so PDO's fetchObject makes records of it.
 '
 '   php -d extension=pasic.so examples/addressbook.bas    (needs pdo_sqlite)
 
@@ -55,6 +56,12 @@ FOREACH city$, n IN METHOD@(byCity@, "fetchAll", KEYPAIR)
     PRINT city$, n
 NEXT
 
+' A row as a PHP array (the default fetch mode, FETCH_ASSOC): ITEM reads
+' its columns by name
+PRINT
+oldest@ = METHOD@(METHOD@(db@, "query", "SELECT name, age FROM people ORDER BY age DESC LIMIT 1"), "fetch")
+PRINT "Oldest: "; ITEM$(oldest@, "name"); ","; ITEM%(oldest@, "age")
+
 ' Columns bound to @ variables: PDO writes them on every fetch
 PRINT
 q@ = METHOD@(db@, "query", "SELECT name, age FROM people WHERE city = 'Berlin' ORDER BY age DESC")
@@ -68,7 +75,7 @@ LOOP
 
 ' Updates report the rows they changed
 moved@ = METHOD@(db@, "prepare", "UPDATE people SET city = ? WHERE city = ?")
-METHOD moved@, "execute", \EXPLODE@(",", "Leipzig,Hamburg")
+METHOD moved@, "execute", ARRAY@("Leipzig", "Hamburg")
 PRINT
 PRINT "Moved to Leipzig:"; METHOD%(moved@, "rowCount")
 

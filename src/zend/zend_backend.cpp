@@ -473,6 +473,166 @@ private:
         return {};
     }
 
+    // ---- PHP arrays (docs/PHPARRAYS.md)
+
+    // Continues unless `v` has a type in `mask`, else raises error 13. A
+    // TMP `v` is consumed; a CV is not.
+    std::string type_guard(const Value& v, std::uint32_t mask, std::string_view why, SourceLocation loc) {
+        Value matches = fresh_temp(IS_TMP_VAR);
+        zend_op* tc = new_op(ZEND_TYPE_CHECK, loc);
+        set_operand(tc->op1, tc->op1_type, v);
+        tc->extended_value = mask;
+        set_result(tc, matches);
+        std::uint32_t ok = new_label();
+        zend_op* j = new_op(ZEND_JMPNZ, loc);
+        set_operand(j->op1, j->op1_type, matches);
+        fixups_.emplace_back(op_->last - 1, ok);
+        std::string err = call_known(runtime_function_name(ir::RuntimeFn::Raise),
+                                     {ir::Arg{Value::of_int(13)}, ir::Arg{Value::of_string(std::string(why))}}, Value{}, loc);
+        place(ok);
+        return err;
+    }
+
+    static constexpr std::uint32_t kNotString = MAY_BE_ANY & ~MAY_BE_STRING;
+    static constexpr std::uint32_t kWritable = MAY_BE_ARRAY | MAY_BE_OBJECT | MAY_BE_NULL;
+
+    // The container of a write or removal must hold an array, an object, or
+    // null: PHP would write into a string's characters, or fail on other
+    // scalars with an Error. A place with a path is read once for the check
+    // (its subscripts are in variables, see Lowerer::item_place); the TMP
+    // is released by the check, so the write does not separate the array.
+    std::string guard_writable(const ir::Place& place, SourceLocation loc) {
+        Value v = place.path.empty() ? place.base : fetch_for_read(place, Value::none(), loc);
+        return type_guard(v, kWritable, "an array element can only be written into an array, an object, or null", loc);
+    }
+
+    void dim_op(std::uint8_t opcode, const Value& container, const Value& key, const Value& result, std::uint8_t kind,
+                SourceLocation loc) {
+        zend_op* o = new_op(opcode, loc);
+        set_operand(o->op1, o->op1_type, container);
+        set_operand(o->op2, o->op2_type, key);  // none: UNUSED (append)
+        if (!result.is_none()) set_result(o, result, kind);
+    }
+
+    // ITEM: FETCH_DIM_IS per key (no warning for a missing key; null goes on
+    // as null). A string container is error 13 (PHP would index its
+    // characters). A container that is a call result goes through the
+    // hidden CV .item, which the check does not consume; it is released
+    // right after the first fetch.
+    std::string item_get(const Instr& in) {
+        Value container = in.a;
+        bool via_cv = container.kind == Value::Kind::Temp;
+        if (via_cv) {
+            if (item_var_ == UINT32_MAX) item_var_ = add_cv(".item");
+            assign_cv(item_var_, container, in.loc);
+            container = Value::var(item_var_, ir::Type::Opaque);
+        }
+        std::string err;
+        if (!container.is_constant()) err = type_guard(container, kNotString, "a string is not an array", in.loc);
+        Value cur = container;
+        for (std::size_t i = 0; i < in.args.size(); ++i) {
+            Value next = i + 1 == in.args.size() ? in.result : fresh_temp(IS_TMP_VAR, ir::Type::Opaque);
+            dim_op(ZEND_FETCH_DIM_IS, cur, in.args[i].value, next, IS_TMP_VAR, in.loc);
+            if (i == 0 && via_cv) {
+                zend_op* u = new_op(ZEND_UNSET_CV, in.loc);
+                u->op1_type = IS_CV;
+                u->op1.var = EX_NUM_TO_VAR(item_var_);
+            }
+            cur = next;
+        }
+        return err;
+    }
+
+    // HASITEM%: isset() of the last level, FETCH_DIM_IS before it.
+    std::string item_has(const Instr& in) {
+        Value cur = in.a;
+        for (std::size_t i = 0; i + 1 < in.args.size(); ++i) {
+            Value next = fresh_temp(IS_TMP_VAR, ir::Type::Opaque);
+            dim_op(ZEND_FETCH_DIM_IS, cur, in.args[i].value, next, IS_TMP_VAR, in.loc);
+            cur = next;
+        }
+        zend_op* o = new_op(ZEND_ISSET_ISEMPTY_DIM_OBJ, in.loc);
+        set_operand(o->op1, o->op1_type, cur);
+        set_operand(o->op2, o->op2_type, in.args.back().value);
+        o->extended_value = 0;  // isset, not empty
+        set_result(o, in.result);
+        return {};
+    }
+
+    // ITEM(...) = v and APPEND: FETCH_DIM_W through the levels (creating
+    // missing ones, as PHP does), ASSIGN_DIM + OP_DATA on the last; an
+    // UNUSED last key appends. REMOVE: FETCH_DIM_UNSET, UNSET_DIM.
+    std::string item_write(const Instr& in) {
+        bool remove = in.op == Op::ItemRemove;
+        std::string err = guard_writable(in.place, in.loc);
+        Value cur = fetch_for_write(in.place, in.place.path.size(), in.loc);
+        for (std::size_t i = 0; i + 1 < in.args.size(); ++i) {
+            Value next = fresh_temp(IS_VAR, ir::Type::Opaque);
+            dim_op(remove ? ZEND_FETCH_DIM_UNSET : ZEND_FETCH_DIM_W, cur, in.args[i].value, next, IS_VAR, in.loc);
+            cur = next;
+        }
+        dim_op(remove ? ZEND_UNSET_DIM : ZEND_ASSIGN_DIM, cur, in.args.back().value, Value::none(), IS_TMP_VAR, in.loc);
+        if (!remove) {
+            zend_op* data = new_op(ZEND_OP_DATA, in.loc);
+            set_operand(data->op1, data->op1_type, in.a);
+        }
+        return err;
+    }
+
+    // ARRAY@ and MAP@: a literal when every key and value is a constant (as
+    // PHP compiles [1, 2, 3]), else INIT_ARRAY + ADD_ARRAY_ELEMENT.
+    std::string array_new(const Instr& in) {
+        std::size_t count = in.args.size() / 2;
+        bool constant = true, packed = true;
+        for (std::size_t i = 0; i < in.args.size(); i += 2) {
+            if (!in.args[i].value.is_none()) packed = false;
+            if (!(in.args[i].value.is_none() || in.args[i].value.is_constant()) || !in.args[i + 1].value.is_constant()) {
+                constant = false;
+            }
+        }
+        if (constant) {
+            zval arr;
+            array_init_size(&arr, static_cast<std::uint32_t>(count));
+            for (std::size_t i = 0; i < in.args.size(); i += 2) {
+                zval v;
+                const Value& value = in.args[i + 1].value;
+                switch (value.kind) {
+                    case Value::Kind::Int: ZVAL_LONG(&v, value.int_value); break;
+                    case Value::Kind::Double: ZVAL_DOUBLE(&v, value.double_value); break;
+                    case Value::Kind::String: ZVAL_STR(&v, intern(value.string_value)); break;
+                    default: ZVAL_NULL(&v); break;
+                }
+                const Value& key = in.args[i].value;
+                if (key.is_none()) {
+                    zend_hash_next_index_insert(Z_ARRVAL(arr), &v);
+                } else if (key.kind == Value::Kind::Int) {
+                    zend_hash_index_update(Z_ARRVAL(arr), key.int_value, &v);
+                } else if (key.kind == Value::Kind::String) {
+                    // "5" is the key 5, as in PHP.
+                    zend_symtable_update(Z_ARRVAL(arr), intern(key.string_value), &v);
+                } else {  // null: the key ""
+                    zend_hash_update(Z_ARRVAL(arr), ZSTR_EMPTY_ALLOC(), &v);
+                }
+            }
+            zend_op* o = new_op(ZEND_QM_ASSIGN, in.loc);
+            o->op1_type = IS_CONST;
+            o->op1.constant = add_literal(&arr);
+            set_result(o, in.result);
+            return {};
+        }
+        for (std::size_t i = 0; i < in.args.size(); i += 2) {
+            zend_op* o = new_op(i == 0 ? ZEND_INIT_ARRAY : ZEND_ADD_ARRAY_ELEMENT, in.loc);
+            set_operand(o->op1, o->op1_type, in.args[i + 1].value);
+            set_operand(o->op2, o->op2_type, in.args[i].value);
+            if (i == 0) {
+                o->extended_value = static_cast<std::uint32_t>(count << ZEND_ARRAY_SIZE_SHIFT);
+                if (!packed) o->extended_value |= ZEND_ARRAY_NOT_PACKED;
+            }
+            set_result(o, in.result);
+        }
+        return {};
+    }
+
     void declare_variables() {
         op_->last_var = static_cast<int>(cv_names_.size());
         if (cv_names_.empty()) return;
@@ -1032,6 +1192,11 @@ private:
             case Op::CallPhp:
                 call_php(in);
                 return {};
+            case Op::ItemGet: return item_get(in);
+            case Op::ItemHas: return item_has(in);
+            case Op::ItemSet:
+            case Op::ItemRemove: return item_write(in);
+            case Op::ArrayNew: return array_new(in);
             case Op::Return: {
                 zend_op* o = new_op(ZEND_RETURN, in.loc);
                 set_operand(o->op1, o->op1_type, in.a.is_none() ? Value::of_int(0) : in.a);
@@ -1127,6 +1292,7 @@ private:
     std::uint32_t overflow_var_ = UINT32_MAX;  // .ovf, see checked()
     std::uint32_t div_a_var_ = UINT32_MAX;     // .diva, .divb, see int_div()
     std::uint32_t div_b_var_ = UINT32_MAX;
+    std::uint32_t item_var_ = UINT32_MAX;      // .item, see item_get()
     std::uint32_t object_var_ = UINT32_MAX;    // .obj, see call_object()
     std::map<std::uint32_t, Value> iter_slots_;  // FOREACH iterator variable -> loop VAR, see iterate()
     std::string error_;

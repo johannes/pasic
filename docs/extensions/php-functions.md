@@ -106,4 +106,4 @@ DIM prices#(1 TO 3)
 
 Values written from PHP are converted to the array's type by the rules above. A subscript outside the bounds is a `PasicError` with code 9. Appending and `unset()` are not possible, because the bounds are fixed. The elements of an array of records are the [record objects](records.md#arrays-of-records); assigning one copies the fields.
 
-A BASIC array is not a PHP array: there is no automatic conversion between the two. Use [`FOREACH`](foreach.md) to read PHP arrays into BASIC arrays.
+A BASIC array is not a PHP array: there is no automatic conversion between the two. Use [`TOARRAY@` and `FROMARRAY`](arrays.md#basic-arrays-and-php-arrays-toarray-fromarray) to copy between the two, or [`FOREACH`](foreach.md).

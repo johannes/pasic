@@ -68,6 +68,7 @@ bool object_call(const NameExpr& n) { return iequals(n.name, "METHOD") || iequal
 }  // namespace
 
 bool Lowerer::is_intrinsic(const NameExpr& n) const {
+    if (is_php_array_function(n)) return true;
     if (object_call(n) && !n.has_parens) return false;
     return intrinsic_names().contains(intrinsic_key(n));
 }
@@ -100,6 +101,7 @@ std::optional<Result<Value>> Lowerer::intrinsic(const NameExpr& n) {
     const SourceLocation loc = n.loc;
     const std::size_t argc = n.args.size();
     if (object_call(n)) return php_object_call(iequals(n.name, "NEW"), n.args, n.suffix, true, loc);
+    if (auto r = php_array_function(n)) return std::move(*r);
 
     auto arg = [&](std::size_t i) { return expression(*n.args[i]); };
     auto str = [&](std::size_t i) -> Result<Value> {

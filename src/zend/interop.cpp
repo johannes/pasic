@@ -241,31 +241,41 @@ void set_element(INTERNAL_FUNCTION_PARAMETERS, zval* value, const zval* subs, st
 }
 
 // PHP array of the elements: [subscript => value], nested per dimension.
-void build_array(zval* arr, const std::vector<zend_long>& b, std::size_t dim, zend_long& next_key, zval* out) {
-    array_init(out);
+// `copy_records`: records are copies (TOARRAY@), else the records
+// themselves (PasicArray, which shares the storage).
+void build_array(zval* arr, const std::vector<zend_long>& b, std::size_t dim, zend_long& next_key, zval* out,
+                 bool copy_records = false) {
+    array_init_size(out, static_cast<std::uint32_t>(b[2 * dim + 1] - b[2 * dim] + 1));
     for (zend_long s = b[2 * dim]; s <= b[2 * dim + 1]; ++s) {
         zval item;
         if (2 * (dim + 1) < b.size()) {
-            build_array(arr, b, dim + 1, next_key, &item);
+            build_array(arr, b, dim + 1, next_key, &item, copy_records);
         } else {
             zval* v = zend_hash_index_find(Z_ARRVAL_P(arr), next_key++);
-            if (v) ZVAL_COPY_DEREF(&item, v);
-            else ZVAL_NULL(&item);
+            if (v && copy_records && is_record(v)) {
+                new_record_like(&item, v);
+                assign_record(&item, v);
+            } else if (v) {
+                ZVAL_COPY_DEREF(&item, v);
+            } else {
+                ZVAL_NULL(&item);
+            }
         }
         zend_hash_index_update(Z_ARRVAL_P(out), s, &item);
     }
 }
 
-void to_array(ArrayObject* o, zval* out) {
-    zval* arr = storage(o);
+void storage_to_array(zval* arr, zval* out, bool copy_records) {
     std::vector<zend_long> b = arr ? bounds_of(arr) : std::vector<zend_long>{};
     if (b.empty()) {
         array_init(out);
         return;
     }
     zend_long key = 1;
-    build_array(arr, b, 0, key, out);
+    build_array(arr, b, 0, key, out, copy_records);
 }
+
+void to_array(ArrayObject* o, zval* out) { storage_to_array(storage(o), out, false); }
 
 PHP_METHOD(PasicArray, get) {
     zval* subs = nullptr;
@@ -787,6 +797,142 @@ PHP_FUNCTION(pasic_rt_iter_value) {
     RETURN_COPY(&o->value);
 }
 
+// TOARRAY@(a()): a copy of the PASIC array as a PHP array.
+PHP_FUNCTION(pasic_rt_array_to_php) {
+    zval* arr;
+    ARGS("z", &arr);
+    ZVAL_DEREF(arr);
+    storage_to_array(Z_TYPE_P(arr) == IS_ARRAY ? arr : nullptr, return_value, true);
+}
+
+// FROMARRAY a(), source: (array, source, default, kind, length, fixed) ->
+// the new array. A PHP array's integer keys are the subscripts; a
+// PasicArray is copied by its subscripts. `fixed` (a static array): the
+// bounds stay, the elements that are in the source are replaced, a key
+// outside them is error 9. Else the bounds are the smallest and largest
+// key; missing elements get the default; an empty source gives an array
+// without dimensions, as ERASE.
+PHP_FUNCTION(pasic_rt_array_from_php) {
+    zval *arr, *source, *def;
+    zend_long kind, length;
+    bool fixed;
+    ARGS("zzzllb", &arr, &source, &def, &kind, &length, &fixed);
+    ZVAL_DEREF(arr);
+    ZVAL_DEREF(source);
+    zval copied;
+    ZVAL_UNDEF(&copied);
+    if (Z_TYPE_P(source) == IS_OBJECT && Z_OBJCE_P(source) == array_class) {
+        to_array(from_obj(Z_OBJ_P(source)), &copied);
+        source = &copied;
+    }
+    if (Z_TYPE_P(source) != IS_ARRAY) {
+        throw_error(13, std::format("FROMARRAY needs a PHP array, not {}", type_label(source)));
+        RETURN_THROWS();
+    }
+    HashTable* src = Z_ARRVAL_P(source);
+    struct Cleanup {
+        zval* z;
+        ~Cleanup() { zval_ptr_dtor(z); }
+    } cleanup{&copied};
+
+    zend_ulong index;
+    zend_string* name;
+    zend_long lo = 0, hi = -1;
+    bool any = false;
+    ZEND_HASH_FOREACH_KEY(src, index, name) {
+        if (name) {
+            throw_error(9, std::format("FROMARRAY needs integer keys, not \"{}\"", sv(name)));
+            RETURN_THROWS();
+        }
+        auto k = static_cast<zend_long>(index);
+        if (!any || k < lo) lo = k;
+        if (!any || k > hi) hi = k;
+        any = true;
+    }
+    ZEND_HASH_FOREACH_END();
+
+    // Converts `v` into the element `slot` (a fresh zval, or a record).
+    auto put = [&](zval* slot, zval* v, bool fresh) -> bool {
+        if (kind == kRecord) {
+            if (fresh) new_record_like(slot, def);
+            return assign_record(slot, v);
+        }
+        zval converted;
+        if (!convert(v, kind, &converted)) return false;
+        if (kind == kString && length > 0) {
+            std::string str(Z_STRVAL(converted), Z_STRLEN(converted));
+            str.resize(static_cast<std::size_t>(length), ' ');
+            zval_ptr_dtor(&converted);
+            ZVAL_STRINGL(&converted, str.data(), str.size());
+        }
+        if (!fresh) zval_ptr_dtor(slot);
+        ZVAL_COPY_VALUE(slot, &converted);
+        return true;
+    };
+
+    if (fixed) {
+        std::vector<zend_long> b = Z_TYPE_P(arr) == IS_ARRAY ? bounds_of(arr) : std::vector<zend_long>{};
+        if (b.size() != 2) {
+            throw_error(9, "FROMARRAY needs a one-dimensional array");
+            RETURN_THROWS();
+        }
+        if (any && (lo < b[0] || hi > b[1])) {
+            throw_error(9, std::format("key {} is outside the bounds {} TO {}", lo < b[0] ? lo : hi, b[0], b[1]));
+            RETURN_THROWS();
+        }
+        // Built aside: the VM does not free the result of a call that throws.
+        zval out;
+        ZVAL_COPY(&out, arr);
+        SEPARATE_ARRAY(&out);
+        zval* v;
+        ZEND_HASH_FOREACH_NUM_KEY_VAL(src, index, v) {
+            zval* slot = zend_hash_index_find(Z_ARRVAL(out), static_cast<zend_long>(index) - b[0] + 1);
+            if (!slot || !put(slot, v, false)) {
+                zval_ptr_dtor(&out);
+                RETURN_THROWS();
+            }
+        }
+        ZEND_HASH_FOREACH_END();
+        RETURN_COPY_VALUE(&out);
+    }
+
+    constexpr zend_long kMax = 16 * 1024 * 1024;
+    zval bounds;
+    array_init_size(&bounds, any ? 2 : 0);
+    if (!any) {
+        array_init_size(return_value, 1);
+        add_next_index_zval(return_value, &bounds);
+        return;
+    }
+    if (hi - lo + 1 > kMax || hi - lo + 1 <= 0) {
+        zval_ptr_dtor(&bounds);
+        throw_error(7);
+        RETURN_THROWS();
+    }
+    add_next_index_long(&bounds, lo);
+    add_next_index_long(&bounds, hi);
+    zval out;
+    array_init_size(&out, static_cast<std::uint32_t>(hi - lo + 2));
+    add_next_index_zval(&out, &bounds);
+    for (zend_long k = lo; k <= hi; ++k) {
+        zval elem;
+        zval* v = zend_hash_index_find(src, k);
+        if (v) {
+            if (!put(&elem, v, true)) {
+                if (kind == kRecord) zval_ptr_dtor(&elem);
+                zval_ptr_dtor(&out);
+                RETURN_THROWS();
+            }
+        } else if (kind == kRecord) {
+            new_record_like(&elem, def);
+        } else {
+            ZVAL_COPY(&elem, def);
+        }
+        add_next_index_zval(&out, &elem);
+    }
+    RETURN_COPY_VALUE(&out);
+}
+
 ZEND_BEGIN_ARG_INFO_EX(arginfo_any, 0, 0, 0)
     ZEND_ARG_VARIADIC_INFO(0, args)
 ZEND_END_ARG_INFO()
@@ -804,6 +950,7 @@ ZEND_END_ARG_INFO()
 const zend_function_entry interop_functions[] = {
     INTEROP_ENTRY(from_php) INTEROP_ENTRY(php_constant) INTEROP_ENTRY(superglobal) INTEROP_ENTRY(environ_index)
     INTEROP_ENTRY(command) INTEROP_ENTRY(load_php)
+    INTEROP_ENTRY(array_to_php) INTEROP_ENTRY(array_from_php)
     INTEROP_ENTRY(iter_check) INTEROP_ENTRY(iter_open) INTEROP_ENTRY(iter_next) INTEROP_ENTRY(iter_key) INTEROP_ENTRY(iter_value)
     ZEND_NS_FALIAS("PASIC\\Runtime", array_object, pasic_rt_array_object, arginfo_array_object)
     PHP_FE_END

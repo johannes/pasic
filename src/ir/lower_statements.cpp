@@ -64,6 +64,9 @@ Result<void> lower_assign(Lowerer& l, const AssignStmt& s) {
         n && n->has_parens && n->suffix == lexer::Suffix::String && iequals(n->name, "MID")) {
         return lower_mid_assign(l, *n, *s.value, s.loc);
     }
+    if (auto* n = dynamic_cast<const NameExpr*>(s.target.get()); n && iequals(n->name, "ITEM") && l.is_php_array_function(*n)) {
+        return l.item_assign(*n, *s.value, s.loc);
+    }
     PASIC_TRY(LValue target, l.lvalue(*s.target));
     if (target.type.type == Type::Record) {
         // From a record of the same TYPE, or from an opaque value holding
@@ -700,6 +703,7 @@ Result<void> lower_command(Lowerer& l, const CommandStmt& s) {
         (void)ignored;
         return {};
     }
+    if (kw == "APPEND" || kw == "REMOVE" || kw == "FROMARRAY") return l.php_array_statement(s);
     if (kw == "ERASE") {
         if (s.args.empty()) return make_error(s.loc, "ERASE expects array names");
         for (const auto& a : s.args) {
