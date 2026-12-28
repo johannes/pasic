@@ -1,17 +1,27 @@
-# Builds the extension for a published GitHub release and attaches it in the
-# form PIE (PHP Installer for Extensions) downloads: composer.json lists
+# Pushing a version tag (0.1.0, without a "v") creates a GitHub release for
+# it, builds the extension, and attaches it in the form PIE (PHP Installer
+# for Extensions) downloads: composer.json lists
 # pre-packaged-binary, and PIE looks for
 #   php_pasic-<tag>_php8.4-<arch>-linux-glibc.zip
 # with pasic.so at the archive root. Built in the dev container (Debian), so
 # the binary needs that glibc or a newer one; the release notes say which.
 name: release
 on:
-  release:
-    types: [published]
+  push:
+    tags: ['[0-9]*']
 permissions:
   contents: write
 jobs:
+  release:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ github.ref_name }}
+    steps:
+      - name: Create the release
+        run: gh release view "$TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 || gh release create "$TAG" -R "$GITHUB_REPOSITORY" --verify-tag --title "PASIC $TAG" --generate-notes
   linux:
+    needs: release
     strategy:
       matrix:
         include:
@@ -22,7 +32,7 @@ jobs:
     runs-on: ${{ matrix.runner }}
     env:
       GH_TOKEN: ${{ github.token }}
-      TAG: ${{ github.event.release.tag_name }}
+      TAG: ${{ github.ref_name }}
     steps:
       - uses: actions/checkout@v7
       - uses: docker/setup-buildx-action@v4
