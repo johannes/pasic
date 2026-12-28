@@ -1,0 +1,33 @@
+# Builds PASIC and runs the test suite on Linux, in the same container as
+# local development (Dockerfile: clang 21, libc++, CMake, Ninja, PHP 8.4).
+name: build
+on:
+  push:
+    branches: [master]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - name: Build the pasic-dev image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          tags: pasic-dev
+          load: true
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - name: Build and test
+        run: docker run --rm --user "$(id -u):$(id -g)" -v "$PWD":/workspace -w /workspace pasic-dev ./build.sh
+      - name: Upload the extension
+        uses: actions/upload-artifact@v4
+        with:
+          name: pasic-linux-x86_64
+          path: |
+            build/src/pasic.so
+            build/src/pasic
