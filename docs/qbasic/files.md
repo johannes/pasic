@@ -39,4 +39,4 @@ PHP's restrictions such as `open_basedir` apply. File names are not converted to
 | `RESET` | `CLOSE` without arguments |
 | `WIDTH #n`, `FILEATTR`, `IOCTL`, `OPEN COM` | — |
 
-The PHP calls are statements when the result is not needed: `\RENAME("a.txt", "b.txt")`. See [PHP functions](../extensions/php-functions.md).
+The replacements are [PHP functions](../extensions/php-functions.md).
