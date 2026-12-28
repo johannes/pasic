@@ -71,3 +71,4 @@ nav:
       - Records in PHP: extensions/records.md
   - Examples:
       - Address book website: examples/website.md
+      - NIBBLES on the Zend VM: examples/nibbles.md

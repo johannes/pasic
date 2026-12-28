@@ -6,7 +6,7 @@ Many QuickBASIC programs draw on the 80×25 text screen and read the keyboard di
 CLS needs the console capability (PHP CLI only, see pasic.console)
 ```
 
-QBasic's `MONEY.BAS` and `NIBBLES.BAS` run unchanged.
+QBasic's `MONEY.BAS` and `NIBBLES.BAS` run unchanged ([NIBBLES on the Zend VM](../examples/nibbles.md) shows it, with the opcodes).
 
 ## What is available
 
