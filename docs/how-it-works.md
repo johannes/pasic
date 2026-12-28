@@ -1,21 +1,23 @@
 # How it works
 
-PASIC has no interpreter of its own. It is a compiler that produces the data structure PHP's own compiler produces, a `zend_op_array` of Zend opcodes, and hands it to PHP. From then on the Zend VM runs BASIC code exactly as it runs PHP code. This page shows the two pieces that make that possible, first in the original PASIC of 2009 and then in a minimal version for PHP 8.4, and then what the real compiler adds.
+The Zend VM, the engine that runs PHP, knows little about the PHP language. It executes op arrays: lists of opcodes such as `ECHO`, `ADD`, `JMP` or `RETURN`, whose operands are constants, variables and temporary values held in `zval`s. PHP's compiler is one way to produce op arrays. An extension can produce them from source code in another language. The VM then runs them like compiled PHP, and opcache, its optimizer and the JIT treat them like compiled PHP too.
 
-## The idea: replace `zend_compile_file`
+This page shows the fundamentals of that, using the first version of PASIC, written in 2009 for PHP 5.3, which compiles a three-statement BASIC, and the same code for PHP 8.4. It explains the parts of the Zend engine involved and what an extension has to take care of so that the engine accepts the result. Little of it is specific to BASIC.
 
-Whenever PHP needs to run a file, for `php file.php` as well as for `include` and `require`, it calls the function pointer `zend_compile_file`. The pointer exists so that extensions can replace it, and opcache does just that to return cached op arrays. An extension that replaces it with its own function sees every file before PHP does. It can compile the files it recognises itself and pass the others to the function it replaced.
+## Taking over a file: `zend_compile_file`
 
-Without that hook, PHP happily "runs" a BASIC program: a file without `<?php` is inline HTML, so PHP prints the source.
+Whenever PHP needs to run a file, for `php file.php` as well as for `include` and `require`, it calls the function pointer `zend_compile_file`, which returns the file's op array. An extension can replace the pointer with a function of its own. That function then sees every file first: it compiles the files it recognises and passes the others to the function it replaced.
+
+Without such a hook PHP treats a file without `<?php` as inline HTML, so it prints a BASIC program instead of running it:
 
 ```
 $ php hello.bas
 10 PRINT "Hello"
 ```
 
-## PASIC 2009
+## The 2009 version
 
-The first PASIC was written in December 2009 for PHP 5.3 and is kept on the [`archive` branch](https://github.com/johannes/pasic/tree/archive). It is one C file of about 250 lines, understands `PRINT`, `GOTO`, `END` and `REM`, and passed its four tests, for example:
+The first PASIC is kept on the [`archive` branch](https://github.com/johannes/pasic/tree/archive): one C file of about 250 lines for PHP 5.3 that understands `PRINT`, `GOTO`, `END` and `REM`. A test program:
 
 ```basic
 10 PRINT "YES"
@@ -23,7 +25,7 @@ The first PASIC was written in December 2009 for PHP 5.3 and is kept on the [`ar
 30 PRINT "NO"
 ```
 
-It installs its hook when the module starts, keeping the old function for every other file:
+The extension installs its hook when the module starts and keeps the previous function:
 
 ```c
 static zend_op_array *(*orig_compile_file)(zend_file_handle *file_handle, int type TSRMLS_DC);
@@ -37,7 +39,7 @@ PHP_MINIT_FUNCTION(pasic)
 }
 ```
 
-The hook looks at the file name, and for `.bas` files creates an op array and compiles the program line by line:
+The hook passes files without the `.bas` extension on, creates an op array for the others, and compiles the program line by line:
 
 ```c
 static zend_op_array *pasic_compile_file(zend_file_handle *file_handle, int type TSRMLS_DC)
@@ -58,13 +60,16 @@ static zend_op_array *pasic_compile_file(zend_file_handle *file_handle, int type
 		...
 	}
 	...
+	opline = get_next_op(op TSRMLS_CC);
+	opline->opcode = ZEND_RETURN;
+	...
 	fix_jmps(op);
 	pass_two(op TSRMLS_CC);
 	return op;
 }
 ```
 
-Each BASIC line becomes one opcode. The "parser" is `strtok`. `PRINT` is PHP's `echo`:
+Each BASIC line becomes one opcode, appended with the engine's `get_next_op()`. `PRINT` becomes `ECHO` with a constant operand, `GOTO` becomes `JMP`, and `END` becomes `RETURN`:
 
 ```c
 	opline = get_next_op(op TSRMLS_CC);
@@ -87,13 +92,15 @@ Each BASIC line becomes one opcode. The "parser" is `strtok`. `PRINT` is PHP's `
 	}
 ```
 
-A `GOTO` can jump forward, to a line that is not compiled yet, so the target is parked in `extended_value` as a BASIC line number. When the whole file is compiled, `fix_jmps` replaces it with the index of the first opcode at or after that line, and `pass_two()` turns indexes into the form the VM uses. That is all a compiler for the Zend VM needs: opcodes with operands, constants, jump targets, and `pass_two()`.
+Three things in this code are needed by any compiler for the VM:
 
-The 2009 version had its charms. For example, its file-name test hands a file back to PHP only if the name is longer than four characters, so a PHP script named `test` is compiled as BASIC.
+- **Jumps are resolved after the whole file is compiled.** A `GOTO` can jump forward, to a line that has no opcode yet. The target is parked in `extended_value` as a BASIC line number, and `fix_jmps` replaces it at the end with the index of the first opcode at or after that line.
+- **The op array ends with `RETURN`**, also when the program does not say `END`. PHP's compiler always adds one, and the VM relies on it: it does not check whether it ran past the last opcode.
+- **`pass_two()` finishes the op array.** The engine's own compiler calls it at the end of every op array. It converts operands and jump targets from the form that is convenient while compiling into the form the VM executes.
 
-## The same on PHP 8.4
+## The same for PHP 8.4
 
-The idea has not changed, but almost every detail of the op array has. Here is a complete extension for PHP 8.4 that compiles one fixed program for any `.bas` file. It leaves out the parser so the opcodes stand out:
+The approach is unchanged, but the op array's details have changed since PHP 5. This is a complete extension for PHP 8.4 that compiles one fixed program for any `.bas` file. A parser, like the 2009 one, would produce the same calls from the source.
 
 ```basic
 10 PRINT "Hello"
@@ -201,7 +208,7 @@ zend_module_entry tiny_module_entry = {
 ZEND_GET_MODULE(tiny)
 ```
 
-Built with a one-line `config.m4` (`PHP_NEW_EXTENSION(tiny, tiny.c, $ext_shared)`) and `phpize && ./configure && make`, it runs BASIC files directly and from PHP:
+With a `config.m4` containing `PHP_NEW_EXTENSION(tiny, tiny.c, $ext_shared)`, it builds with `phpize && ./configure && make`. The file then runs on its own and from PHP code:
 
 ```
 $ php -d extension=./modules/tiny.so hello.bas
@@ -211,7 +218,7 @@ Hello
 back in PHP
 ```
 
-and opcache's debug output shows the op array exactly as if PHP had compiled it:
+Opcache's debug output (see [below](#looking-at-op-arrays)) shows the op array as the VM sees it:
 
 ```
 $_main:
@@ -226,99 +233,57 @@ $_main:
 0003 RETURN int(1)
 ```
 
-### What changed since PHP 5
+## What the engine expects
 
-- **Operands.** In PHP 5 an operand held its constant `zval` inline (`op1.u.constant`). Today constants live in the op array's literal table, and an operand refers to one by index (`op1.constant`) until `pass_two()` turns the index into an offset from the opline. The operand type moved out of the operand into `op1_type`, `op2_type` and `result_type`.
-- **Jumps.** Before `pass_two()`, a jump target is the absolute index of the target opline (`op1.opline_num`). `pass_two()` makes it relative to the jumping opline, so an op array can be moved in memory, which opcache does when it copies it into shared memory.
-- **`pass_two()` does more.** It also turns temporary-variable numbers into offsets in the call frame, installs the VM handler for each opcode (the handler depends on the operand types: `ECHO` with a `CONST` operand is a different C function from `ECHO` with a `CV`), and computes the live ranges of temporaries, for cleaning up when an exception unwinds. It sizes its final reallocations from `CG(context)`, which belongs to whatever PHP compilation is in progress. A compiler that runs outside PHP's own compiler, here for an `include` in the middle of a running script, has to set it up and restore it.
-- **The file handle.** The hook gets the file's contents with `zend_stream_fixup()` and adds the handle to `CG(open_files)`, as PHP's own `compile_file()` does, so that PHP closes and frees it at the end of the request.
-- **No more `TSRMLS_DC`.** Thread safety no longer needs an extra parameter on every function.
+These are the points in the code above where the Zend engine has expectations. Most of them come from what PHP's own `compile_file()` and `zend_compile()` do, and a replacement has to do the same.
 
-### Where opcache comes in
+### The hook
 
-Extensions start before zend_extensions. So when opcache starts, PASIC's hook is already in `zend_compile_file`. Opcache saves it as "the original compiler" and installs its own hook in front. For a `.bas` file, opcache looks in its cache first and calls PASIC only on a miss. It then runs its optimizer over the op array, copies it into shared memory, and from then on serves it to every request without compiling. With the JIT enabled, it compiles the opcodes to machine code. None of this needs any PASIC code: an op array is an op array.
+- **Pass on what you do not compile.** Other extensions may have hooked `zend_compile_file` before yours, and PHP files must still reach PHP's compiler. Call the saved function for every file that is not yours.
+- **Opcache wraps your hook.** Extensions start before zend_extensions. When opcache starts, your function is already in `zend_compile_file`, so opcache saves it as the compiler it calls on a cache miss and installs its own function in front. For your files this means that opcache caches the op arrays you return, runs its optimizer over them, copies them into shared memory, and, with the JIT on, compiles them to machine code. Your hook runs only when a file is not in the cache.
+- **Read the file through the file handle.** `zend_stream_fixup()` gives the contents of whatever the handle refers to: a path, an open stream, or a stream wrapper such as `phar://`. Then add the handle to `CG(open_files)` and set `in_list`, as `compile_file()` does, so that PHP closes and frees it at the end of the request.
+- **Report failures as PHP does.** Returning `NULL` means compilation failed, and the hook reports why. For a syntax error, throw a `ParseError` with the file and line, so that the error looks like PHP's own. For a file that cannot be read, `compile_file()` adds the handle to `CG(open_files)` anyway (so it is freed) and reports the failed `include` or `require` with `zend_message_dispatcher()`. The example above leaves both out.
 
-(That is also why `opcache.file_update_protection` matters for experiments: opcache does not cache a file changed in the last two seconds, and then its debug output stays silent.)
+### The op array
 
-## What PASIC does today
+- **Set the compiled file name first.** `init_op_array()` copies the file name from `CG(compiled_filename)`. Without it the op array has no file name, and in PHP 8.4 `init_op_array()` crashes. Set it with `zend_set_compiled_filename()` and restore the previous one, because the hook can run in the middle of another file's execution, from an `include`.
+- **A file's op array takes its runtime cache from the heap.** PHP marks the op array of a file with `ZEND_ACC_HEAP_RT_CACHE`. Without the flag the runtime cache the VM allocates for an included file is not freed.
+- **Allocate with the engine's allocators.** PHP destroys the op array with `destroy_op_array()` after running it, or opcache does after copying it. So the op array, its opcodes and literals, and the strings in them must come from `emalloc` and `zend_string`, as the engine would allocate them.
+- **Line numbers matter.** Each opline's `lineno` is what error messages, stack traces and debuggers show. `line_start` and `line_end` describe the whole op array.
 
-The hook in [`src/zend/php_pasic.cpp`](https://github.com/johannes/pasic/blob/master/src/zend/php_pasic.cpp) is still the 2009 one in spirit: check the name, read the file, compile, return an op array. Between reading and returning there is now a real compiler ([DESIGN.md](https://github.com/johannes/pasic/blob/master/DESIGN.md), sections 3 and 19):
+### Opcodes and operands
 
-1. a **lexer** and **parser** for QuickBASIC's grammar, producing an AST;
-2. **semantic checks and lowering** to a typed, backend-independent **IR** (an interpreter for this IR, `pasic --run`, tests the front end without PHP);
-3. the **Zend backend** ([`src/zend/zend_backend.cpp`](https://github.com/johannes/pasic/blob/master/src/zend/zend_backend.cpp)), which emits opcodes the way the example above does, with `new_op`, `add_literal` and operand helpers, fixes up jumps to labels, and calls `pass_two()`.
+- **Every operand has a type.** `op1_type`, `op2_type` and `result_type` are `IS_UNUSED`, `IS_CONST` (a literal), `IS_CV` (a named variable, `$x` in PHP), `IS_TMP_VAR` or `IS_VAR` (intermediate results). Clearing the opline to zero makes all of them `IS_UNUSED`. Since PHP 7 the type is a separate field; in PHP 5 it was part of the operand.
+- **Constants live in the literal table.** In PHP 5 a constant operand held its `zval` in the opline. Now the op array has a table of literals, and before `pass_two()` an operand refers to one by its index.
+- **Jump targets are absolute until `pass_two()`.** While compiling, a jump names the index of the target opline (`op1.opline_num` for `JMP`; conditional jumps use `op2`). Resolve forward jumps once all oplines exist, as the 2009 `fix_jmps` did.
+- **Each opcode has its own operand conventions.** Which operands an opcode reads, which operand types it accepts, and what `extended_value` means differ from opcode to opcode. The reference is `Zend/zend_vm_def.h`, where each handler is declared with the operand types it supports, and `Zend/zend_compile.c`, which shows how PHP's compiler emits each opcode.
+- **End with `RETURN`.** The VM does not stop at the end of the array.
 
-The 2009 test program, given the `GOTO` that the tests did not have:
+### `pass_two()`
 
-```basic
-10 PRINT "YES"
-20 GOTO 40
-30 PRINT "NO"
-40 END
-```
+`pass_two()` turns literal indexes into offsets from the opline, makes jump targets relative so that the op array can be moved in memory (opcache moves it into shared memory), turns temporary-variable numbers into offsets in the call frame, computes live ranges for temporaries, and installs a VM handler for each opline. The handler depends on the operand types: `ECHO` with an `IS_CONST` operand is a different C function from `ECHO` with an `IS_CV` operand. That is why the types must be right before `pass_two()` runs.
 
-compiles to this (`opcache.opt_debug_level=0x10000`):
+`pass_two()` also shrinks the opcode and literal arrays to the sizes recorded in `CG(context)`. That context belongs to PHP's compiler, and while a script runs it can hold the state of another compilation. Save it, fill in your own sizes, and restore it afterwards.
 
-```
-0000 INIT_FCALL 2 112 string("pasic\\runtime\\program_init")
-0001 SEND_VAL string("") 1
-0002 SEND_VAL string("") 2
-0003 DO_ICALL
-0004 INIT_FCALL 2 112 string("pasic\\runtime\\print_string")
-0005 SEND_VAL int(0) 1
-0006 SEND_VAL string("YES") 2
-0007 DO_ICALL
-0008 INIT_FCALL 1 96 string("pasic\\runtime\\print_newline")
-0009 SEND_VAL int(0) 1
-0010 DO_ICALL
-0011 JMP 0019
-0012 INIT_FCALL 2 112 string("pasic\\runtime\\print_string")
-0013 SEND_VAL int(0) 1
-0014 SEND_VAL string("NO") 2
-0015 DO_ICALL
-0016 INIT_FCALL 1 96 string("pasic\\runtime\\print_newline")
-0017 SEND_VAL int(0) 1
-0018 DO_ICALL
-0019 RETURN int(1)
-0020 RETURN int(1)
-```
+### Opcache and the JIT
 
-and, after opcache's optimizer (`0x20000`), to this:
+Opcache's optimizer and the JIT analyse the op array: they follow jumps, infer types, and remove code that cannot run. They assume that the op array looks like something PHP's compiler could have produced. An opline with an operand type its handler does not support, or a temporary that is used on one path without being set, can work in the plain VM and fail once opcache is on. Test with `opcache.enable_cli=1`, and with the JIT, from the start.
 
-```
-0000 INIT_FCALL 2 112 string("pasic\\runtime\\program_init")
-0001 SEND_VAL string("") 1
-0002 SEND_VAL string("") 2
-0003 DO_ICALL
-0004 INIT_FCALL 2 112 string("pasic\\runtime\\print_string")
-0005 SEND_VAL int(0) 1
-0006 SEND_VAL string("YES") 2
-0007 DO_ICALL
-0008 INIT_FCALL 1 96 string("pasic\\runtime\\print_newline")
-0009 SEND_VAL int(0) 1
-0010 DO_ICALL
-0011 RETURN int(1)
-```
+### PHP versions
 
-The optimizer saw that line 30 can never run, removed it, and replaced the jump to a `RETURN` with the `RETURN` itself.
+The layout of `zend_op` and `zend_op_array`, the opcodes and their operand conventions, and helpers such as `pass_two()` are internal to the engine and change between PHP versions. The 2009 code does not compile against current PHP versions, and the PHP 8.4 code above may need changes for later versions. Keep the code that builds op arrays in one place, and check it against `zend_compile.c` of each PHP version you support.
 
-Some things are different from 2009:
+## Looking at op arrays
 
-- **`PRINT` is not `ECHO`.** BASIC's `PRINT` has print zones, a cursor column that `TAB` and `,` depend on, and, in console programs, a screen to write into instead of standard output. So it calls PASIC's runtime library, a set of internal PHP functions in the extension (`pasic\runtime\…`), with `INIT_FCALL`/`DO_ICALL`, the opcodes PHP uses to call `strlen()`. Where PHP's own opcodes have the right meaning, PASIC uses them directly: arithmetic and comparisons, jumps, `FOR` loops, array access, records (`FETCH_OBJ_R`), PHP function and method calls.
-- **Variables are compiled variables (CVs)**, the slots PHP uses for local `$variables`, with their BASIC names such as `$ROW%`. Module-level variables are PHP globals, bound with `BIND_GLOBAL`.
-- **`SUB`s and `FUNCTION`s are PHP functions.** Each gets an op array of its own, built the same way and added to `CG(function_table)` under the name `pasic\<name>`, so PHP code can call them ([Calling PASIC from PHP](extensions/calling-from-php.md)) and Reflection can describe them.
-- **`GOSUB` has no PHP equivalent**, so it pushes a return-site number onto a hidden array, and `RETURN` pops it and jumps through `SWITCH_LONG`, PHP's jump table for `switch`.
-- **Compile errors** are thrown as PHP `ParseError`s with the BASIC file and line, as PHP reports its own syntax errors.
-
-The [NIBBLES page](examples/nibbles.md) walks through the opcodes of a larger program: a `FUNCTION` with record and array access, console output, `GOSUB`, `PEEK` and `POKE`.
-
-## Looking at the opcodes yourself
-
-Opcache prints op arrays when `opcache.opt_debug_level` is set: `0x10000` before its optimizer, `0x20000` after.
+Opcache prints the op arrays it compiles when `opcache.opt_debug_level` is set: `0x10000` before its optimizer, `0x20000` after.
 
 ```sh
-php -d extension=pasic.so -d opcache.enable_cli=1 -d opcache.file_update_protection=0 \
-    -d opcache.opt_debug_level=0x10000 program.bas
+php -d opcache.enable_cli=1 -d opcache.file_update_protection=0 \
+    -d opcache.opt_debug_level=0x10000 -d extension=./modules/tiny.so hello.bas
 ```
 
-In the dev container use `./pasic-run` with the same `-d` options; it loads the extension itself.
+Opcache does not cache files changed in the last two seconds, and then prints nothing; `opcache.file_update_protection=0` turns that off.
+
+## From here to PASIC
+
+Today's PASIC uses the same hook and builds op arrays the same way, in [`src/zend/zend_backend.cpp`](https://github.com/johannes/pasic/blob/master/src/zend/zend_backend.cpp). In between, it has a parser for QuickBASIC and an intermediate representation. Its op arrays also use variables, function calls and functions of their own. The [NIBBLES page](examples/nibbles.md) shows the opcodes it generates for a larger program.

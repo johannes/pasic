@@ -14,7 +14,7 @@ NEXT
 These pages assume that you know QuickBASIC or QBasic. They do not explain BASIC from the beginning. They describe what PASIC supports and **how it differs** from QuickBASIC.
 
 - **[Getting started](getting-started.md)** shows how to build PASIC and run programs, from the command line and from PHP.
-- **[How it works](how-it-works.md)** explains how PASIC hooks into PHP's compiler and builds Zend opcodes, from the first version of 2009 to today.
+- **[How it works](how-it-works.md)** shows the fundamentals of running another language on the Zend VM: taking over `zend_compile_file` and building op arrays, with the first PASIC of 2009 as the example.
 - **[QuickBASIC compatibility](qbasic/index.md)** goes through the language area by area: what works as in QuickBASIC, what works differently, and what is left out.
 - **[PASIC extensions](extensions/index.md)** describes the features that QuickBASIC does not have, mostly for working with PHP.
 - **[Examples](examples/website.md)** walk through complete programs, such as a small website.
