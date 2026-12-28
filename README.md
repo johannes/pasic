@@ -27,10 +27,8 @@ total# = \SUM_PRICES#(prices#())    ' arrays reach PHP functions as PasicArray o
 
 db@ = NEW@("PDO", "sqlite::memory:")             ' objects: NEW and METHOD
 METHOD db@, "exec", "CREATE TABLE t (name TEXT)"
-FOREACH row@ IN METHOD@(db@, "query", "SELECT name FROM t")
-    FOREACH column$, value$ IN row@              ' FOREACH: PHP arrays, iterators,
-        PRINT column$; " = "; value$             ' and BASIC arrays (a())
-    NEXT
+FOREACH row@ IN METHOD@(db@, "query", "SELECT name FROM t")  ' FOREACH: PHP arrays,
+    PRINT ITEM$(row@, "name")                    ' iterators, and BASIC arrays (a())
 NEXT
 row@ = \JSON_DECODE@(json$, -1)                  ' PHP arrays: ITEM, APPEND, ARRAY@, MAP@
 PRINT ITEM$(row@, "name"); \COUNT%(ITEM@(row@, "tags"))
