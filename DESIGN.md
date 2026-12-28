@@ -944,41 +944,32 @@ Comparisons and logical intrinsics return `-1` for true and `0` for false (secti
 
 ### 18.1 V1
 
-V1 focuses on calling PHP functions from PASIC. PASIC functions are not yet required to be callable directly from PHP.
+V1 focuses on calling PHP functions from PASIC.
 
-### 18.2 V2
+### 18.2 V2: PHP calls PASIC procedures
 
-V2 makes PASIC functions available to PHP as regular PHP function calls.
-
-For example, a PASIC function:
+*Implemented.* Every `SUB` and `FUNCTION` of a compiled `.bas` file is a regular PHP user function, so PHP calls it like any other function:
 
 ```basic
-FUNCTION CalculateTax#(amount#, rate#)
+FUNCTION CalculateTax# (amount#, rate#)
     CalculateTax# = amount# * rate# / 100
 END FUNCTION
 ```
 
-can be called from PHP:
-
 ```php
-$tax = pasic_calculate_tax(1000.0, 19.0);
+include "tax.bas";
+$tax = pasic\calculatetax(1000.0, 19.0);
 ```
 
-The PHP-facing function interface must provide:
+- **Names.** `pasic\<name>`: the PASIC name in lower case, without its type suffix (`CalculateTax#` is `pasic\calculatetax`). PHP's function names are case-insensitive, like PASIC's. The names are the same in every file, so PHP code can rely on them. A procedure whose name already exists as a PHP function (from another `.bas` file, or compiling the same file twice) is a compile error that names the file and line of the first declaration; included from PHP, it is a `ParseError`.
+- **Registration.** The compile hook adds the functions to PHP's function table when the file is compiled (`include`, `require`, `LOAD`, or the main script), before its module code runs, like the functions of a PHP file. opcache caches them with the file.
+- **Signature.** Parameters are named like PHP variables (`amount#` is `$amount`; a second parameter with the same PHP name gets a number, `$a2`). Named arguments work (`pasic\calculatetax(rate: 19, amount: 1000)`), and so do callbacks (`array_map('pasic\calculatetax', …)`). The return type is the `FUNCTION`'s suffix (`int` for `%` and `&`, `float` for `!` and `#`, `string` for `$`, none for `@`); a `SUB` returns `void`. Reflection shows all of it, along with the `.bas` file and lines (`examples/reflection.bas`).
+- **Arguments.** Parameters "prefer" a reference (`ZEND_SEND_PREFER_REF`, as for PHP's `array_multisort()`). A variable is passed by reference, so the procedure can change it as in QuickBASIC. Any other expression is passed by value, which is how PASIC passes expressions too. Calls between PASIC procedures use `SEND_REF` with hidden copies for expressions (section 3.4).
+- **Conversion.** The parameters have no PHP types, because PHP's JIT assumes a typed by-reference parameter always holds a reference, and a value passed to a "prefer reference" parameter does not. Instead, each typed parameter is converted on entry by the PHP-result rules (section 8.1): a numeric string becomes a number, a double becomes an integer only when it is integral, `null` becomes 0 or `""`. A value that cannot be converted is error 13. A variable passed by reference keeps the converted value. PASIC callers already pass the right types, so this costs one `TYPE_CHECK` per parameter. `@` parameters take any value as is. Array and record parameters are not converted yet.
+- **Errors.** A PASIC runtime error that is not trapped by `ON ERROR` reaches the PHP caller as a `PasicError` exception whose code is the error number. PHP exceptions thrown inside the procedure pass through unchanged. Stack traces and `getFile()`/`getLine()` point to the `.bas` source.
+- **State.** A procedure called from PHP runs in the same request as everything else: it sees the module-level `SHARED` variables (PHP globals, bound by name) and the runtime's state, such as open files and the screen. Whether PHP calls should instead get an execution context of their own, and how `DATA` and `ON ERROR` of the declaring file apply, is open (section 24, item 7).
 
-- A defined naming convention between PASIC and PHP function names
-- Registration or dynamic exposure of PASIC functions
-- PHP-to-PASIC argument conversion
-- PASIC-to-PHP return conversion
-- Runtime error and exception translation
-- Source-location information for failures
-- Defined behavior for global variables and program state
-
-PASIC names remain case-insensitive. PHP-facing names follow PHP's naming conventions.
-
-The implementation must define how dynamically loaded PASIC functions become callable from PHP. PHP's function table normally registers functions at extension startup, while PASIC functions may only become known when a BASIC file is loaded. V2 therefore needs an explicit strategy for dynamic function registration or an equivalent PHP-callable dispatch mechanism.
-
-The PHP-visible interface should behave like ordinary PHP functions from the caller's perspective.
+`examples/call_basic.php` calls the procedures of `examples/geometry.inc.bas` from PHP; `tests/zend/names.php` covers names, conversion, errors, and clashes.
 
 ### 18.3 Conversion rules
 
@@ -1173,9 +1164,9 @@ The original source should be treated as a reference for behavior and historical
 
 ### V2 — Extended interoperability, records, files
 
-- PHP calls PASIC functions as regular PHP function calls
-- PASIC function registration or dynamic dispatch strategy
-- PHP-to-PASIC argument conversion and PASIC-to-PHP return conversion
+- PHP calls PASIC functions as regular PHP function calls (done, section 18.2)
+- PASIC function registration or dynamic dispatch strategy (done: compile-time registration)
+- PHP-to-PASIC argument conversion and PASIC-to-PHP return conversion (done for scalars and `@`; arrays and records open)
 - PHP exception integration
 - `TYPE … END TYPE` and `AS type` declarations
 - `REDIM`, `REDIM PRESERVE`, `ERASE`
@@ -1197,12 +1188,12 @@ The following areas require explicit specification before implementation:
 3. The lifetime and scope of PASIC variables and program state across requests (none persists, by default) and across loaded files. *Decided:* module-level variables compile to compiled variables (CVs) of the file's op_array. They are therefore visible as PHP variables of the including scope (for example `${'COUNT%'}`), and a top-level `.bas` file's variables are PHP globals. This exposure is intended interop: PHP code included with `LOAD "x.php"` and `GLOBAL$()` see the same variables. Hidden compiler variables have names that are not valid PHP identifiers (`.stmt`, `.ovf`), so they cannot collide.
 4. The precise semantics of `LOAD`, including repeated loads, load-once behavior, and how DATA, labels, `SHARED` variables, and procedures from several `.bas` files combine in the shared runtime. *Decided:* section 16.
 5. The exact source of `ENVIRON$` values (`getenv()` vs. `$_ENV`). *Decided:* the SAPI environment, then `getenv()` (section 11).
-6. The PHP-visible naming and registration strategy for V2 PASIC functions.
+6. The PHP-visible naming and registration strategy for V2 PASIC functions. *Decided:* section 18.2: `pasic\<name>` without the suffix, registered by the compile hook, a clash is a compile error.
 7. Whether PHP calls to PASIC functions share state with an already loaded PASIC program or create an independent execution context.
-8. The exact conversion and error rules for PHP-to-PASIC calls, including by-reference parameters.
+8. The exact conversion and error rules for PHP-to-PASIC calls, including by-reference parameters. *Decided:* section 18.2: "prefer reference" parameters, conversion on entry by the PHP-result rules (error 13), errors as `PasicError`. Array and record parameters are still open.
 9. The runtime representation and ownership rules for PASIC arrays and opaque zvals. *Decided:* sections 9 (current state) and 12.1.
 10. The IR's exact form (instruction set, control-flow graph, typing) and the capability model shared by backends. *Current state:* linear, typed three-address code with labels (`src/ir/ir.cppm`). All QuickBASIC type decisions are made during lowering, temporaries are single-use, and runtime operations are named abstractly (`RuntimeFn`); PHP calls are an operation of their own (`CallPhp`). A basic-block view can be derived from it when optimizations need one. The capability model is the backend's `LowerOptions`: `console` (rejected at compile time when absent) and a PHP constant resolver; PHP interop is always compiled, and a host without PHP raises error 73 at run time.
-11. How by-reference argument passing to `SUB`/`FUNCTION` lowers to Zend (`SEND_REF` vs. runtime-managed slots).
+11. How by-reference argument passing to `SUB`/`FUNCTION` lowers to Zend (`SEND_REF` vs. runtime-managed slots). *Decided:* `SEND_REF` of the variable, or of a hidden copy for expressions (section 3.4); the parameters are declared `ZEND_SEND_PREFER_REF` for PHP callers (section 18.2).
 12. The host API through which an embedder supplies input streams on web SAPIs.
 13. The full error-number table, including PASIC-specific numbers.
 

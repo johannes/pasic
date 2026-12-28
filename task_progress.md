@@ -29,5 +29,14 @@ See the roadmap in DESIGN.md (§23) and the open decisions (§24).
 - [x] SWAP of two plain variables lost the first value (fixed; tests/zend/swap.bas)
 - [x] Procedures report their END line to PHP (Reflection getEndLine, stack traces)
 - [x] FOREACH (BASIC arrays and PHP arrays/Traversables), METHOD, NEW (docs/FOREACH.md, docs/METHOD.md); example examples/addressbook.bas (PDO + SQLite)
-- [ ] FOREACH on native Zend FE_* opcodes (performance; measure first)
-- [ ] Reading one element of an @ array by key (e.g. ITEM$(row@, "city")), building PHP arrays without helpers
+- [x] FOREACH on native Zend FE_* opcodes (FE_RESET_R/FE_FETCH_R/FE_FREE; runtime iterator under ON ERROR or GOSUB in the loop)
+- [x] Predictable PHP names `pasic\<name>` (no hash, no suffix); a clash is a compile error
+- [x] PHP calls PASIC procedures (DESIGN.md §18.2): prefer-ref parameters, conversion on entry, return types, reflection; examples/call_basic.php
+- [x] Dev container: common PHP extensions and opcache enabled (also through ./pasic-run), valgrind, gdb
+- [x] examples/jit.bas: arithmetic benchmark, JIT vs. interpreter
+- [x] Design of PHP array access (docs/PHPARRAYS.md)
+- [ ] Implement PHP array access: ITEM, HASITEM%, REMOVE, ARRAY@, MAP@, TOARRAY@, FROMARRAY (docs/PHPARRAYS.md; open questions first)
+- [ ] State of PASIC procedures called from PHP: shared or own context (DESIGN.md §24 item 7)
+- [ ] Array and record parameters for PHP callers
+- [ ] ON ERROR RESUME NEXT, ON LOCAL ERROR GOTO
+- [ ] Inline integer division (`\` calls intdiv())
