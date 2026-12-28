@@ -31,7 +31,6 @@
     X(LineInput, "line_input")        /* (chan) -> s */                                    \
     /* numbers */                                                                          \
     X(CInt, "cint")                   /* (d) -> i, round half to even, error 6 */          \
-    X(IntDiv, "intdiv")               /* (i, i) -> i, truncating, error 11 on zero */      \
     X(StrCmp, "strcmp")               /* (s, s) -> i <0, 0, >0 by bytes */                 \
     X(Int, "int")                     /* (d) -> d floor */                                 \
     X(Fix, "fix")                     /* (d) -> d truncate */                              \

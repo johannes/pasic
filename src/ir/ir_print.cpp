@@ -43,6 +43,7 @@ std::string_view op_name(Op op) {
         case Op::Div: return "div";
         case Op::Pow: return "pow";
         case Op::Mod: return "mod";
+        case Op::IntDiv: return "intdiv";
         case Op::Concat: return "concat";
         case Op::Neg: return "neg";
         case Op::BitAnd: return "and";

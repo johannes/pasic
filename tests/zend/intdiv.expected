@@ -1,0 +1,15 @@
+ 3 -3 -3  3  2  0 
+ 3 -3 -3  3  3  0 
+ 7 -7  7  4  3  2  4 
+ 2  10 -33 
+ 4611686018427387903 -4611686018427387904 -1  0 -9223372036854775808 
+-9223372036854775807 
+-2 -3 -10  10  3  2  1 
+error 11 Division by zero
+error 11 Division by zero
+error 11 Division by zero
+error 6 Overflow
+error 6 Overflow
+error 6 Overflow
+done
+exit: 0

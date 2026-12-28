@@ -470,6 +470,12 @@ private:
                 if (y == -1) return Val::of_int(0);
                 return Val::of_int(as_int(a) % y);
             }
+            case Op::IntDiv: {
+                std::int64_t x = as_int(a), y = as_int(b);
+                if (y == 0) rt::raise(11);
+                if (x == std::numeric_limits<std::int64_t>::min() && y == -1) rt::raise(6);
+                return Val::of_int(x / y);
+            }
             default: break;
         }
         rt::raise(5);
@@ -516,7 +522,8 @@ private:
             case Op::Mul:
             case Op::Div:
             case Op::Pow:
-            case Op::Mod: {
+            case Op::Mod:
+            case Op::IntDiv: {
                 Val a = value(f, in.a);
                 Val b = value(f, in.b);
                 set(f, in.result, arithmetic(in, std::move(a), std::move(b)));
@@ -800,12 +807,6 @@ private:
                 auto r = rt::cint(D(0));
                 if (!r) rt::raise(6);
                 return num(*r);
-            }
-            case RuntimeFn::IntDiv: {
-                std::int64_t x = I(0), y = I(1);
-                if (y == 0) rt::raise(11);
-                if (x == std::numeric_limits<std::int64_t>::min() && y == -1) rt::raise(6);
-                return num(x / y);
             }
             case RuntimeFn::StrCmp: {
                 int c = S(0).compare(S(1));

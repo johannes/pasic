@@ -9,7 +9,7 @@ temps: 11
   C#:dbl = assign t2:dbl
   t3:dbl = div 7d, 2
   D#:dbl = assign t3:dbl
-  t4:int = call intdiv(7, 2)
+  t4:int = intdiv 7, 2
   E%:int = assign t4:int
   t5:bool = lt 1, 2
   t6:int = bool2int t5:bool

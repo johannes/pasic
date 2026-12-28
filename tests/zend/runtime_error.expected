@@ -2,7 +2,6 @@ before
 
 Fatal error: Uncaught DivisionByZeroError: Division by zero in runtime_error.bas:3
 Stack trace:
-#0 runtime_error.bas(3): intdiv(1, 0)
-#1 {main}
+#0 {main}
   thrown in runtime_error.bas on line 3
 exit: 255

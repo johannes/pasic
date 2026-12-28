@@ -43,7 +43,6 @@ using ir::Value;
 std::string runtime_function_name(ir::RuntimeFn fn) {
     switch (fn) {
         // PHP built-ins with matching semantics
-        case ir::RuntimeFn::IntDiv: return "intdiv";
         case ir::RuntimeFn::StrCmp: return "strcmp";
         default: return "pasic\\runtime\\" + std::string(ir::runtime_fn_name(fn));
     }
@@ -409,6 +408,68 @@ private:
         zend_op* qm = new_op(ZEND_QM_ASSIGN, in.loc);
         set_operand(qm->op1, qm->op1_type, cv);
         set_result(qm, in.result);
+        return {};
+    }
+
+    // An operand that is used more than once: a TMP is consumed by its first
+    // use, so it is first assigned to the hidden CV `*cv` (created as `name`).
+    Value reusable(const Value& v, std::uint32_t* cv, const char* name, SourceLocation loc) {
+        if (v.kind != Value::Kind::Temp) return v;
+        if (*cv == UINT32_MAX) *cv = add_cv(name);
+        assign_cv(*cv, v, loc);
+        return Value::var(*cv, v.type);
+    }
+
+    // `a \ b` inline, instead of calling intdiv(): PHP's DIV of two integers
+    // gives an integer only when the division is exact, so
+    //   result = (a - a % b) / b
+    // A zero divisor reaches a DIV that throws PHP's DivisionByZeroError
+    // (ERR 11), the message intdiv() gives too (MOD's would be "Modulo by
+    // zero"). MIN \ -1 gives a float, which checked() turns into error 6.
+    // A constant divisor needs neither check, except -1 (negation).
+    std::string int_div(const Instr& in) {
+        const Value& b = in.b;
+        if (b.kind == Value::Kind::Int) {
+            std::int64_t d = b.int_value;
+            if (d == -1) return checked(ZEND_MUL, in, in.a, b);
+            if (d == 0) {
+                binary(ZEND_DIV, in, in.a, b);
+                return {};
+            }
+            if (in.a.kind == Value::Kind::Int) {
+                zend_op* o = new_op(ZEND_QM_ASSIGN, in.loc);
+                set_operand(o->op1, o->op1_type, Value::of_int(in.a.int_value / d));
+                set_result(o, in.result);
+                return {};
+            }
+        }
+        Value a = reusable(in.a, &div_a_var_, ".diva", in.loc);
+        Value rb = b;
+        bool variable = b.kind != Value::Kind::Int;
+        if (variable) {
+            rb = reusable(b, &div_b_var_, ".divb", in.loc);
+            std::uint32_t nonzero = new_label();
+            zend_op* j = new_op(ZEND_JMPNZ, in.loc);
+            set_operand(j->op1, j->op1_type, rb);
+            fixups_.emplace_back(op_->last - 1, nonzero);
+            Value thrown = fresh_temp(IS_TMP_VAR);
+            Instr zero = in;
+            zero.result = thrown;
+            binary(ZEND_DIV, zero, a, rb);
+            zend_op* f = new_op(ZEND_FREE, in.loc);
+            set_operand(f->op1, f->op1_type, thrown);
+            place(nonzero);
+        }
+        Value rem = fresh_temp(IS_TMP_VAR);
+        Instr mod = in;
+        mod.result = rem;
+        binary(ZEND_MOD, mod, a, rb);
+        Value exact = fresh_temp(IS_TMP_VAR);
+        Instr sub = in;
+        sub.result = exact;
+        binary(ZEND_SUB, sub, a, rem);
+        if (variable) return checked(ZEND_DIV, in, exact, rb);
+        binary(ZEND_DIV, in, exact, rb);
         return {};
     }
 
@@ -904,6 +965,7 @@ private:
             case Op::Div: binary(ZEND_DIV, in, in.a, in.b); return {};
             case Op::Pow: binary(ZEND_POW, in, in.a, in.b); return {};
             case Op::Mod: binary(ZEND_MOD, in, in.a, in.b); return {};
+            case Op::IntDiv: return int_div(in);
             case Op::Concat: binary(ZEND_CONCAT, in, in.a, in.b); return {};
             case Op::BitAnd: binary(ZEND_BW_AND, in, in.a, in.b); return {};
             case Op::BitOr: binary(ZEND_BW_OR, in, in.a, in.b); return {};
@@ -1063,6 +1125,8 @@ private:
     std::uint32_t site_var_ = UINT32_MAX;
     std::uint32_t stmt_var_ = UINT32_MAX;
     std::uint32_t overflow_var_ = UINT32_MAX;  // .ovf, see checked()
+    std::uint32_t div_a_var_ = UINT32_MAX;     // .diva, .divb, see int_div()
+    std::uint32_t div_b_var_ = UINT32_MAX;
     std::uint32_t object_var_ = UINT32_MAX;    // .obj, see call_object()
     std::map<std::uint32_t, Value> iter_slots_;  // FOREACH iterator variable -> loop VAR, see iterate()
     std::string error_;

@@ -36,8 +36,8 @@ See the roadmap in DESIGN.md (§23) and the open decisions (§24).
 - [x] examples/jit.bas: arithmetic benchmark, JIT vs. interpreter
 - [x] Design of PHP array access (docs/PHPARRAYS.md)
 - [x] User documentation (docs/, MkDocs): QuickBASIC compatibility and PASIC extensions
+- [x] Inline integer division on Zend (`(a - a MOD b) / b`, no intdiv() call; IR op `intdiv`)
 - [ ] Implement PHP array access: ITEM, HASITEM%, REMOVE, ARRAY@, MAP@, TOARRAY@, FROMARRAY (docs/PHPARRAYS.md; open questions first)
 - [ ] State of PASIC procedures called from PHP: shared or own context (DESIGN.md §24 item 7)
 - [ ] Array and record parameters for PHP callers
 - [ ] ON ERROR RESUME NEXT, ON LOCAL ERROR GOTO
-- [ ] Inline integer division (`\` calls intdiv())

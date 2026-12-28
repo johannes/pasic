@@ -1339,10 +1339,7 @@ Result<Value> Lowerer::binary(const BinaryExpr& e) {
             // Operands are rounded to integers first.
             PASIC_TRY(Value ia, to_integer(std::move(a), loc));
             PASIC_TRY(Value ib, to_integer(std::move(b), loc));
-            if (e.op == BinaryOp::IntDiv) {
-                return emit_call(RuntimeFn::IntDiv, Type::Integer, {std::move(ia), std::move(ib)}, loc);
-            }
-            return emit_op(Op::Mod, Type::Integer, std::move(ia), std::move(ib), loc);
+            return emit_op(e.op == BinaryOp::IntDiv ? Op::IntDiv : Op::Mod, Type::Integer, std::move(ia), std::move(ib), loc);
         }
         case BinaryOp::And:
         case BinaryOp::Or:

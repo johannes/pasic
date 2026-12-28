@@ -84,6 +84,7 @@ std::string_view runtime_fn_name(RuntimeFn fn);
 enum class Op : std::uint8_t {
     Assign,       // var result = a (scalar, array, or record value)
     Add, Sub, Mul, Div, Pow, Mod,   // result = a op b  (numeric)
+    IntDiv,       // result = a \ b, integers, truncating; error 11 on zero, 6 on overflow
     Concat,       // result = a + b (strings)
     Neg,          // result = -a
     BitAnd, BitOr, BitXor,          // integer bitwise
