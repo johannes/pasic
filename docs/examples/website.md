@@ -16,9 +16,10 @@ In the dev container (after `make image` and `make build`):
 ```sh
 examples/website/serve              # http://localhost:8080/
 PORT=8000 examples/website/serve    # another port
+BIND=0.0.0.0 examples/website/serve # reachable from other machines
 ```
 
-Stop it with Ctrl-C. `serve` calls `pasic-run --port 8080 -S 0.0.0.0:8080 app.bas`. The `--port` option of `pasic-run` publishes the container's port on `localhost` only.
+Stop it with Ctrl-C. `serve` calls `pasic-run --port 8080 -S 0.0.0.0:8080 app.bas`. The `--port` option of `pasic-run` publishes the container's port on `localhost` only, unless an address is given (`--port 0.0.0.0:8080`).
 
 Without the container, with PHP 8.4, `pdo_sqlite`, and the extension built:
 

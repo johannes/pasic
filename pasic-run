@@ -9,21 +9,25 @@
 #   ./pasic-run -m                  (the PHP extensions that are enabled)
 #   ./pasic-run --port 8080 -S 0.0.0.0:8080 app.bas   (a web server)
 #
-# --port N (first) publishes the container's port N as localhost:N, for
-# PHP's built-in web server (php -S), which must listen on 0.0.0.0.
+# --port [ADDR:]N (first) publishes the container's port N on the host's
+# ADDR (default 127.0.0.1; 0.0.0.0 for all interfaces), for PHP's built-in
+# web server (php -S), which must listen on 0.0.0.0 in the container.
 #
 # On a terminal the console capability renders with ANSI and reads the
 # keyboard. Sound goes to the host's PipeWire/PulseAudio server when its
 # socket is available.
 set -eu
 if [ $# -eq 0 ]; then
-    sed -n '2,16s/^# \{0,1\}//p' "$0"
+    sed -n '2,17s/^# \{0,1\}//p' "$0"
     exit 2
 fi
 publish=""
 if [ "$1" = "--port" ]; then
     if [ $# -lt 2 ]; then echo "pasic-run: --port needs a port number" >&2; exit 2; fi
-    publish="-p 127.0.0.1:$2:$2"
+    case $2 in
+        *:*) publish="-p $2:${2##*:}" ;;
+        *) publish="-p 127.0.0.1:$2:$2" ;;
+    esac
     shift 2
 fi
 repo=$(cd "$(dirname "$0")" && pwd)
