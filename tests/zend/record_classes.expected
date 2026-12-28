@@ -1,0 +1,41 @@
+pasic\Account final extends PasicRecord in record_types_a.inc.bas line 8
+  string $owner hooked
+  float $balance
+  pasic\DateRec $opened readonly
+PasicRecord abstract: true
+string(8) "Ann     "
+float(10)
+int(3)
+string(8) "a very l"
+string(8) "Bo      "
+positional: Error: pasic\Account takes its fields by name: new pasic\Account(field: value, ...)
+unknown field: Error: pasic\Account has no field nope
+write unknown: Error: pasic\Account has no field nope
+unset: Error: pasic\Account: field balance cannot be removed
+type: TypeError: Cannot assign string to property pasic\Account::$balance of type float
+replace nested: Error: Cannot modify readonly property pasic\Account::$opened
+nested type: TypeError: pasic\Account::$opened must be a pasic\DateRec record or an array, int given
+extend: Error: PasicRecord@anonymous: only PASIC TYPEs extend PasicRecord
+3 30
+30
+Array
+(
+    [owner] => Bo      
+    [balance] => 10
+    [opened] => Array
+        (
+            [day] => 30
+            [month] => 4
+            [year] => 0
+        )
+
+)
+Cy      |1999
+24 8 24 0100000002000000
+{"owner":"Bo      ","balance":10,"opened":{"day":30,"month":4,"year":0}}
+true
+15 31 Bo
+PasicError 13: Type mismatch: expected a pasic\Account record, not an object of class pasic\DateRec
+b: 24 
+PasicError 10: Duplicate definition: TYPE DateRec in record_types_c.inc.bas on line 2 differs from the class pasic\DateRec of record_types_a.inc.bas
+exit: 0

@@ -61,7 +61,7 @@ PRINT LEN(acc)              ' size in bytes, as for a file record
 - Records and arrays of records can be passed to procedures and written to files with `PUT` and read with `GET`.
 - Assigning a record copies it.
 
-Difference: records cannot be passed to PHP functions (a compile error).
+Extension: every `TYPE` is a PHP class, and records can be passed to PHP, made by PHP, and filled by `PDO::fetchObject`. See [Records in PHP](../extensions/records.md).
 
 ## Fixed-length strings
 

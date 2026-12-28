@@ -128,25 +128,42 @@ LOOP
 
 `fetch` returns `true` while there are rows, which `METHOD%` turns into -1, so `DO WHILE` works as usual. Assigning `name@` to `name$` converts the PHP value. A `NULL` column becomes `""`.
 
-### Showing one address: FOREACH over a row
+### Showing one address: a row as a record
 
-The detail page looks the person up by the slug from the URL with a prepared statement, and fetches the row as a PHP array of column names and values. [`FOREACH`](../extensions/foreach.md) walks the array and stores the values in a BASIC array in column order:
+A person is a record, with a field for every column of the table:
 
 ```basic
-row@ = METHOD@(q@, "fetch", ASSOC)
-IF NOT \IS_ARRAY%(row@) THEN
+TYPE Person
+    id AS LONG
+    slug AS STRING * 80
+    name AS STRING * 60
+    ...
+    phone AS STRING * 30
+END TYPE
+CONST PERSONCLASS$ = \pasic\Person::class
+```
+
+Every `TYPE` is a PHP class, `pasic\Person`, so PDO can fill one ([Records in PHP](../extensions/records.md)). The detail page looks the person up by the slug from the URL with a prepared statement and fetches the row with `fetchObject`:
+
+```basic
+DIM p AS Person
+...
+row@ = METHOD@(q@, "fetchObject", PERSONCLASS$)
+IF NOT \IS_OBJECT%(row@) THEN
     NotFound "There is no such address."
     EXIT SUB
 END IF
+p = row@
 
-DIM v$(1 TO FIELDS)
-FOREACH c$, value$ IN row@
-    i = FieldIndex(c$)
-    IF i THEN v$(i) = value$
-NEXT
+PageStart RTRIM$(p.name)
+PRINT "<dl>"
+Detail 2, p.street
 ```
 
-`fetch` returns `false` when there is no such row, so `\IS_ARRAY%` tells the two cases apart. `NotFound` sets the status code 404 before its first `PRINT`, as with any HTTP header. The `id` and `slug` columns are not among the fields, so `FieldIndex` gives 0 for them.
+- PDO sets the fields by column name, so `SELECT *` works: the columns are named like the fields.
+- `fetchObject` returns `false` when there is no such row, so `\IS_OBJECT%` tells the two cases apart. `NotFound` sets the status code 404 before its first `PRINT`, as with any HTTP header.
+- `p = row@` copies the fields into the record `p`. A value that is not a `pasic\Person` would be error 13.
+- The fields are fixed-length strings, padded with spaces, so `RTRIM$` removes the padding. `Detail` prints a line of the address only if it has a value.
 
 ### Adding an address: post, redirect, get
 
@@ -156,6 +173,9 @@ NEXT
 IF v$(1) = "" THEN
     \HTTP_RESPONSE_CODE(UNPROCESSABLE)
     AddForm v$(), "Please enter a name."
+ELSEIF long THEN
+    \HTTP_RESPONSE_CODE(UNPROCESSABLE)
+    AddForm v$(), label$(long) + " is too long."
 ELSEIF v$(6) <> "" AND NOT \IS_STRING%(\FILTER_VAR@(v$(6), VALIDEMAIL)) THEN
     \HTTP_RESPONSE_CODE(UNPROCESSABLE)
     AddForm v$(), "That e-mail address does not look right."
@@ -165,6 +185,7 @@ ELSE
 END IF
 ```
 
+- The fields of a `Person` have fixed lengths. The form's `maxlength` attributes come from the same `DATA` as the column names, and the server checks them too, because a browser does not have to follow them: a value that is too long would be cut by the record.
 - When a check fails, the form is shown again, with status 422 and the values that were entered, so nothing has to be typed twice.
 - PHP's `filter_var()` returns the address, or `false` when it is not valid. `\FILTER_VAR@` keeps the result as it is, and `\IS_STRING%` tests it.
 - After a successful save, a `303 See Other` redirect sends the browser to the new address's page. Reloading that page does not post the form again. The `-1` is PHP's `true` for `header()`'s `$replace` parameter.

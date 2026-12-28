@@ -44,6 +44,7 @@ char type_char(Type t) {
         case Type::Integer: return '%';
         case Type::String: return '$';
         case Type::Double: return '#';
+        case Type::Opaque: return '@';
         default: return 0;
     }
 }
@@ -437,11 +438,11 @@ Result<TypeInfo> Lowerer::type_ref(const TypeRef& ref) {
 }
 
 std::string Lowerer::record_spec(const RecordType& r) const {
-    // NAME=s20,NAME=i,NAME=d,NAME=(nested spec)
+    // name=s20,name=i,name=d,name=(nested spec), with the PHP field names
     std::string spec;
     for (const auto& f : r.fields) {
         if (!spec.empty()) spec += ',';
-        spec += f.name + "=";
+        spec += f.php + "=";
         switch (f.type.type) {
             case Type::Integer: spec += 'i'; break;
             case Type::Double: spec += 'd'; break;
@@ -452,6 +453,33 @@ std::string Lowerer::record_spec(const RecordType& r) const {
     }
     return spec;
 }
+
+namespace {
+// A BASIC name as a PHP identifier: '.' is not allowed there.
+std::string php_identifier(std::string_view name) {
+    std::string out(name);
+    std::ranges::replace(out, '.', '_');
+    return out;
+}
+
+// name:i2,name:i4,name:d4,name:d8,name:s20,name:@Nested (the class of a
+// nested record without its namespace): what makes two TYPEs the same class.
+std::string record_layout(const RecordType& r, const std::vector<RecordType>& records) {
+    std::string layout;
+    for (const auto& f : r.fields) {
+        if (!layout.empty()) layout += ',';
+        layout += f.php + ":";
+        switch (f.type.type) {
+            case Type::Integer: layout += f.type.bytes == 4 ? "i4" : "i2"; break;
+            case Type::Double: layout += f.type.bytes == 4 ? "d4" : "d8"; break;
+            case Type::String: layout += std::format("s{}", f.type.length); break;
+            case Type::Record: layout += "@" + php_identifier(records[static_cast<std::size_t>(f.type.record)].name); break;
+            default: break;
+        }
+    }
+    return layout;
+}
+}  // namespace
 
 Result<TypeInfo> Lowerer::type_of(std::string_view name, Suffix suffix, SourceLocation loc) const {
     if (suffix != Suffix::None) {
@@ -497,7 +525,7 @@ Result<void> Lowerer::collect(const StmtList& body, bool module_level) {
                     report(Diagnostic{t->loc, std::format("duplicate type {}", t->name)});
                     continue;
                 }
-                RecordType rec{std::string(t->name), {}, {}};
+                RecordType rec{std::string(t->name), "pasic\\" + php_identifier(t->name), {}, {}, {}, t->loc};
                 for (const auto& f : t->fields) {
                     auto ft = type_ref(f.type);
                     if (!ft) {
@@ -508,9 +536,20 @@ Result<void> Lowerer::collect(const StmtList& body, bool module_level) {
                         report(Diagnostic{f.loc, "record fields of type STRING need a length: STRING * n"});
                         continue;
                     }
-                    rec.fields.push_back(RecordField{to_upper(f.name), *ft});
+                    std::string upper = to_upper(f.name);
+                    std::string php = php_identifier(f.name);
+                    if (std::ranges::any_of(rec.fields, [&](const RecordField& o) { return o.name == upper; })) {
+                        report(Diagnostic{f.loc, std::format("duplicate field {} in TYPE {}", f.name, t->name)});
+                        continue;
+                    }
+                    if (std::ranges::any_of(rec.fields, [&](const RecordField& o) { return iequals(o.php, php); })) {
+                        report(Diagnostic{f.loc, std::format("field {} of TYPE {} is {} in PHP, as another field is", f.name, t->name, php)});
+                        continue;
+                    }
+                    rec.fields.push_back(RecordField{std::move(upper), std::move(php), *ft});
                 }
                 rec.spec = record_spec(rec);
+                rec.layout = record_layout(rec, records_);
                 record_index_.emplace(name, static_cast<int>(records_.size()));
                 records_.push_back(std::move(rec));
             } else if (auto* l = dynamic_cast<const LabelStmt*>(s.get())) {
@@ -594,7 +633,7 @@ Result<LValue> Lowerer::scalar_variable(std::string_view name, Suffix suffix, So
                 if (f == rec.fields.end()) {
                     return make_error(loc, std::format("{} has no field {}", rec.name, rest.substr(0, next)));
                 }
-                lv.place.path.push_back(Value::of_string(field));
+                lv.place.path.push_back(Value::of_string(f->php));
                 lv.type = f->type;
                 rest = next == std::string_view::npos ? std::string_view{} : rest.substr(next + 1);
             }
@@ -695,9 +734,10 @@ Result<Value> Lowerer::default_value(const TypeInfo& t, SourceLocation loc) {
         case Type::Integer: return Value::of_int(0);
         case Type::Double: return Value::of_double(0.0);
         case Type::String: return Value::of_string(std::string(static_cast<std::size_t>(t.length), '\0'));
-        case Type::Record:
-            return emit_call(RuntimeFn::RecordNew, Type::Record,
-                             {Value::of_string(records_[static_cast<std::size_t>(t.record)].spec)}, loc);
+        case Type::Record: {
+            const RecordType& rec = records_[static_cast<std::size_t>(t.record)];
+            return emit_call(RuntimeFn::RecordNew, Type::Record, {Value::of_string(rec.spec), Value::of_string(rec.php)}, loc);
+        }
         case Type::Opaque: return Value::null();
         default: return make_error(loc, "internal error: no default value");
     }
@@ -731,17 +771,25 @@ Result<LValue> Lowerer::lvalue(const Expression& e) {
     }
     if (auto* m = dynamic_cast<const MemberExpr*>(&e)) {
         PASIC_TRY(LValue lv, lvalue(*m->base));
-        if (lv.type.type != Type::Record) return make_error(m->loc, "'.' requires a record");
-        const RecordType& rec = records_[static_cast<std::size_t>(lv.type.record)];
-        std::string field = to_upper(m->field);
-        auto f = std::ranges::find_if(rec.fields, [&](const RecordField& rf) { return rf.name == field; });
-        if (f == rec.fields.end()) return make_error(m->loc, std::format("{} has no field {}", rec.name, m->field));
+        // `a(1).inner.field` has the field `inner.field`: one step per dot.
+        std::string_view rest = m->field;
+        while (true) {
+            std::size_t dot = rest.find('.');
+            std::string_view part = rest.substr(0, dot);
+            if (lv.type.type != Type::Record) return make_error(m->loc, "'.' requires a record");
+            const RecordType& rec = records_[static_cast<std::size_t>(lv.type.record)];
+            std::string field = to_upper(part);
+            auto f = std::ranges::find_if(rec.fields, [&](const RecordField& rf) { return rf.name == field; });
+            if (f == rec.fields.end()) return make_error(m->loc, std::format("{} has no field {}", rec.name, part));
+            lv.place.path.push_back(Value::of_string(f->php));
+            lv.type = f->type;
+            if (dot == std::string_view::npos) break;
+            rest = rest.substr(dot + 1);
+        }
         if (m->suffix != Suffix::None) {
             PASIC_TRY(Type st, type_of_suffix(m->suffix, m->loc));
-            if (st != f->type.type) return type_mismatch(m->loc);
+            if (st != lv.type.type) return type_mismatch(m->loc);
         }
-        lv.place.path.push_back(Value::of_string(field));
-        lv.type = f->type;
         return lv;
     }
     if (dynamic_cast<const ParenExpr*>(&e)) return make_error(e.loc, "expected a variable");
@@ -762,10 +810,22 @@ Value Lowerer::load(const LValue& lv, SourceLocation loc) {
 
 Result<void> Lowerer::store(const LValue& lv, Value v, SourceLocation loc) {
     if (lv.type.type == Type::Record) {
-        if (v.type != Type::Record) return type_mismatch(loc);
-    } else {
-        PASIC_TRY(v, convert(std::move(v), lv.type.type, loc));
+        // Assigning a record copies the fields; the target's storage (on
+        // Zend, its object) stays. An opaque value must be a record object
+        // of the same class (docs/RECORDCLASSES.md).
+        Arg target{{}, lv.place, true};
+        if (v.type == Type::Record) {
+            emit_call_args(RuntimeFn::RecordAssign, {std::move(target), Arg{std::move(v)}}, loc);
+            return {};
+        }
+        if (v.type == Type::Opaque) {
+            const RecordType& rec = records_[static_cast<std::size_t>(lv.type.record)];
+            emit_call_args(RuntimeFn::RecordFromPhp, {std::move(target), Arg{std::move(v)}, Arg{Value::of_string(rec.php)}}, loc);
+            return {};
+        }
+        return type_mismatch(loc);
     }
+    PASIC_TRY(v, convert(std::move(v), lv.type.type, loc));
     if (lv.type.type == Type::String && lv.type.length > 0) {
         if (v.kind == Value::Kind::String) {
             v.string_value.resize(static_cast<std::size_t>(lv.type.length), ' ');
@@ -818,6 +878,8 @@ Result<Value> Lowerer::convert(Value v, Type target, SourceLocation loc) {
             v.type = Type::Opaque;
             return v;
         }
+        // A record in an opaque variable is a copy, as any assignment.
+        if (v.type == Type::Record) return emit_call(RuntimeFn::RecordToPhp, Type::Opaque, {std::move(v)}, loc);
         return type_mismatch(loc);
     }
     if (target == Type::String || v.type == Type::String) return type_mismatch(loc);
@@ -915,9 +977,8 @@ Result<std::vector<Arg>> Lowerer::php_args(const ExprList& list, std::size_t fro
         }
         PASIC_TRY(Value v, expression(*a));
         if (v.type == Type::Bool) v = emit_op(Op::BoolToInt, Type::Integer, std::move(v), {}, a->loc);
-        if (v.type == Type::Record || v.type == Type::Array) {
-            return make_error(a->loc, "records cannot be passed to PHP");
-        }
+        // A record is passed as its object: PHP sees and changes the variable.
+        if (v.type == Type::Array) return make_error(a->loc, "type mismatch");
         arg.value = std::move(v);
         args.push_back(std::move(arg));
     }
@@ -1378,6 +1439,7 @@ Result<Value> Lowerer::call_user(const ProcInfo& proc, const ExprList& args, Sou
             PASIC_TRY(LValue lv, lvalue(arg));
             if (lv.type == param.type) {
                 out[i].ref = lv.place;
+                out[i].record = lv.type.type == Type::Record;
                 continue;
             }
             Value v = load(lv, arg.loc);
@@ -1654,18 +1716,43 @@ std::optional<std::int64_t> Lowerer::byte_size(const TypeInfo& t) const {
 
 std::optional<TypeInfo> Lowerer::variable_type(const Expression& e) const {
     if (auto* m = dynamic_cast<const MemberExpr*>(&e)) {
-        auto base = variable_type(*m->base);
-        if (!base || base->type != Type::Record) return std::nullopt;
-        const RecordType& rec = records_[static_cast<std::size_t>(base->record)];
-        std::string field = to_upper(m->field);
-        for (const auto& f : rec.fields) {
-            if (f.name == field) return f.type;
+        auto t = variable_type(*m->base);
+        std::string_view rest = m->field;
+        while (t) {
+            if (t->type != Type::Record) return std::nullopt;
+            std::size_t dot = rest.find('.');
+            std::string field = to_upper(rest.substr(0, dot));
+            const RecordType& rec = records_[static_cast<std::size_t>(t->record)];
+            auto f = std::ranges::find_if(rec.fields, [&](const RecordField& rf) { return rf.name == field; });
+            if (f == rec.fields.end()) return std::nullopt;
+            t = f->type;
+            if (dot == std::string_view::npos) return t;
+            rest = rest.substr(dot + 1);
         }
         return std::nullopt;
     }
     auto* n = dynamic_cast<const NameExpr*>(&e);
     if (!n || find_procedure(n->name) || is_constant(n->name)) return std::nullopt;
     if (n->has_parens && is_intrinsic(*n)) return std::nullopt;
+    // `rec.field.inner` lexes as one dotted name (scalar_variable).
+    if (std::size_t dot = n->name.find('.'); !n->has_parens && dot != std::string::npos && dot > 0) {
+        auto t = type_of(std::string_view(n->name).substr(0, dot), Suffix::None, n->loc);
+        if (t && t->type == Type::Record) {
+            std::optional<TypeInfo> cur = *t;
+            std::string_view rest = std::string_view(n->name).substr(dot + 1);
+            while (cur && !rest.empty()) {
+                if (cur->type != Type::Record) return std::nullopt;
+                std::size_t next = rest.find('.');
+                std::string field = to_upper(rest.substr(0, next));
+                const RecordType& rec = records_[static_cast<std::size_t>(cur->record)];
+                auto f = std::ranges::find_if(rec.fields, [&](const RecordField& rf) { return rf.name == field; });
+                if (f == rec.fields.end()) return std::nullopt;
+                cur = f->type;
+                rest = next == std::string_view::npos ? std::string_view{} : rest.substr(next + 1);
+            }
+            return cur;
+        }
+    }
     std::string upper = to_upper(n->name);
     if (n->has_parens) {
         // Array element: an unsuffixed array may be declared AS type.
@@ -1700,7 +1787,7 @@ Result<Value> Lowerer::encode_bytes(const LValue& lv, SourceLocation loc) {
             Value out;
             for (const auto& f : records_[static_cast<std::size_t>(lv.type.record)].fields) {
                 LValue field = lv;
-                field.place.path.push_back(Value::of_string(f.name));
+                field.place.path.push_back(Value::of_string(f.php));
                 field.type = f.type;
                 PASIC_TRY(Value part, encode_bytes(field, loc));
                 out = out.is_none() ? std::move(part) : emit_op(Op::Concat, Type::String, std::move(out), std::move(part), loc);
@@ -1716,7 +1803,7 @@ Result<void> Lowerer::decode_bytes(const LValue& lv, Value data, std::int64_t of
     if (lv.type.type == Type::Record) {
         for (const auto& f : records_[static_cast<std::size_t>(lv.type.record)].fields) {
             LValue field = lv;
-            field.place.path.push_back(Value::of_string(f.name));
+            field.place.path.push_back(Value::of_string(f.php));
             field.type = f.type;
             PASIC_CHECK(decode_bytes(field, data, offset, loc));
             offset += byte_size(f.type).value_or(0);
@@ -1876,6 +1963,15 @@ Result<void> Lowerer::lower_procedure(const ProcInfo& proc) {
         var_index_.emplace(key, index);
         fn_.params.push_back(true);
         if (p.is_array) arrays_[key] = ArrayInfo{info.type, -1};
+        if (!p.is_array && info.type.type == Type::Record) {
+            // PHP callers may pass anything (docs/RECORDCLASSES.md).
+            in_prologue_ = true;
+            emit_call_void(RuntimeFn::RecordCheck,
+                           {Value::var(index, Type::Record),
+                            Value::of_string(records_[static_cast<std::size_t>(info.type.record)].php)},
+                           def.loc);
+            in_prologue_ = false;
+        }
     }
     if (proc.is_function) {
         std::string key = scalar_key(def.name, proc.result);
@@ -1975,6 +2071,15 @@ std::expected<Module, std::vector<Diagnostic>> Lowerer::lower(const Program& pro
     begin_function(Function::Kind::Main, "", Mode::Main);
     fn_.traps_errors = uses_on_error_;
     fn_.loc = {1, 1};
+    // The classes of the TYPEs, before any record exists.
+    in_prologue_ = true;
+    for (const auto& rec : records_) {
+        emit_call_void(RuntimeFn::RecordClass,
+                       {Value::of_string(rec.php), Value::of_string(rec.layout), Value::of_int(rec.loc.line),
+                        Value::of_int(rec.loc.file)},
+                       rec.loc);
+    }
+    in_prologue_ = false;
     (void)statements(program.body);
     end_program(program.body.empty() ? SourceLocation{1, 1} : program.body.back()->loc);
     std::map<std::string, std::uint32_t, std::less<>> main_labels;

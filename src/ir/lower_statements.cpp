@@ -66,13 +66,23 @@ Result<void> lower_assign(Lowerer& l, const AssignStmt& s) {
     }
     PASIC_TRY(LValue target, l.lvalue(*s.target));
     if (target.type.type == Type::Record) {
-        PASIC_TRY(LValue source, l.lvalue(*s.value));
-        if (source.type != target.type) return make_error(s.value->loc, "type mismatch");
-        Value v = l.load(source, s.value->loc);
+        // From a record of the same TYPE, or from an opaque value holding
+        // a record object of its class (docs/RECORDCLASSES.md).
+        if (auto st = l.variable_type(*s.value); st && st->type == Type::Record) {
+            PASIC_TRY(LValue source, l.lvalue(*s.value));
+            if (source.type != target.type) return make_error(s.value->loc, "type mismatch");
+            Value v = l.load(source, s.value->loc);
+            return l.store(target, std::move(v), s.loc);
+        }
+        PASIC_TRY(Value v, l.expression(*s.value));
+        if (v.type != Type::Opaque) return make_error(s.value->loc, "type mismatch");
         return l.store(target, std::move(v), s.loc);
     }
     PASIC_TRY(Value v, l.expression(*s.value));
-    if (v.type == Type::Record || v.type == Type::Array) return make_error(s.value->loc, "type mismatch");
+    // A record goes into an opaque variable as a copy (store converts it).
+    if ((v.type == Type::Record && target.type.type != Type::Opaque) || v.type == Type::Array) {
+        return make_error(s.value->loc, "type mismatch");
+    }
     return l.store(target, std::move(v), s.value->loc);
 }
 
@@ -532,6 +542,11 @@ Result<void> lower_swap(Lowerer& l, const SwapStmt& s) {
     PASIC_TRY(LValue a, l.lvalue(*s.first));
     PASIC_TRY(LValue b, l.lvalue(*s.second));
     if (a.type.type != b.type.type || a.type.record != b.type.record) return make_error(s.loc, "type mismatch");
+    if (a.type.type == Type::Record) {
+        // The fields change places; each variable keeps its storage.
+        l.emit_call_args(RuntimeFn::RecordSwap, {Arg{{}, a.place, true}, Arg{{}, b.place, true}}, s.loc);
+        return {};
+    }
     // A copy of the first value, also when it is a plain variable (keep()
     // would return the variable itself, and the first store overwrites it).
     Value va = l.load(a, s.loc);
@@ -649,6 +664,20 @@ Result<void> lower_lset(Lowerer& l, const LsetStmt& s) {
     if (v.type != Type::String) return make_error(s.value->loc, "type mismatch");
     PASIC_TRY(LValue target, l.lvalue(*s.target));
     if (target.type.type != Type::String) return make_error(s.target->loc, "LSET and RSET need a string variable");
+    if (!target.place.path.empty() && target.type.length > 0) {
+        // A fixed-length string element or field: its length is known, so
+        // LSET is an assignment (which pads or cuts) and RSET pads on the
+        // left. Record fields cannot be passed by reference on every backend.
+        std::int64_t n = target.type.length;
+        if (s.right) {
+            Value cut = l.keep(l.emit_call(RuntimeFn::Mid, Type::String, {std::move(v), Value::of_int(1), Value::of_int(n)}, s.loc), "rset");
+            Value used = l.emit_call(RuntimeFn::Len, Type::Integer, {cut}, s.loc);
+            Value gap = l.emit_op(Op::Sub, Type::Integer, Value::of_int(n), std::move(used), s.loc);
+            Value pad = l.emit_call(RuntimeFn::Space, Type::String, {std::move(gap)}, s.loc);
+            v = l.emit_op(Op::Concat, Type::String, std::move(pad), std::move(cut), s.loc);
+        }
+        return l.store(target, std::move(v), s.loc);
+    }
     std::vector<Arg> args{Arg{{}, target.place}, Arg{std::move(v), {}}};
     l.emit_call_args(s.right ? RuntimeFn::Rset : RuntimeFn::Lset, std::move(args), s.loc);
     return {};

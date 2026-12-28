@@ -6,6 +6,9 @@
 ' to collide with PHP's own functions. A FUNCTION's suffix is its PHP
 ' return type.
 '
+' A TYPE is a PHP class as well, pasic\<name>, and a record variable is an
+' object of it: the last part reflects on one.
+'
 '   php -d extension=pasic.so examples/reflection.bas
 
 DECLARE FUNCTION Twice% (n%)
@@ -15,6 +18,18 @@ DECLARE SUB Hello (who$)
 DECLARE SUB Swap2 (a%, b%)
 DECLARE FUNCTION Find$ (name$)
 DECLARE SUB Describe (fn@)
+DECLARE SUB DescribeRecord (obj@)
+
+' A record type with a nested record
+TYPE Cell
+    row AS INTEGER
+    col AS INTEGER
+END TYPE
+TYPE Marker
+    label AS STRING * 8
+    weight AS DOUBLE
+    at AS Cell
+END TYPE
 
 ' Use them once, so we know they work
 Hello "reflection"
@@ -34,6 +49,14 @@ DO
         Describe NEW@("ReflectionFunction", full$)
     END IF
 LOOP UNTIL name$ = "NoSuchSub"
+
+' A record is an object of its TYPE's class. Passed to PHP, it is the
+' object itself; in an @ variable (as for this SUB's parameter), a copy.
+PRINT
+DIM m AS Marker
+m.label = "start": m.weight = 2.5: m.at.row = 3: m.at.col = 7
+DescribeRecord m
+PRINT "As JSON: "; \JSON_ENCODE$(m)
 END
 
 ' The PHP name of a procedure: pasic\<name>, lower case, without the
@@ -58,6 +81,27 @@ SUB Describe (fn@)
     IF METHOD%(fn@, "hasReturnType") THEN PRINT ": "; \STRVAL$(METHOD@(fn@, "getReturnType"));
     PRINT " in "; \BASENAME$(METHOD$(fn@, "getFileName"));
     PRINT " lines"; METHOD%(fn@, "getStartLine"); "to"; METHOD%(fn@, "getEndLine")
+END SUB
+
+' The class of a record object: its name, base class, and TYPE line, and
+' each field as a typed property with its value.
+SUB DescribeRecord (obj@)
+    cls@ = NEW@("ReflectionObject", obj@)
+    PRINT METHOD$(cls@, "getName");
+    IF METHOD%(cls@, "isFinal") THEN PRINT ", final";
+    PRINT ", extends "; METHOD$(METHOD@(cls@, "getParentClass"), "getName");
+    PRINT ", TYPE in "; \BASENAME$(METHOD$(cls@, "getFileName")); " line"; METHOD%(cls@, "getStartLine")
+    FOREACH prop@ IN METHOD@(cls@, "getProperties")
+        PRINT "  "; \STRVAL$(METHOD@(prop@, "getType")); " $"; METHOD$(prop@, "getName");
+        IF METHOD%(prop@, "isReadOnly") THEN PRINT " (readonly)";
+        IF METHOD%(prop@, "hasHooks") THEN PRINT " (set hook)";
+        PRINT " = "; \JSON_ENCODE$(METHOD@(prop@, "getValue", obj@))
+    NEXT
+    PRINT "  methods:";
+    FOREACH method@ IN METHOD@(cls@, "getMethods")
+        PRINT " "; METHOD$(method@, "getName");
+    NEXT
+    PRINT
 END SUB
 
 FUNCTION Twice% (n%)

@@ -1,6 +1,7 @@
 ' A small address book in an in-memory SQLite database, through PHP's PDO:
 ' NEW creates the connection, METHOD calls its methods, FOREACH walks
-' result sets, and PDO's class constants come in through CONST.
+' result sets, and PDO's class constants come in through CONST. A TYPE is
+' a PHP class (pasic\Person), so PDO's fetchObject makes records of it.
 '
 '   php -d extension=pasic.so examples/addressbook.bas    (needs pdo_sqlite)
 
@@ -13,6 +14,16 @@ CONST ASSOC = \PDO::FETCH_ASSOC
 CONST KEYPAIR = \PDO::FETCH_KEY_PAIR
 CONST BOUND = \PDO::FETCH_BOUND
 CONST INTPARAM = \PDO::PARAM_INT
+
+' One row of the table. The fields are named like the columns, so PDO
+' fills them; the STRING * 10 fields pad the names to their columns.
+TYPE Person
+    id AS LONG
+    name AS STRING * 10
+    city AS STRING * 10
+    age AS INTEGER
+END TYPE
+CONST PERSONCLASS$ = \pasic\Person::class
 
 DECLARE SUB AddPerson (db@, name$, city$, age%)
 DECLARE SUB ShowPeople (db@, title$, minAge%)
@@ -91,15 +102,19 @@ SUB AddPerson (db@, name$, city$, age%)
 END SUB
 
 SUB ShowPeople (db@, title$, minAge%)
+    DIM p AS Person
     PRINT
     PRINT title$
     q@ = METHOD@(db@, "prepare", "SELECT id, name, city, age FROM people WHERE age >= ? ORDER BY name")
     METHOD q@, "bindValue", 1, minAge%, INTPARAM
     METHOD q@, "execute"
-    FOREACH row@ IN q@                     ' a PDOStatement is Traversable
-        FOREACH column$, value$ IN row@    ' each row: column name => value
-            IF column$ = "id" THEN PRINT USING "##  "; VAL(value$); ELSE PRINT LEFT$(value$ + SPACE$(10), 10);
-        NEXT
-        PRINT
-    NEXT
+    ' fetchObject returns a new pasic\Person per row (false at the end);
+    ' assigning it to p copies its fields into the record.
+    DO
+        row@ = METHOD@(q@, "fetchObject", PERSONCLASS$)
+        IF NOT \IS_OBJECT%(row@) THEN EXIT DO
+        p = row@
+        PRINT USING "##  "; p.id;
+        PRINT p.name; p.city; p.age
+    LOOP
 END SUB

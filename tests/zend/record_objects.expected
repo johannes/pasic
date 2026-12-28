@@ -1,0 +1,14 @@
+pasic\Pt {"x":1,"y":2.5,"tag":"ab  "}
+ 42 
+{"x":42,"y":2.5,"tag":"ab  "} 100 
+ 42  2.5 [ab  ]
+ 0 [] 4 
+{"x":100,"y":2.5,"tag":"ab  "}
+TypeError: a pasic\Pt record is expected, an object of class ArrayObject given
+ 42 
+ 42  9 [copy]
+Error 13 Type mismatch: expected a pasic\Pt record, not null
+Error 13 Type mismatch: expected a pasic\Pt record, not an object of class pasic\Other
+Error 13 Type mismatch: expected a pasic\Pt record, not an object of class ArrayObject
+done
+exit: 0

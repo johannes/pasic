@@ -18,6 +18,7 @@
 #include "zend/php_includes.hpp"
 #include "zend/zend_backend.hpp"
 #include "zend/interop.hpp"
+#include "zend/records.hpp"
 #include "SAPI.h"
 #include "main/php_streams.h"
 #include "main/php_output.h"
@@ -130,7 +131,6 @@ struct HostState {
     std::unique_ptr<rt::DosMemory> dos;
     std::unique_ptr<rt::Speaker> speaker;
     bool audible = false;  // speaker goes to a device or a WAV file
-    std::map<std::string, zval> record_templates;
     std::optional<rt::InputFields> input;
     std::mt19937 rng{327680};
     double last_rnd = 0.0;
@@ -147,7 +147,6 @@ struct HostState {
         for (auto& [file, list] : fields) {
             for (auto& b : list) release_ref(b.ref);
         }
-        for (auto& [spec, z] : record_templates) zval_ptr_dtor(&z);
     }
 };
 
@@ -459,43 +458,6 @@ void release_fields(std::int64_t number) {
 std::string_view sv(zend_string* s) { return {ZSTR_VAL(s), ZSTR_LEN(s)}; }
 
 // Builds the record value described by a spec ("NAME=s20,N=i,R=(...)").
-void build_record(std::string_view spec, zval* out) {
-    array_init(out);
-    std::size_t i = 0;
-    while (i < spec.size()) {
-        std::size_t eq = spec.find('=', i);
-        std::string name(spec.substr(i, eq - i));
-        i = eq + 1;
-        zval v;
-        if (spec[i] == '(') {
-            int depth = 0;
-            std::size_t j = i;
-            for (; j < spec.size(); ++j) {
-                if (spec[j] == '(') ++depth;
-                if (spec[j] == ')' && --depth == 0) break;
-            }
-            build_record(spec.substr(i + 1, j - i - 1), &v);
-            i = j + 1;
-        } else {
-            std::size_t end = spec.find(',', i);
-            if (end == std::string_view::npos) end = spec.size();
-            std::string_view t = spec.substr(i, end - i);
-            if (t == "i") {
-                ZVAL_LONG(&v, 0);
-            } else if (t == "d") {
-                ZVAL_DOUBLE(&v, 0.0);
-            } else {
-                std::size_t n = std::stoul(std::string(t.substr(1)));
-                ZVAL_STR(&v, zend_string_alloc(n, 0));
-                std::memset(Z_STRVAL(v), 0, n + 1);
-            }
-            i = end;
-        }
-        add_assoc_zval_ex(out, name.data(), name.size(), &v);
-        if (i < spec.size() && spec[i] == ',') ++i;
-    }
-}
-
 rt::DosMemory& dos() {
     auto& d = state().dos;
     if (!d) d = std::make_unique<rt::DosMemory>();
@@ -891,7 +853,15 @@ RT_FUNCTION(dim) {
     }
     array_init_size(return_value, static_cast<uint32_t>(count + 1));
     add_next_index_zval(return_value, &bounds);
+    // Records are objects: every element gets one of its own.
+    bool records = pasic::zend_host::is_record(&args[0]);
     for (zend_long i = 0; i < count; ++i) {
+        if (records) {
+            zval elem;
+            pasic::zend_host::new_record_like(&elem, &args[0]);
+            add_next_index_zval(return_value, &elem);
+            continue;
+        }
         Z_TRY_ADDREF(args[0]);
         add_next_index_zval(return_value, &args[0]);
     }
@@ -959,7 +929,14 @@ RT_FUNCTION(array_reset) {
     array_init_size(return_value, count + 1);
     Z_TRY_ADDREF_P(bounds);
     add_next_index_zval(return_value, bounds);
+    bool records = pasic::zend_host::is_record(def);
     for (uint32_t i = 0; i < count; ++i) {
+        if (records) {
+            zval elem;
+            pasic::zend_host::new_record_like(&elem, def);
+            add_next_index_zval(return_value, &elem);
+            continue;
+        }
         Z_TRY_ADDREF_P(def);
         add_next_index_zval(return_value, def);
     }
@@ -1042,20 +1019,6 @@ RT_FUNCTION(array_subscript) {
 
 RT_FUNCTION(lbound) { bound(INTERNAL_FUNCTION_PARAM_PASSTHRU, false); }
 RT_FUNCTION(ubound) { bound(INTERNAL_FUNCTION_PARAM_PASSTHRU, true); }
-
-RT_FUNCTION(record_new) {
-    zend_string* spec;
-    ARGS("S", &spec);
-    auto& templates = state().record_templates;
-    std::string key(sv(spec));
-    auto it = templates.find(key);
-    if (it == templates.end()) {
-        zval z;
-        build_record(key, &z);
-        it = templates.emplace(key, z).first;
-    }
-    RETURN_COPY(&it->second);
-}
 
 // ---- DATA
 
@@ -1446,7 +1409,7 @@ static const zend_function_entry pasic_functions[] = {
     RT_ENTRY(ltrim) RT_ENTRY(rtrim) RT_ENTRY(ucase) RT_ENTRY(lcase) RT_ENTRY(instr) RT_ENTRY(hex)
     RT_ENTRY(oct) RT_ENTRY(mid_assign) RT_ENTRY(fixstr) RT_ENTRY(mkd) RT_ENTRY(cvd) RT_ENTRY(mks) RT_ENTRY(cvs) RT_ENTRY(mki)
     RT_ENTRY(cvi) RT_ENTRY(mkl) RT_ENTRY(cvl) RT_ENTRY(date) RT_ENTRY(time)
-    RT_ENTRY(dim) RT_ENTRY(array_preserve) RT_ENTRY(array_reset) RT_ENTRY(index) RT_ENTRY(lbound) RT_ENTRY(ubound) RT_ENTRY(array_count) RT_ENTRY(array_subscript) RT_ENTRY(record_new)
+    RT_ENTRY(dim) RT_ENTRY(array_preserve) RT_ENTRY(array_reset) RT_ENTRY(index) RT_ENTRY(lbound) RT_ENTRY(ubound) RT_ENTRY(array_count) RT_ENTRY(array_subscript)
     RT_ENTRY(read_number) RT_ENTRY(read_string) RT_ENTRY(restore)
     RT_ENTRY(open) RT_ENTRY(close)
     ZEND_NS_FALIAS("PASIC\\Runtime", field, pasic_rt_field, arginfo_pasic_field)
@@ -1542,7 +1505,9 @@ static PHP_MINIT_FUNCTION(pasic) {
     pasic_error_ce = zend_register_internal_class_ex(&ce, zend_ce_error);
     pasic::zend_host::error_class = pasic_error_ce;
     pasic::zend_host::register_interop_classes();
+    pasic::zend_host::register_record_class();
     zend_register_functions(nullptr, pasic::zend_host::interop_functions, nullptr, type);
+    zend_register_functions(nullptr, pasic::zend_host::record_functions, nullptr, type);
     if (is_cli()) {
         zend_register_functions(nullptr, pasic_console_functions, nullptr, type);
         previous_error_cb = zend_error_cb;
@@ -1565,6 +1530,7 @@ static PHP_RINIT_FUNCTION(pasic) {
     ZEND_TSRMLS_CACHE_UPDATE();
 #endif
     PASIC_G(state) = new HostState();
+    pasic::zend_host::records_request_start();
     return SUCCESS;
 }
 
@@ -1573,6 +1539,7 @@ static PHP_RSHUTDOWN_FUNCTION(pasic) {
     shutdown_console();
     delete PASIC_G(state);
     PASIC_G(state) = nullptr;
+    pasic::zend_host::records_request_end();
     return SUCCESS;
 }
 

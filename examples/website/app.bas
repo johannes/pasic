@@ -17,12 +17,14 @@
 '
 ' Each address's URL comes from the name: lower case, ASCII (with PHP's intl
 ' extension), and a number added when two people have the same name.
+'
+' A row of the table is a Person record. A TYPE is a PHP class
+' (pasic\Person), so PDO's fetchObject creates the record from the row.
 
 DEFINT A-Z
 
 CONST ERRMODE = \PDO::ATTR_ERRMODE
 CONST EXCEPTIONS = \PDO::ERRMODE_EXCEPTION
-CONST ASSOC = \PDO::FETCH_ASSOC
 CONST BOUND = \PDO::FETCH_BOUND
 CONST VALIDEMAIL = \FILTER_VALIDATE_EMAIL
 CONST PHPVERSION$ = \PHP_VERSION
@@ -33,25 +35,42 @@ CONST NOTFOUND = 404
 CONST NOTALLOWED = 405
 CONST UNPROCESSABLE = 422
 
+' One row of the people table: the fields have the names of the columns.
+' Fixed-length strings, as QuickBASIC records have them: longer values are
+' cut, shorter ones padded with spaces (RTRIM$ removes them).
+TYPE Person
+    id AS LONG
+    slug AS STRING * 80
+    name AS STRING * 60
+    street AS STRING * 60
+    zip AS STRING * 12
+    city AS STRING * 40
+    country AS STRING * 40
+    email AS STRING * 80
+    phone AS STRING * 30
+END TYPE
+CONST PERSONCLASS$ = \pasic\Person::class
+
 DECLARE FUNCTION OpenDatabase@ ()
 DECLARE FUNCTION InsertPerson$ (db@, v$())
 DECLARE FUNCTION UrlName$ (text$)
-DECLARE FUNCTION FieldIndex (column$)
 DECLARE FUNCTION H$ (text$)
 DECLARE FUNCTION N$ (number)
 DECLARE SUB ListPeople (db@)
 DECLARE SUB ShowPerson (db@, slug$)
+DECLARE SUB Detail (i, value$)
 DECLARE SUB AddForm (v$(), message$)
 DECLARE SUB SaveAddress (db@)
 DECLARE SUB NotFound (message$)
 DECLARE SUB PageStart (title$)
 DECLARE SUB PageEnd ()
 
-' The columns of the table and their labels on the pages
-DIM SHARED column$(1 TO FIELDS), label$(1 TO FIELDS)
+' The columns of the table, their labels on the pages, and their lengths
+' in the Person record
+DIM SHARED column$(1 TO FIELDS), label$(1 TO FIELDS), maxlen(1 TO FIELDS)
 RESTORE Columns
 FOR i = 1 TO FIELDS
-    READ column$(i), label$(i)
+    READ column$(i), label$(i), maxlen(i)
 NEXT
 
 ' The path of the URL, without the query string, picks the page
@@ -90,8 +109,8 @@ END IF
 END
 
 Columns:
-DATA name, Name, street, Street, zip, Postcode, city, City
-DATA country, Country, email, E-mail, phone, Phone
+DATA name, Name, 60, street, Street, 60, zip, Postcode, 12, city, City, 40
+DATA country, Country, 40, email, E-mail, 80, phone, Phone, 30
 
 ' Sample data: the number of people, then one line each, in column order
 People:
@@ -180,40 +199,40 @@ SUB ListPeople (db@)
     PageEnd
 END SUB
 
-' One address. The row comes back as a PHP array (column => value), which
-' FOREACH walks.
+' One address. PDO's fetchObject makes a pasic\Person object of the row
+' (false if there is none), and assigning it to p copies its fields.
 SUB ShowPerson (db@, slug$)
+    DIM p AS Person
     q@ = METHOD@(db@, "prepare", "SELECT * FROM people WHERE slug = ?")
     METHOD q@, "bindValue", 1, slug$
     METHOD q@, "execute"
-    row@ = METHOD@(q@, "fetch", ASSOC)
-    IF NOT \IS_ARRAY%(row@) THEN
+    row@ = METHOD@(q@, "fetchObject", PERSONCLASS$)
+    IF NOT \IS_OBJECT%(row@) THEN
         NotFound "There is no such address."
         EXIT SUB
     END IF
+    p = row@
 
-    DIM v$(1 TO FIELDS)
-    FOREACH c$, value$ IN row@
-        i = FieldIndex(c$)
-        IF i THEN v$(i) = value$
-    NEXT
-
-    PageStart v$(1)
+    PageStart RTRIM$(p.name)
     PRINT "<dl>"
-    FOR i = 2 TO FIELDS
-        IF v$(i) <> "" THEN
-            PRINT "<dt>"; label$(i); "</dt><dd>";
-            IF column$(i) = "email" THEN
-                PRINT "<a href='mailto:"; H$(v$(i)); "'>"; H$(v$(i)); "</a>";
-            ELSE
-                PRINT H$(v$(i));
-            END IF
-            PRINT "</dd>"
-        END IF
-    NEXT
+    Detail 2, p.street
+    Detail 3, p.zip
+    Detail 4, p.city
+    Detail 5, p.country
+    email$ = RTRIM$(p.email)
+    IF email$ <> "" THEN
+        PRINT "<dt>"; label$(6); "</dt><dd><a href='mailto:"; H$(email$); "'>"; H$(email$); "</a></dd>"
+    END IF
+    Detail 7, p.phone
     PRINT "</dl>"
     PRINT "<p><a href='/'>Back to the list</a></p>"
     PageEnd
+END SUB
+
+' One line of an address, with the label of column i, if it has a value.
+SUB Detail (i, value$)
+    v$ = RTRIM$(value$)
+    IF v$ <> "" THEN PRINT "<dt>"; label$(i); "</dt><dd>"; H$(v$); "</dd>"
 END SUB
 
 ' The form for a new address, filled with v$() and with an error message
@@ -229,6 +248,7 @@ SUB AddForm (v$(), message$)
         CASE ELSE: kind$ = "text"
         END SELECT
         PRINT "<label>"; label$(i); " <input type='"; kind$; "' name='"; column$(i); "' value='"; H$(v$(i)); "'";
+        PRINT " maxlength='"; N$(maxlen(i)); "'";
         IF i = 1 THEN PRINT " required autofocus";
         PRINT "></label>"
     NEXT
@@ -244,9 +264,17 @@ SUB SaveAddress (db@)
     FOR i = 1 TO FIELDS
         v$(i) = \TRIM$(POST$(column$(i)))
     NEXT
+    ' The fields of a Person record have fixed lengths (in bytes).
+    long = 0
+    FOR i = 1 TO FIELDS
+        IF LEN(v$(i)) > maxlen(i) THEN long = i
+    NEXT
     IF v$(1) = "" THEN
         \HTTP_RESPONSE_CODE(UNPROCESSABLE)
         AddForm v$(), "Please enter a name."
+    ELSEIF long THEN
+        \HTTP_RESPONSE_CODE(UNPROCESSABLE)
+        AddForm v$(), label$(long) + " is too long."
     ELSEIF v$(6) <> "" AND NOT \IS_STRING%(\FILTER_VAR@(v$(6), VALIDEMAIL)) THEN
         \HTTP_RESPONSE_CODE(UNPROCESSABLE)
         AddForm v$(), "That e-mail address does not look right."
@@ -255,12 +283,6 @@ SUB SaveAddress (db@)
         \HEADER("Location: /address/" + slug$, -1, SEEOTHER)
     END IF
 END SUB
-
-FUNCTION FieldIndex (c$)
-    FOR i = 1 TO FIELDS
-        IF column$(i) = c$ THEN FieldIndex = i: EXIT FUNCTION
-    NEXT
-END FUNCTION
 
 ' A 404 page; the status code is set before the first PRINT
 SUB NotFound (message$)

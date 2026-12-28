@@ -11,6 +11,7 @@ This section describes what PASIC adds to QuickBASIC. Most of it connects BASIC 
 | [Request and environment data](php-variables.md) | `GET$`, `POST$`, `COOKIE$`, `SERVER$`, `GLOBAL$`, `ENVIRON%`, … with defaults |
 | [LOAD](load.md) | Using BASIC libraries and PHP files from a program |
 | [Calling PASIC from PHP](calling-from-php.md) | `SUB`s and `FUNCTION`s as PHP functions, `PasicArray` |
+| [Records in PHP](records.md) | `TYPE`s as PHP classes, records as objects, `PDO::fetchObject` |
 
 ## Smaller additions
 
@@ -29,7 +30,7 @@ These are described with the QuickBASIC feature they extend:
 
 - Reading and writing elements of PHP arrays directly (`ITEM$(row@, "name")`, `ITEM(config@, "db") = …`) and building them (`ARRAY@(…)`, `MAP@(…)`). Until then, use `FOREACH` and PHP functions.
 - `ON ERROR RESUME NEXT` and `ON LOCAL ERROR GOTO`.
-- Array and record parameters for procedures called from PHP.
+- Array parameters for procedures called from PHP.
 
 ## Where the extensions work
 

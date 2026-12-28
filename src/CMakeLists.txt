@@ -81,6 +81,7 @@ if(PHP_CONFIG)
         zend/php_pasic.cpp
         zend/zend_backend.cpp
         zend/interop.cpp
+        zend/records.cpp
     )
     target_compile_options(pasic_php PRIVATE ${PHP_INCLUDES}
         # PHP headers are C; silence warnings that only apply to C++ users.

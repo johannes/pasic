@@ -52,7 +52,8 @@ The names are the same wherever the file is included, so PHP code can rely on th
 - A PHP variable is passed by reference, so the procedure can change it, as in BASIC. Any other expression is passed by value.
 - Each argument is converted to the parameter's type by the [rules for PHP values](php-functions.md#results): `"12"` becomes 12, `2.0` becomes the integer 2, `null` becomes 0 or `""`. A value that cannot be converted, such as `"many"` for a number, throws `PasicError` with code 13. A variable passed by reference keeps the converted value.
 - `@` parameters take any PHP value as is.
-- Array and record parameters cannot be called from PHP yet.
+- A record parameter takes a record object of its class, and the procedure changes that object ([Records in PHP](records.md#records-as-parameters)). Anything else is `PasicError` 13.
+- Array parameters cannot be called from PHP yet.
 
 ## Return types
 
@@ -80,7 +81,7 @@ try {
 
 ## Reflection
 
-`ReflectionFunction` shows the parameters, whether they are by reference, the return type, and the `.bas` file with the start and end lines of the procedure. A PASIC program can even inspect its own procedures with PHP's Reflection API; see `examples/reflection.bas`.
+`ReflectionFunction` shows the parameters, whether they are by reference, the return type, and the `.bas` file with the start and end lines of the procedure. A PASIC program can even inspect its own procedures with PHP's Reflection API; see `examples/reflection.bas`. Records are classes, which reflection shows too ([Records in PHP](records.md#the-classes)).
 
 ## Shared state
 

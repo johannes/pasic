@@ -247,10 +247,26 @@ private:
 
     void place(std::uint32_t label) { label_pos_[label] = op_->last; }
 
-    std::uint32_t cache_slot() {
+    std::uint32_t cache_slot(std::uint32_t count = 1) {
         std::uint32_t slot = op_->cache_size;
-        op_->cache_size += sizeof(void*);
+        op_->cache_size += count * sizeof(void*);
         return slot;
+    }
+
+    // A record field in a place's path: its PHP property name, a string
+    // constant (array keys are integers). Records are objects
+    // (docs/RECORDCLASSES.md), so fields use the FETCH_OBJ opcodes, with
+    // the three cache slots PHP gives a property access.
+    static bool is_property(const Value& step) { return step.kind == Value::Kind::String; }
+
+    zend_op* fetch_op(std::uint8_t dim_opcode, std::uint8_t obj_opcode, const Value& container, const Value& step,
+                      SourceLocation loc) {
+        bool prop = is_property(step);
+        zend_op* o = new_op(prop ? obj_opcode : dim_opcode, loc);
+        set_operand(o->op1, o->op1_type, container);
+        set_operand(o->op2, o->op2_type, step);
+        if (prop) o->extended_value = cache_slot(3);
+        return o;
     }
 
     zend_op* new_op(std::uint8_t opcode, SourceLocation loc) {
@@ -403,14 +419,16 @@ private:
         for (std::size_t i = 0; i < cv_names_.size(); ++i) op_->vars[i] = intern(cv_names_[i]);
     }
 
-    // FETCH_DIM_W chain over all of `place`'s path; returns the VAR.
-    Value fetch_for_write(const ir::Place& place, std::size_t count, SourceLocation loc) {
+    // FETCH_DIM_W / FETCH_OBJ_W chain over the first `count` steps of
+    // `place`'s path; returns the VAR. `by_ref`: the last fetch makes a
+    // reference (ZEND_FETCH_REF, so that a reference to a typed property
+    // keeps the property's type).
+    Value fetch_for_write(const ir::Place& place, std::size_t count, SourceLocation loc, bool by_ref = false) {
         Value cur = place.base;
         for (std::size_t i = 0; i < count; ++i) {
             Value next = fresh_temp(IS_VAR);
-            zend_op* o = new_op(ZEND_FETCH_DIM_W, loc);
-            set_operand(o->op1, o->op1_type, cur);
-            set_operand(o->op2, o->op2_type, place.path[i]);
+            zend_op* o = fetch_op(ZEND_FETCH_DIM_W, ZEND_FETCH_OBJ_W, cur, place.path[i], loc);
+            if (by_ref && i + 1 == count && is_property(place.path[i])) o->extended_value |= ZEND_FETCH_REF;
             o->result_type = IS_VAR;
             o->result.var = next.index;
             cur = next;
@@ -418,9 +436,30 @@ private:
         return cur;
     }
 
+    // FETCH_DIM_R / FETCH_OBJ_R chain over `place`'s path into `result`
+    // (a fresh TMP if none).
+    Value fetch_for_read(const ir::Place& place, Value result, SourceLocation loc) {
+        Value cur = place.base;
+        for (std::size_t i = 0; i < place.path.size(); ++i) {
+            bool last = i + 1 == place.path.size();
+            Value next = last && !result.is_none() ? result : fresh_temp(IS_TMP_VAR);
+            zend_op* o = fetch_op(ZEND_FETCH_DIM_R, ZEND_FETCH_OBJ_R, cur, place.path[i], loc);
+            set_result(o, next);
+            cur = next;
+        }
+        return cur;
+    }
+
     void send(const ir::Arg& arg, std::uint32_t num, SourceLocation loc) {
+        if (arg.ref && arg.record) {
+            // A record by reference: its object, by value. A nested record
+            // is a readonly property, which cannot be referenced.
+            ir::Arg value{arg.ref->path.empty() ? arg.ref->base : fetch_for_read(*arg.ref, Value::none(), loc)};
+            send(value, num, loc);
+            return;
+        }
         if (arg.ref) {
-            Value v = fetch_for_write(*arg.ref, arg.ref->path.size(), loc);
+            Value v = fetch_for_write(*arg.ref, arg.ref->path.size(), loc, true);
             zend_op* o = new_op(ZEND_SEND_REF, loc);
             set_operand(o->op1, o->op1_type, v);
             o->op2.num = num;
@@ -830,29 +869,24 @@ private:
                 set_result(o, in.result);
                 return {};
             }
-            case Op::Load: {
-                Value cur = in.place.base;
-                for (std::size_t i = 0; i < in.place.path.size(); ++i) {
-                    bool last = i + 1 == in.place.path.size();
-                    Value next = last ? in.result : fresh_temp(IS_TMP_VAR);
-                    zend_op* o = new_op(ZEND_FETCH_DIM_R, in.loc);
-                    set_operand(o->op1, o->op1_type, cur);
-                    set_operand(o->op2, o->op2_type, in.place.path[i]);
-                    set_result(o, next);
-                    cur = next;
-                }
+            case Op::Load:
+                fetch_for_read(in.place, in.result, in.loc);
                 return {};
-            }
             case Op::Store: {
                 Value container = fetch_for_write(in.place, in.place.path.size() - 1, in.loc);
-                zend_op* o = new_op(ZEND_ASSIGN_DIM, in.loc);
-                set_operand(o->op1, o->op1_type, container);
-                set_operand(o->op2, o->op2_type, in.place.path.back());
+                fetch_op(ZEND_ASSIGN_DIM, ZEND_ASSIGN_OBJ, container, in.place.path.back(), in.loc);
                 zend_op* data = new_op(ZEND_OP_DATA, in.loc);
                 set_operand(data->op1, data->op1_type, in.a);
                 return {};
             }
             case Op::Call: {
+                if (in.fn == ir::RuntimeFn::RecordClass && in.args.size() == 4) {
+                    // The file of the TYPE, for reflection: an index into the module's files.
+                    std::vector<ir::Arg> args(in.args.begin(), in.args.begin() + 3);
+                    auto file = static_cast<std::size_t>(in.args[3].value.int_value);
+                    args.push_back(ir::Arg{Value::of_string(file < module_.files.size() ? module_.files[file] : std::string())});
+                    return call_known(runtime_function_name(in.fn), args, in.result, in.loc);
+                }
                 std::string err = call_known(runtime_function_name(in.fn), in.args, in.result, in.loc);
                 return err.empty() ? error_ : err;
             }

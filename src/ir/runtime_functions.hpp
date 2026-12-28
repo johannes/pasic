@@ -84,7 +84,16 @@
     X(Index, "index")                 /* (array, i1, ...) -> key, error 9 if out of range */ \
     X(LBound, "lbound")               /* (array, dim) -> i */                              \
     X(UBound, "ubound")               /* (array, dim) -> i */                              \
-    X(RecordNew, "record_new")        /* (spec) -> record */                               \
+    X(RecordNew, "record_new")        /* (spec, class) -> a new record (docs/RECORDCLASSES.md) */ \
+    X(RecordClass, "record_class")    /* (class, layout, line, file) declares a TYPE's class \
+                                         (Zend: module start; file: Module::files index) */  \
+    X(RecordAssign, "record_assign")  /* (&record, record) copies the fields */            \
+    X(RecordSwap, "record_swap")      /* (&record, &record) exchanges the fields */        \
+    X(RecordToPhp, "record_to_php")   /* (record) -> opaque copy */                        \
+    X(RecordFromPhp, "record_from_php") /* (&record, value, class) copies the fields of a  \
+                                         record object of that class, else error 13 */      \
+    X(RecordCheck, "record_check")    /* (value, class) error 13 unless a record of that   \
+                                         class (record parameters called from PHP) */       \
     X(ArrayPreserve, "array_preserve") /* (old, new) -> new with common elements copied */  \
     X(ArrayReset, "array_reset")      /* (array, default) -> same bounds, all default */   \
     X(ArrayCount, "array_count")      /* (array, keys) -> number of elements; keys > 0 must \

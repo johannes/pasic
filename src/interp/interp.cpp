@@ -1,7 +1,7 @@
 // IR interpreter; see interp.cppm. Values follow the Zend backend's
 // representation closely, so both backends behave alike: arrays carry
 // their bounds and store elements at key 1 + row-major offset, records
-// are maps of upper-case field names, and arrays and records are values
+// are maps of field names (their PHP spelling), and arrays and records are values
 // (copied on write).
 
 module;
@@ -943,6 +943,18 @@ private:
                 return num(sub);
             }
             case RuntimeFn::RecordNew: return build_record(S(0));
+            // Records are values here; their classes exist only on Zend.
+            case RuntimeFn::RecordClass:
+            case RuntimeFn::RecordCheck: return {};
+            case RuntimeFn::RecordAssign: *locate(f, *in.args[0].ref, true) = a[1]; return {};
+            case RuntimeFn::RecordSwap: {
+                Val* x = locate(f, *in.args[0].ref, true);
+                Val* y = locate(f, *in.args[1].ref, true);
+                std::swap(*x, *y);
+                return {};
+            }
+            case RuntimeFn::RecordToPhp:
+            case RuntimeFn::RecordFromPhp: rt::raise(73, "records as PHP objects need the Zend backend");
             case RuntimeFn::ArrayPreserve: return preserve(a[0], std::move(a[1]));
             case RuntimeFn::ArrayReset: {
                 const Array& arr = array_of(a[0]);

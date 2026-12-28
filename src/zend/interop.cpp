@@ -1,6 +1,7 @@
 // PHP interoperability for the Zend host; see interop.hpp.
 
 #include "zend/interop.hpp"
+#include "zend/records.hpp"
 
 #include "SAPI.h"
 #include "main/php_streams.h"
@@ -213,10 +214,6 @@ void get_element(INTERNAL_FUNCTION_PARAMETERS, const zval* subs, std::uint32_t c
 
 void set_element(INTERNAL_FUNCTION_PARAMETERS, zval* value, const zval* subs, std::uint32_t count) {
     ArrayObject* o = self(execute_data);
-    if (o->kind == kRecord) {
-        zend_throw_error(nullptr, "PasicArray: elements of a record array cannot be replaced from PHP");
-        RETURN_THROWS();
-    }
     zval* arr = storage(o);
     if (!arr) {
         throw_error(9);
@@ -224,6 +221,13 @@ void set_element(INTERNAL_FUNCTION_PARAMETERS, zval* value, const zval* subs, st
     }
     zend_long key = element_key(arr, subs, count);
     if (key < 0) RETURN_THROWS();
+    if (o->kind == kRecord) {
+        // Each element is a record object of its own: the fields are copied
+        // into it (docs/RECORDCLASSES.md).
+        zval* elem = zend_hash_index_find(Z_ARRVAL_P(arr), key);
+        if (!elem || !assign_record(elem, value)) RETURN_THROWS();
+        return;
+    }
     zval converted;
     if (!convert(value, o->kind, &converted)) RETURN_THROWS();
     if (o->kind == kString && o->length > 0) {

@@ -28,7 +28,7 @@ greeting$ = \App\Text\GREET$("Ann")      ' a function in a namespace
 | Number or string | Its value: `int`, `float`, or `string`. PHP cannot change the BASIC variable. |
 | `@` variable | The PHP value. If the PHP parameter is by reference, PHP can change the variable, for example the `$matches` of `preg_match()`. |
 | Whole array `a()` | A `PasicArray` object that works on the array's elements (below). |
-| Record | Not allowed (compile error). |
+| Record | The record's object (`pasic\<TYPE>`). PHP sees and changes the BASIC variable; see [Records in PHP](records.md). |
 
 ```basic
 found% = \PREG_MATCH%("/(\d+)-(\d+)/", "call 555-1234", m@)
@@ -104,6 +104,6 @@ DIM prices#(1 TO 3)
 | `$a->dimensions()`, `$a->lbound($dim = 1)`, `$a->ubound($dim = 1)` | The bounds |
 | `foreach ($a as $sub => $v)`, `$a->toArray()` | `[subscript => value]`, nested per dimension |
 
-Values written from PHP are converted to the array's type by the rules above. A subscript outside the bounds is a `PasicError` with code 9. Appending and `unset()` are not possible, because the bounds are fixed, and elements of record arrays are read-only from PHP.
+Values written from PHP are converted to the array's type by the rules above. A subscript outside the bounds is a `PasicError` with code 9. Appending and `unset()` are not possible, because the bounds are fixed. The elements of an array of records are the [record objects](records.md#arrays-of-records); assigning one copies the fields.
 
 A BASIC array is not a PHP array: there is no automatic conversion between the two. Use [`FOREACH`](foreach.md) to read PHP arrays into BASIC arrays.

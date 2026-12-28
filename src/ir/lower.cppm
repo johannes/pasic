@@ -56,14 +56,19 @@ struct TypeInfo {
 };
 
 struct RecordField {
-    std::string name;  // upper case
+    std::string name;  // upper case, for lookups
+    std::string php;   // as written, '.' as '_': the PHP property and the path key
     TypeInfo type;
 };
 
+// A TYPE. Zend makes it a PHP class (docs/RECORDCLASSES.md).
 struct RecordType {
-    std::string name;  // as written
+    std::string name;    // as written
+    std::string php;     // PHP class: "pasic\\" + name, '.' as '_'
     std::vector<RecordField> fields;
-    std::string spec;  // runtime layout description (RecordNew)
+    std::string spec;    // value layout for RecordNew: "php=i,php=d,php=s20,php=(nested spec)"
+    std::string layout;  // class layout for RecordClass: "php:i2,php:d8,php:s20,php:@Nested"
+    SourceLocation loc;
 };
 
 // A storage location with its declared type.

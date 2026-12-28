@@ -126,6 +126,10 @@ std::string_view op_name(Op op);
 struct Arg {
     Value value;                // by value (runtime calls only)
     std::optional<Place> ref = {};  // by reference
+    // A record passed by reference: a backend whose records are objects
+    // (Zend) may pass the object instead of a reference to the place, since
+    // record assignments copy fields into the object and never replace it.
+    bool record = false;
 };
 
 struct Instr {

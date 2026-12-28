@@ -23,3 +23,48 @@ a(3) = 5            ' implicit array 0..10
 PRINT a(3); UBOUND(a)
 SWAP p.x, pts(2).x
 PRINT p.x; pts(2).x
+' Nested records: assignment copies them too, also from array elements
+TYPE Inner
+    n AS INTEGER
+    s AS STRING * 3
+END TYPE
+TYPE Outer
+    id AS LONG
+    in AS Inner
+END TYPE
+DIM o1 AS Outer, o2 AS Outer, os(1 TO 2) AS Outer
+o1.id = 1: o1.in.n = 10: o1.in.s = "one"
+o2 = o1
+o2.in.n = 20
+os(1) = o1
+os(1).in.n = 30
+os(2).in = o2.in
+PRINT o1.in.n; o2.in.n; os(1).in.n; os(2).in.n; os(2).id
+' SWAP of whole records and of nested records
+o2.id = 2
+SWAP o1, o2
+PRINT o1.id; o1.in.n; o2.id; o2.in.n
+SWAP o1.in, os(1).in
+PRINT o1.in.n; os(1).in.n
+' LSET and RSET on fixed-length fields
+LSET o1.in.s = "ab"
+PRINT "["; o1.in.s; "]";
+RSET o1.in.s = "z"
+PRINT "["; o1.in.s; "]";
+RSET os(2).in.s = "long"
+PRINT "["; os(2).in.s; "]"
+' A record passed to a SUB: changes reach the caller, also for elements
+' and nested records
+DECLARE SUB Bump (x AS Inner)
+Bump o1.in
+Bump os(2).in
+PRINT o1.in.n; os(2).in.n
+ERASE os
+PRINT os(1).in.n; os(2).id
+
+SUB Bump (x AS Inner)
+    DIM copy AS Inner
+    copy = x
+    copy.n = copy.n + 1
+    x = copy
+END SUB
