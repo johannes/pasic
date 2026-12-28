@@ -1321,8 +1321,7 @@ Result<Value> Lowerer::binary(const BinaryExpr& e) {
         case BinaryOp::Add:
         case BinaryOp::Sub:
         case BinaryOp::Mul: {
-            // TODO(semantics): integer overflow should raise error 6 instead
-            // of producing a double, as PHP arithmetic does.
+            // Integer results raise error 6 on overflow (backends check).
             Type t = (a.type == Type::Double || b.type == Type::Double) ? Type::Double : Type::Integer;
             Op op = e.op == BinaryOp::Add ? Op::Add : e.op == BinaryOp::Sub ? Op::Sub : Op::Mul;
             return emit_op(op, t, std::move(a), std::move(b), loc);
