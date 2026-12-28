@@ -2,6 +2,8 @@
 
 PASIC is a QuickBASIC-style BASIC dialect that compiles to Zend opcodes and runs inside PHP 8 as a native extension. See [DESIGN.md](DESIGN.md) for the language and architecture. Consult it before major design or implementation decisions.
 
+The user documentation is in [docs/](docs/index.md): what PASIC supports compared with QuickBASIC, and the PASIC extensions. Build it with `pip install -r docs/requirements.txt && mkdocs serve`; `.readthedocs.yaml` and `.github/workflows/docs.yml` publish it on Read the Docs or GitHub Pages.
+
 ## Status
 
 - **Front end:** a lexer and parser for the full V1 statement set (DESIGN.md §14.1), driven by the statement registry.

@@ -35,6 +35,7 @@ See the roadmap in DESIGN.md (§23) and the open decisions (§24).
 - [x] Dev container: common PHP extensions and opcache enabled (also through ./pasic-run), valgrind, gdb
 - [x] examples/jit.bas: arithmetic benchmark, JIT vs. interpreter
 - [x] Design of PHP array access (docs/PHPARRAYS.md)
+- [x] User documentation (docs/, MkDocs): QuickBASIC compatibility and PASIC extensions
 - [ ] Implement PHP array access: ITEM, HASITEM%, REMOVE, ARRAY@, MAP@, TOARRAY@, FROMARRAY (docs/PHPARRAYS.md; open questions first)
 - [ ] State of PASIC procedures called from PHP: shared or own context (DESIGN.md §24 item 7)
 - [ ] Array and record parameters for PHP callers

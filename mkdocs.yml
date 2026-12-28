@@ -1,0 +1,64 @@
+site_name: PASIC
+site_description: A QuickBASIC dialect that runs inside PHP
+# repo_url: https://github.com/<owner>/pasic    # set to show "Edit on GitHub" links
+docs_dir: docs
+strict: true
+validation:
+  links:
+    anchors: warn
+
+theme:
+  name: material
+  features:
+    - navigation.sections
+    - navigation.top
+    - search.suggest
+    - content.code.copy
+  palette:
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      toggle: {icon: material/weather-night, name: Dark mode}
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      toggle: {icon: material/weather-sunny, name: Light mode}
+
+markdown_extensions:
+  - admonition
+  - tables
+  - toc:
+      permalink: true
+  - pymdownx.highlight
+  - pymdownx.superfences
+
+# Internal design notes for PASIC developers; not part of the user documentation.
+exclude_docs: |
+  FOREACH.md
+  METHOD.md
+  PHPARRAYS.md
+  requirements.txt
+
+nav:
+  - Home: index.md
+  - Getting started: getting-started.md
+  - QuickBASIC compatibility:
+      - Overview: qbasic/index.md
+      - Source code: qbasic/source.md
+      - Data types: qbasic/types.md
+      - Variables and arrays: qbasic/variables.md
+      - Procedures: qbasic/procedures.md
+      - Control flow: qbasic/control-flow.md
+      - Input and output: qbasic/input-output.md
+      - Files: qbasic/files.md
+      - Error handling: qbasic/errors.md
+      - Built-in functions: qbasic/functions.md
+      - Console programs: qbasic/console.md
+      - Not supported: qbasic/unsupported.md
+  - PASIC extensions:
+      - Overview: extensions/index.md
+      - PHP functions and constants: extensions/php-functions.md
+      - PHP values (@): extensions/opaque-values.md
+      - "Objects: NEW and METHOD": extensions/objects.md
+      - FOREACH: extensions/foreach.md
+      - Request and environment data: extensions/php-variables.md
+      - LOAD: extensions/load.md
+      - Calling PASIC from PHP: extensions/calling-from-php.md

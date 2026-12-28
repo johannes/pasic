@@ -1,0 +1,34 @@
+# Input and output
+
+## Same as QuickBASIC
+
+- `PRINT` with `;` and `,`: `;` joins items, `,` moves to the next 14-column zone, a `;` or `,` at the end suppresses the line end. Positive numbers are printed with a leading space, and every number with a trailing space.
+- `TAB(n)` and `SPC(n)` in `PRINT`.
+- `PRINT USING` with QuickBASIC's format characters: `#`, `.`, `,`, `+`, `-`, `$$`, `**`, `**$`, `^^^^`, `!`, `&`, `\ \`, and `_` to print the next character literally. A number that does not fit is printed with a leading `%`.
+- `WRITE` prints values separated by commas, with strings in quotes.
+- `INPUT ["prompt";|,] var, …` and `LINE INPUT ["prompt";] var$`. A wrong number of values or an invalid number prints `Redo from start` and asks again.
+- `DATA`, `READ`, and `RESTORE [label]`. `DATA` lines can be anywhere in the module-level code, also after `END`.
+
+## Differences
+
+### Where output goes
+
+`PRINT` writes to PHP's output, the same place as PHP's `echo`. On the command line that is the terminal; on a web server it is the response body, and PHP's output buffering (`ob_start()` and so on) applies.
+
+Plain output is a stream of text, not a screen: lines are not wrapped at 80 columns, and there is no cursor to move. Programs that use `CLS`, `LOCATE`, `COLOR`, or `INKEY$` need the [console](console.md), which exists only in the PHP command line. A program switches from plain output to the screen when it first uses a console statement.
+
+`TAB` and `SPC` count columns on the output stream, so they work in plain output as well (useful for text and `<pre>` in HTML).
+
+### Where input comes from
+
+`INPUT` and `LINE INPUT` read from standard input on the command line. When standard input ends, they raise error 62 (`Input past end of file`), which the program can trap.
+
+On a web server there is no keyboard: input is empty, and the first `INPUT` raises error 62. Read the request with [`GET$`, `POST$`, and the other helpers](../extensions/php-variables.md) instead.
+
+### LPRINT
+
+`LPRINT` and `LPRINT USING` belong to the [console](console.md). They append to the file set by the `pasic.lpt1` ini setting.
+
+### Opaque values
+
+`PRINT` does not convert PHP values held in `@` variables. Assign the value to a typed variable first (`s$ = v@`) or call a PHP function such as `\PRINT_R` or `\VAR_DUMP`.
