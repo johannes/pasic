@@ -11,6 +11,7 @@
   - variables in a `SUB` or `FUNCTION` are local, unless the module declares them with `DIM SHARED` or the procedure lists them with `SHARED`;
   - `STATIC` (as a statement, or `SUB name STATIC`) keeps local values between calls.
 - `SWAP a, b` exchanges two variables, array elements, or record fields of the same type.
+- `CLEAR` closes all files and sets every variable of the module-level code back to 0 or `""`: records get new empty values, static arrays keep their size with every element reset, and dynamic arrays are erased until the next `REDIM`. It is only allowed in module-level code. The memory arguments (`CLEAR , , stack`) are accepted and ignored. Unlike QuickBASIC, `CLEAR` does not reset the `GOSUB` return stack or the `STATIC` variables of procedures.
 
 ## CONST
 

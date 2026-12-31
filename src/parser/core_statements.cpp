@@ -544,8 +544,21 @@ Result<StmtPtr> parse_open(Parser& p, const Token& kw) {
     } else if (p.check(TokenKind::Comma)) {
         return p.error_at(p.peek(), "the OPEN mode$, #n, file$ form is not supported; use OPEN file$ FOR mode AS #n");
     }
-    if (p.check_keyword("ACCESS") || p.check_keyword("SHARED") || p.check_keyword("LOCK")) {
-        return p.error_at(p.peek(), "OPEN access and lock clauses are not supported");
+    // [ACCESS READ | WRITE | READ WRITE] [SHARED | LOCK READ | WRITE | READ WRITE]
+    auto read_write = [&](std::string_view what) -> Result<int> {
+        if (p.accept_keyword("READ")) return p.accept_keyword("WRITE") ? 3 : 1;
+        if (p.accept_keyword("WRITE")) return 2;
+        return p.error_at(p.peek(), std::format("expected READ or WRITE after {}, found {}", what, p.describe(p.peek())));
+    };
+    if (p.accept_keyword("ACCESS")) {
+        PASIC_TRY(int a, read_write("ACCESS"));
+        stmt->access = static_cast<OpenStmt::Access>(a);
+    }
+    if (p.accept_keyword("SHARED")) {
+        stmt->lock = OpenStmt::Lock::Shared;
+    } else if (p.accept_keyword("LOCK")) {
+        PASIC_TRY(int l, read_write("LOCK"));
+        stmt->lock = static_cast<OpenStmt::Lock>(l + 1);
     }
     PASIC_CHECK(p.expect_keyword("AS"));
     PASIC_TRY(stmt->number, parse_file_number(p));
@@ -623,6 +636,52 @@ Result<StmtPtr> parse_command(Parser& p, const Token& kw) {
     auto stmt = make_node<CommandStmt>(kw.loc);
     stmt->keyword = to_upper(kw.text);
     PASIC_TRY(stmt->args, p.parse_optional_args());
+    return stmt;
+}
+
+// NAME old$ AS new$
+Result<StmtPtr> parse_name(Parser& p, const Token& kw) {
+    auto stmt = make_node<CommandStmt>(kw.loc);
+    stmt->keyword = "NAME";
+    PASIC_TRY(ExprPtr from, p.parse_expression());
+    PASIC_CHECK(p.expect_keyword("AS"));
+    PASIC_TRY(ExprPtr to, p.parse_expression());
+    stmt->args.push_back(std::move(from));
+    stmt->args.push_back(std::move(to));
+    return stmt;
+}
+
+// LOCK / UNLOCK [#]n [, record | [start] TO end]: the range is parsed and
+// kept, but the whole file is locked.
+Result<StmtPtr> parse_lock(Parser& p, const Token& kw) {
+    auto stmt = make_node<CommandStmt>(kw.loc);
+    stmt->keyword = to_upper(kw.text);
+    PASIC_TRY(ExprPtr number, parse_file_number(p));
+    stmt->args.push_back(std::move(number));
+    if (p.accept(TokenKind::Comma)) {
+        ExprPtr start, end;
+        if (!p.check_keyword("TO")) {
+            PASIC_TRY(start, p.parse_expression());
+        }
+        if (p.accept_keyword("TO")) {
+            PASIC_TRY(end, p.parse_expression());
+        }
+        stmt->args.push_back(std::move(start));
+        stmt->args.push_back(std::move(end));
+    }
+    return stmt;
+}
+
+// WIDTH [cols][, rows] (console) / WIDTH #n, width (a file)
+Result<StmtPtr> parse_width(Parser& p, const Token& kw) {
+    if (!p.check(TokenKind::Hash)) return parse_command(p, kw);
+    auto stmt = make_node<CommandStmt>(kw.loc);
+    stmt->keyword = "WIDTH #";
+    PASIC_TRY(ExprPtr number, parse_file_number(p));
+    PASIC_CHECK(p.expect(TokenKind::Comma, "',' after the file number"));
+    PASIC_TRY(ExprPtr width, p.parse_expression());
+    stmt->args.push_back(std::move(number));
+    stmt->args.push_back(std::move(width));
     return stmt;
 }
 
@@ -1040,11 +1099,20 @@ void register_core_statements(StatementRegistry& r) {
     r.add({"LSET", parse_lset, {}});
     r.add({"RSET", parse_lset, {}});
     r.add({"KILL", parse_command, {}});
+    r.add({"WIDTH", parse_width, {}});
+    r.add({"SLEEP", parse_command, {}});
+    // Added after programs may have used these words as names: soft keywords.
+    r.add({"NAME", parse_name, {}, true});
+    r.add({"LOCK", parse_lock, {}, true});
+    r.add({"UNLOCK", parse_lock, {}, true});
+    for (std::string kw : {"FILES", "RESET", "CLEAR", "MKDIR", "CHDIR", "RMDIR", "ENVIRON", "TRON", "TROFF"}) {
+        r.add({kw, parse_command, {}, true});
+    }
     r.add({"LPRINT", parse_lprint, {}});
     // Console and DOS-compatibility statements. They always parse; the
     // compiler accepts them only when the console capability is available
     // (PHP CLI), see DESIGN.md section 14.9.
-    for (std::string kw : {"CLS", "LOCATE", "COLOR", "WIDTH", "SCREEN", "BEEP", "POKE", "PLAY", "SOUND"}) {
+    for (std::string kw : {"CLS", "LOCATE", "COLOR", "SCREEN", "BEEP", "POKE", "PLAY", "SOUND"}) {
         r.add({kw, parse_command, {}});
     }
     r.add({"VIEW", parse_view, {}});
@@ -1062,7 +1130,6 @@ void register_core_statements(StatementRegistry& r) {
     r.add(excluded("KEY", "keyboard event trapping"));
     for (std::string kw : {"BLOAD", "BSAVE", "OUT", "WAIT"}) r.add(excluded(kw, "memory and hardware access"));
     for (std::string kw : {"SHELL", "CHAIN", "COMMON", "RUN"}) r.add(excluded(kw, "DOS process model; use LOAD or PHP functions"));
-    r.add(excluded("SLEEP", "would block a web worker; call \\USLEEP explicitly"));
 
     r.add({"ERASE", parse_command, {}});
     r.add({"SEEK", parse_seek, {}});

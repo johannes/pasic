@@ -19,22 +19,41 @@ public:
     virtual void seek(std::int64_t pos) = 0;
     virtual std::int64_t tell() = 0;
     virtual std::int64_t size() = 0;
+    // LOCK, UNLOCK, OPEN … LOCK: an advisory lock on the whole file, without
+    // waiting. false if another process holds a conflicting one.
+    virtual bool lock(bool exclusive) { (void)exclusive; return true; }
+    virtual void unlock() {}
+    // FILEATTR(n, 2): the operating system's handle, -1 if there is none.
+    virtual std::int64_t handle() { return -1; }
 };
 
 enum class FileMode { Input, Output, Append, Random, Binary };  // as ast::OpenStmt::Mode
+// OPEN … ACCESS and LOCK clauses (as ast::OpenStmt).
+enum class FileAccess { Default, Read, Write, ReadWrite };
+enum class FileLock { Default, Shared, Read, Write, ReadWrite };
 
 // Opens `path`; throws BasicError (53 file not found, 64 bad name, ...).
-using StreamOpener = std::function<std::unique_ptr<Stream>(const std::string& path, FileMode mode)>;
+// `access` narrows RANDOM and BINARY files to reading or writing.
+using StreamOpener = std::function<std::unique_ptr<Stream>(const std::string& path, FileMode mode, FileAccess access)>;
 
 class OpenFile final : public TextOutput {
 public:
     OpenFile(std::unique_ptr<Stream> stream, FileMode mode, std::int64_t record_length);
 
     FileMode mode() const { return mode_; }
+    // FILEATTR(n, 1): 1 INPUT, 2 OUTPUT, 4 RANDOM, 8 APPEND, 32 BINARY.
+    std::int64_t mode_code() const;
+    std::int64_t handle() { return stream_->handle(); }
+    // LOCK / UNLOCK; error 70 if another process holds the file.
+    void lock(bool exclusive);
+    void unlock() { stream_->unlock(); }
 
-    // TextOutput (PRINT #, WRITE #)
+    // TextOutput (PRINT #, WRITE #). WIDTH #n sets the line width: longer
+    // lines are broken (0: unlimited, the default).
     void write(std::string_view bytes) override;
     std::size_t column() const override { return column_; }
+    std::size_t width() const override { return width_; }
+    void set_width(std::int64_t width);
 
     // Sequential input.
     int peek();
@@ -70,6 +89,7 @@ private:
     FileMode mode_;
     std::int64_t record_length_;
     std::size_t column_ = 0;
+    std::size_t width_ = 0;
     std::string buffer_;      // random-access record buffer
     std::int64_t next_record_ = 1;
     std::string in_;          // sequential read-ahead
@@ -81,7 +101,8 @@ class FileTable {
 public:
     explicit FileTable(StreamOpener opener) : opener_(std::move(opener)) {}
 
-    void open(const std::string& path, FileMode mode, std::int64_t number, std::int64_t record_length);
+    void open(const std::string& path, FileMode mode, std::int64_t number, std::int64_t record_length,
+              FileAccess access = FileAccess::Default, FileLock lock = FileLock::Default);
     void close(std::int64_t number);  // 0: all
     OpenFile& get(std::int64_t number);  // error 52 if not open
     std::int64_t free_file() const;
@@ -91,5 +112,24 @@ private:
     StreamOpener opener_;
     std::map<std::int64_t, std::unique_ptr<OpenFile>> files_;
 };
+
+// FILES [spec$]: the directory and DOS wildcard pattern of `spec`
+// ("*.BAS", "src/*", "src/"; empty: "*" in the current directory).
+struct FilesSpec {
+    std::string directory;  // "." for the current one
+    std::string pattern;
+};
+FilesSpec files_spec(std::string_view spec);
+// DOS wildcards: '*' any characters, '?' one; letters match either case.
+bool wildcard_match(std::string_view pattern, std::string_view name);
+// The listing FILES prints: the directory (the hosts pass the current one
+// as an absolute path, others as given), then the names
+// in 18-column zones, directories marked with a trailing '/'. Error 53 if
+// nothing matches.
+struct DirEntry {
+    std::string name;
+    bool directory = false;
+};
+std::string files_listing(std::string_view directory, std::vector<DirEntry> entries, std::string_view pattern);
 
 }  // namespace pasic::runtime

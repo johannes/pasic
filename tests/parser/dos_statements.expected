@@ -1,0 +1,29 @@
+REM "DOS file system and compatibility statements"
+NAME "a.txt", "b.txt"
+MKDIR "d"
+CHDIR "d"
+CHDIR ".."
+RMDIR "d"
+FILES
+FILES "*.BAS"
+RESET
+ENVIRON "PATH=/bin"
+SLEEP 1
+LOCK 1
+LOCK 1, 5, _
+UNLOCK 1, 2, 7
+UNLOCK 1, _, 7
+WIDTH # 2, 40
+WIDTH 80
+TRON
+TROFF
+CLEAR
+CLEAR _, _, 2048
+OPEN "f" FOR RANDOM ACCESS READ WRITE SHARED AS #1 LEN = 64
+OPEN "f" FOR BINARY ACCESS READ LOCK WRITE AS #2
+OPEN "f" FOR INPUT LOCK READ WRITE AS #3
+REM "Soft keywords: still names where an assignment follows"
+LET name 1
+LET (files 2) 3
+LET lock.x 4
+exit: 0

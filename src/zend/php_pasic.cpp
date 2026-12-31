@@ -14,6 +14,7 @@
 //    device (pasic.lpt1), emulated DOS memory;
 //  - graphics (with the gd extension): GD images (graphics.cpp).
 
+#include <sys/file.h>
 #include <unistd.h>
 
 #include "zend/php_includes.hpp"
@@ -74,6 +75,21 @@ public:
         if (php_stream_seek(s_, static_cast<zend_off_t>(pos), SEEK_SET) != 0) rt::raise(57);
     }
     std::int64_t tell() override { return php_stream_tell(s_); }
+    bool lock(bool exclusive) override {
+        if (!php_stream_supports_lock(s_)) return true;  // no locking on this stream: nothing to conflict with
+        return php_stream_lock(s_, (exclusive ? LOCK_EX : LOCK_SH) | LOCK_NB) == 0;
+    }
+    void unlock() override {
+        if (php_stream_supports_lock(s_)) php_stream_lock(s_, LOCK_UN);
+    }
+    std::int64_t handle() override {
+        int fd = -1;
+        if (php_stream_can_cast(s_, PHP_STREAM_AS_FD) == SUCCESS &&
+            php_stream_cast(s_, PHP_STREAM_AS_FD, reinterpret_cast<void**>(&fd), 0) == SUCCESS) {
+            return fd;
+        }
+        return -1;
+    }
     std::int64_t size() override {
         php_stream_statbuf ssb;
         php_stream_flush(s_);
@@ -90,17 +106,19 @@ private:
 };
 
 // The runtime's StreamOpener for the Zend host: files are PHP streams.
-std::unique_ptr<rt::Stream> open_php_stream(const std::string& path, rt::FileMode mode) {
+std::unique_ptr<rt::Stream> open_php_stream(const std::string& path, rt::FileMode mode, rt::FileAccess access) {
     const char* m = "rb";
     switch (mode) {
         case rt::FileMode::Input: m = "rb"; break;
         case rt::FileMode::Output: m = "wb"; break;
         case rt::FileMode::Append: m = "ab"; break;
         case rt::FileMode::Random:
-        case rt::FileMode::Binary: m = "c+b"; break;
+        case rt::FileMode::Binary:
+            m = access == rt::FileAccess::Read ? "rb" : access == rt::FileAccess::Write ? "cb" : "c+b";
+            break;
     }
     php_stream* s = php_stream_open_wrapper(path.c_str(), m, 0, nullptr);
-    if (!s) rt::raise(mode == rt::FileMode::Input ? 53 : 75, path);
+    if (!s) rt::raise(mode == rt::FileMode::Input || access == rt::FileAccess::Read ? 53 : 75, path);
     return std::make_unique<PhpStream>(s);
 }
 
@@ -144,6 +162,8 @@ struct HostState {
     std::int64_t err = 0;
     std::int64_t erl = 0;
     std::string err_description;
+
+    bool trace = false;  // TRON
 
     ~HostState() {
         for (auto& [file, list] : fields) {
@@ -859,6 +879,10 @@ RT_FUNCTION(mki) { zend_long v; ARGS("l", &v); GUARD_BEGIN RETURN_STD_STRING(rt:
 RT_FUNCTION(mkl) { zend_long v; ARGS("l", &v); GUARD_BEGIN RETURN_STD_STRING(rt::mkl(v)); GUARD_END }
 RT_FUNCTION(cvd) { zend_string* s; ARGS("S", &s); GUARD_BEGIN RETURN_DOUBLE(rt::cvd(sv(s))); GUARD_END }
 RT_FUNCTION(cvs) { zend_string* s; ARGS("S", &s); GUARD_BEGIN RETURN_DOUBLE(rt::cvs(sv(s))); GUARD_END }
+RT_FUNCTION(mksmbf) { double v; ARGS("d", &v); GUARD_BEGIN RETURN_STD_STRING(rt::mksmbf(v)); GUARD_END }
+RT_FUNCTION(cvsmbf) { zend_string* s; ARGS("S", &s); GUARD_BEGIN RETURN_DOUBLE(rt::cvsmbf(sv(s))); GUARD_END }
+RT_FUNCTION(mkdmbf) { double v; ARGS("d", &v); GUARD_BEGIN RETURN_STD_STRING(rt::mkdmbf(v)); GUARD_END }
+RT_FUNCTION(cvdmbf) { zend_string* s; ARGS("S", &s); GUARD_BEGIN RETURN_DOUBLE(rt::cvdmbf(sv(s))); GUARD_END }
 RT_FUNCTION(cvi) { zend_string* s; ARGS("S", &s); GUARD_BEGIN RETURN_LONG(rt::cvi(sv(s))); GUARD_END }
 RT_FUNCTION(cvl) { zend_string* s; ARGS("S", &s); GUARD_BEGIN RETURN_LONG(rt::cvl(sv(s))); GUARD_END }
 
@@ -1090,10 +1114,11 @@ RT_FUNCTION(restore) {
 
 RT_FUNCTION(open) {
     zend_string* path;
-    zend_long mode, number, reclen;
-    ARGS("Slll", &path, &mode, &number, &reclen);
+    zend_long mode, number, reclen, access, lock;
+    ARGS("Slllll", &path, &mode, &number, &reclen, &access, &lock);
     GUARD_BEGIN
-    state().files.open(std::string(sv(path)), static_cast<rt::FileMode>(mode), number, reclen);
+    state().files.open(std::string(sv(path)), static_cast<rt::FileMode>(mode), number, reclen,
+                       static_cast<rt::FileAccess>(access), static_cast<rt::FileLock>(lock));
     GUARD_END
 }
 RT_FUNCTION(close) {
@@ -1252,6 +1277,173 @@ RT_FUNCTION(kill) {
     php_stream_wrapper* w = php_stream_locate_url_wrapper(ZSTR_VAL(path), nullptr, 0);
     if (!w || !w->wops->unlink || !w->wops->unlink(w, ZSTR_VAL(path), 0, nullptr)) rt::raise(53, std::string(sv(path)));
     GUARD_END
+}
+
+// ---- DOS file system statements, through PHP's functions (so stream
+// wrappers and open_basedir apply)
+
+namespace {
+// Calls the PHP function `name` with its warnings silenced (they become
+// BASIC errors). False if it threw, failed or returned false.
+bool php_quiet(const char* name, std::initializer_list<std::string_view> args, zval* result = nullptr) {
+    zval fn, ret;
+    ZVAL_STRING(&fn, name);
+    std::vector<zval> params;
+    for (auto a : args) {
+        zval z;
+        ZVAL_STRINGL(&z, a.data(), a.size());
+        params.push_back(z);
+    }
+    int saved = EG(error_reporting);
+    EG(error_reporting) = 0;
+    zend_result r = call_user_function(nullptr, nullptr, &fn, &ret, static_cast<std::uint32_t>(params.size()), params.data());
+    EG(error_reporting) = saved;
+    zval_ptr_dtor(&fn);
+    for (auto& p : params) zval_ptr_dtor(&p);
+    bool ok = r == SUCCESS && !EG(exception) && Z_TYPE(ret) != IS_FALSE;
+    if (result && ok) {
+        ZVAL_COPY_VALUE(result, &ret);
+    } else {
+        zval_ptr_dtor(&ret);
+    }
+    return ok;
+}
+}  // namespace
+
+RT_FUNCTION(name) {
+    zend_string *from, *to;
+    ARGS("SS", &from, &to);
+    GUARD_BEGIN
+    if (!php_quiet("file_exists", {sv(from)})) rt::raise(53, std::string(sv(from)));
+    if (php_quiet("file_exists", {sv(to)})) rt::raise(58, std::string(sv(to)));
+    if (!php_quiet("rename", {sv(from), sv(to)})) rt::raise(75, std::string(sv(from)));
+    GUARD_END
+}
+RT_FUNCTION(mkdir) {
+    zend_string* path;
+    ARGS("S", &path);
+    GUARD_BEGIN if (!php_quiet("mkdir", {sv(path)})) rt::raise(75, std::string(sv(path))); GUARD_END
+}
+RT_FUNCTION(rmdir) {
+    zend_string* path;
+    ARGS("S", &path);
+    GUARD_BEGIN if (!php_quiet("rmdir", {sv(path)})) rt::raise(75, std::string(sv(path))); GUARD_END
+}
+RT_FUNCTION(chdir) {
+    zend_string* path;
+    ARGS("S", &path);
+    GUARD_BEGIN if (!php_quiet("chdir", {sv(path)})) rt::raise(76, std::string(sv(path))); GUARD_END
+}
+RT_FUNCTION(files) {
+    zend_string* spec_arg;
+    ARGS("S", &spec_arg);
+    GUARD_BEGIN
+    rt::FilesSpec spec = rt::files_spec(sv(spec_arg));
+    zval names;
+    if (!php_quiet("scandir", {spec.directory}, &names) || Z_TYPE(names) != IS_ARRAY) rt::raise(76, spec.directory);
+    std::vector<rt::DirEntry> entries;
+    zval* entry;
+    ZEND_HASH_FOREACH_VAL(Z_ARRVAL(names), entry) {
+        if (Z_TYPE_P(entry) != IS_STRING) continue;
+        std::string name(Z_STRVAL_P(entry), Z_STRLEN_P(entry));
+        bool dir = php_quiet("is_dir", {spec.directory + "/" + name});
+        entries.push_back({std::move(name), dir});
+    }
+    ZEND_HASH_FOREACH_END();
+    zval_ptr_dtor(&names);
+    std::string directory = spec.directory;
+    zval cwd;
+    if (directory == "." && php_quiet("getcwd", {}, &cwd)) {
+        if (Z_TYPE(cwd) == IS_STRING) directory.assign(Z_STRVAL(cwd), Z_STRLEN(cwd));
+        zval_ptr_dtor(&cwd);
+    }
+    rt::print::string(output(0), rt::files_listing(directory, std::move(entries), spec.pattern));
+    GUARD_END
+}
+RT_FUNCTION(lock) {
+    zend_long number, on;
+    ARGS("ll", &number, &on);
+    GUARD_BEGIN
+    rt::OpenFile& f = state().files.get(number);
+    if (on) {
+        f.lock(true);
+    } else {
+        f.unlock();
+    }
+    GUARD_END
+}
+RT_FUNCTION(file_width) {
+    zend_long number, width;
+    ARGS("ll", &number, &width);
+    GUARD_BEGIN state().files.get(number).set_width(width); GUARD_END
+}
+RT_FUNCTION(fileattr) {
+    zend_long number, attribute;
+    ARGS("ll", &number, &attribute);
+    GUARD_BEGIN
+    rt::OpenFile& f = state().files.get(number);
+    if (attribute == 1) RETURN_LONG(f.mode_code());
+    if (attribute == 2) RETURN_LONG(f.handle());
+    rt::raise(5);
+    GUARD_END
+}
+
+// ---- environment
+
+RT_FUNCTION(environ) {
+    zend_string* assignment;
+    ARGS("S", &assignment);
+    GUARD_BEGIN
+    std::string_view a = sv(assignment);
+    std::size_t eq = a.find('=');
+    if (eq == std::string_view::npos || eq == 0) rt::raise(5, std::string(a));
+    // QuickBASIC: an empty value removes the variable (PHP: putenv("NAME")).
+    std::string_view setting = eq + 1 == a.size() ? a.substr(0, eq) : a;
+    if (!php_quiet("putenv", {setting})) rt::raise(5, std::string(a));
+    GUARD_END
+}
+RT_FUNCTION(sleep) {
+    double seconds;
+    ARGS("d", &seconds);
+    HostState& s = state();
+    if (s.console) {
+        // On the console a key ends the wait (and stays to be read).
+        s.console->flush();
+        auto until = std::chrono::steady_clock::now() + std::chrono::duration<double>(seconds);
+        while (s.keys.empty()) {
+            int wait_ms = 100;
+            if (seconds > 0) {
+                auto left = std::chrono::duration_cast<std::chrono::milliseconds>(until - std::chrono::steady_clock::now());
+                if (left.count() <= 0) break;
+                wait_ms = static_cast<int>(std::min<std::int64_t>(left.count(), 100));
+            }
+            if (!poll_keys(wait_ms) && s.keys.empty()) break;  // end of input
+        }
+        return;
+    }
+    if (seconds <= 0) return;  // waiting for a key needs the console
+    php_output_flush_all();
+    usleep(static_cast<useconds_t>(std::min(seconds, 1e6) * 1e6));
+}
+RT_FUNCTION(fre) {
+    zend_long which;
+    ARGS("l", &which);
+    (void)which;
+    std::int64_t limit = PG(memory_limit);
+    std::int64_t used = static_cast<std::int64_t>(zend_memory_usage(0));
+    std::int64_t free = limit <= 0 ? 2147483647 : std::max<std::int64_t>(0, limit - used);
+    RETURN_LONG(std::min<std::int64_t>(free, 2147483647));
+}
+RT_FUNCTION(trace) {
+    zend_long on;
+    ARGS("l", &on);
+    state().trace = on != 0;
+}
+RT_FUNCTION(trace_line) {
+    zend_long line;
+    ARGS("l", &line);
+    if (!state().trace) return;
+    GUARD_BEGIN rt::print::string(output(0), "[" + std::to_string(line) + "]"); GUARD_END
 }
 
 // ---- errors and program control
@@ -1514,6 +1706,10 @@ static const zend_function_entry pasic_functions[] = {
     ZEND_NS_FALIAS("PASIC\\Runtime", lset, pasic_rt_lset, arginfo_pasic_lset)
     ZEND_NS_FALIAS("PASIC\\Runtime", rset, pasic_rt_rset, arginfo_pasic_lset)
     RT_ENTRY(eof) RT_ENTRY(lof) RT_ENTRY(freefile) RT_ENTRY(kill)
+    RT_ENTRY(name) RT_ENTRY(mkdir) RT_ENTRY(rmdir) RT_ENTRY(chdir) RT_ENTRY(files) RT_ENTRY(lock)
+    RT_ENTRY(file_width) RT_ENTRY(fileattr)
+    RT_ENTRY(mksmbf) RT_ENTRY(cvsmbf) RT_ENTRY(mkdmbf) RT_ENTRY(cvdmbf)
+    RT_ENTRY(environ) RT_ENTRY(sleep) RT_ENTRY(fre) RT_ENTRY(trace) RT_ENTRY(trace_line)
     RT_ENTRY(program_init) RT_ENTRY(on_error_goto) RT_ENTRY(raise) RT_ENTRY(err) RT_ENTRY(erl)
     RT_ENTRY(err_description) RT_ENTRY(end_program) RT_ENTRY(error_trap)
     RT_ENTRY(cls) RT_ENTRY(color) RT_ENTRY(screen)

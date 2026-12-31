@@ -261,6 +261,62 @@ double cvd(std::string_view s) { return from_bytes<double>(s); }
 std::string mks(double v) { return to_bytes(static_cast<float>(v)); }
 double cvs(std::string_view s) { return from_bytes<float>(s); }
 
+// MBF: an exponent byte (bias 129 for 1.mantissa, 0 for zero), then the
+// sign bit above the mantissa, which has an implied leading 1 as IEEE's.
+std::string mksmbf(double v) {
+    auto bits = std::bit_cast<std::uint32_t>(static_cast<float>(v));
+    if (std::isinf(static_cast<float>(v)) || std::isnan(v)) raise(6);
+    std::uint32_t exponent = (bits >> 23) & 0xFF;
+    std::string out(4, '\0');
+    if (exponent == 0) return out;  // zero (and denormals, too small for MBF)
+    std::uint32_t mbf_exponent = exponent + 2;
+    if (mbf_exponent > 255) raise(6);
+    std::uint32_t mantissa = bits & 0x7FFFFF;
+    out[0] = static_cast<char>(mantissa & 0xFF);
+    out[1] = static_cast<char>((mantissa >> 8) & 0xFF);
+    out[2] = static_cast<char>(((mantissa >> 16) & 0x7F) | ((bits >> 24) & 0x80));
+    out[3] = static_cast<char>(mbf_exponent);
+    return out;
+}
+
+double cvsmbf(std::string_view s) {
+    if (s.size() < 4) raise(5);
+    auto b = [&](std::size_t i) { return static_cast<std::uint32_t>(static_cast<unsigned char>(s[i])); };
+    std::uint32_t exponent = b(3);
+    if (exponent == 0) return 0.0;
+    double mantissa = 1.0 + static_cast<double>(b(0) | (b(1) << 8) | ((b(2) & 0x7F) << 16)) / 8388608.0;
+    double v = std::ldexp(mantissa, static_cast<int>(exponent) - 129);
+    return (b(2) & 0x80) ? -v : v;
+}
+
+std::string mkdmbf(double v) {
+    if (std::isinf(v) || std::isnan(v)) raise(6);
+    auto bits = std::bit_cast<std::uint64_t>(v);
+    auto exponent = static_cast<std::int64_t>((bits >> 52) & 0x7FF);
+    std::string out(8, '\0');
+    if (exponent == 0) return out;
+    std::int64_t mbf_exponent = exponent - 1023 + 129;
+    if (mbf_exponent <= 0) return out;  // too small: zero
+    if (mbf_exponent > 255) raise(6);
+    std::uint64_t mantissa = (bits & 0xFFFFFFFFFFFFFull) << 3;  // 52 bits into MBF's 55
+    for (int i = 0; i < 6; ++i) out[static_cast<std::size_t>(i)] = static_cast<char>((mantissa >> (8 * i)) & 0xFF);
+    out[6] = static_cast<char>(((mantissa >> 48) & 0x7F) | ((bits >> 56) & 0x80));
+    out[7] = static_cast<char>(mbf_exponent);
+    return out;
+}
+
+double cvdmbf(std::string_view s) {
+    if (s.size() < 8) raise(5);
+    auto b = [&](std::size_t i) { return static_cast<std::uint64_t>(static_cast<unsigned char>(s[i])); };
+    std::uint64_t exponent = b(7);
+    if (exponent == 0) return 0.0;
+    std::uint64_t mantissa = 0;
+    for (std::size_t i = 0; i < 6; ++i) mantissa |= b(i) << (8 * i);
+    mantissa |= (b(6) & 0x7F) << 48;
+    double v = std::ldexp(1.0 + static_cast<double>(mantissa) / 36028797018963968.0, static_cast<int>(exponent) - 129);
+    return (b(6) & 0x80) ? -v : v;
+}
+
 std::string mki(std::int64_t v) {
     if (v < -32768 || v > 32767) raise(6);
     return to_bytes(static_cast<std::int16_t>(v));

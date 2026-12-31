@@ -24,7 +24,7 @@ These are the differences that most often matter when porting a program:
 2. **`SINGLE` is `DOUBLE`.** Calculations are more precise, and `PRINT` shows up to 16 digits instead of 7. [More](types.md#floating-point-numbers)
 3. **Graphics draw into PHP images.** `SCREEN 12`, `LINE`, `CIRCLE`, `PAINT` and the rest set the pixels of a GD image, which PHP can send or save; nothing is shown on a screen. They need PHP's gd extension. [More](graphics.md)
 4. **The text screen and keyboard exist only in the PHP command line.** On a web server, `CLS`, `LOCATE`, `INKEY$`, and the other console statements are compile errors. `PRINT` and `INPUT` work everywhere. [More](console.md)
-5. **No `DEF FN`, `COMMON`, `CHAIN`, `SHELL`, or `SLEEP`.** Use `FUNCTION`, [`LOAD`](../extensions/load.md), and PHP functions. [More](unsupported.md)
+5. **No `DEF FN`, `COMMON`, `CHAIN`, or `SHELL`.** Use `FUNCTION`, [`LOAD`](../extensions/load.md), and PHP functions. [More](unsupported.md)
 6. **`ON ERROR` traps PHP exceptions as well.** `ERR$` gives a description, and `ERL` is the physical line in the file, even when the program has line numbers. [More](errors.md)
 7. **`_` may be used in names**, and `_` at the end of a line continues the statement. [More](source.md)
 

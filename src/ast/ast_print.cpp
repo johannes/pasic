@@ -436,8 +436,11 @@ void TypeStmt::print(Printer& p) const {
 
 void OpenStmt::print(Printer& p) const {
     static constexpr std::string_view modes[] = {"INPUT", "OUTPUT", "APPEND", "RANDOM", "BINARY"};
-    std::string line = std::format("OPEN {} FOR {} AS #{}", expr_str(path.get()),
-                                   modes[static_cast<int>(mode)], expr_str(number.get()));
+    static constexpr std::string_view accesses[] = {"", " ACCESS READ", " ACCESS WRITE", " ACCESS READ WRITE"};
+    static constexpr std::string_view locks[] = {"", " SHARED", " LOCK READ", " LOCK WRITE", " LOCK READ WRITE"};
+    std::string line = std::format("OPEN {} FOR {}{}{} AS #{}", expr_str(path.get()), modes[static_cast<int>(mode)],
+                                   accesses[static_cast<int>(access)], locks[static_cast<int>(lock)],
+                                   expr_str(number.get()));
     if (record_length) line += " LEN = " + expr_str(record_length.get());
     p.line(line);
 }

@@ -735,6 +735,7 @@ Implemented:
   `GET`/`PUT #n, [position], variable` read and write a variable's binary image: `INTEGER` takes 2 bytes, `LONG` and `SINGLE` 4 (`MKL$`/`MKS$`), `DOUBLE` 8, `STRING * n` n bytes, a variable-length string its current length, and a record its fields in order. For `RANDOM` files the position is the record number and the image may not exceed the record length (error 59); for `BINARY` files it is the 1-based byte position, and reading past the end gives NUL bytes. Omitting the position continues at the current one. `SEEK #n, position`, `SEEK(n)`, `LOC(n)`, and `INPUT$(n, #file)` complete byte-oriented access; `LEN` of a numeric or record variable is its size in bytes. Values themselves are always native integers and doubles: the sizes only matter in files.
 
   File access is pluggable: the runtime library sees files only through a stream interface and an opener supplied by the host (section 20.1). The Zend host opens PHP streams, so `php://memory`, stream wrappers, and `open_basedir` apply.
+- DOS statements and functions that map onto PHP (section 14.11): `NAME`, `MKDIR`, `RMDIR`, `CHDIR`, `FILES`, `RESET`, `OPEN … ACCESS … LOCK|SHARED`, `LOCK`/`UNLOCK`, `WIDTH #n`, `FILEATTR`, `MKSMBF$`/`MKDMBF$`/`CVSMBF`/`CVDMBF`, the `ENVIRON` statement, `SLEEP`, `TRON`/`TROFF`, `CLEAR`, `FRE`
 
 Still planned:
 
@@ -799,7 +800,7 @@ These are tied to PC hardware, hardware events, or the DOS process model. On a w
 | `SADD`, `BLOAD`, `BSAVE`, `INP`, `OUT`, `WAIT`, `CALL INTERRUPT` | Memory and hardware access |
 | `SHELL`, `CHAIN`, `COMMON`, `RUN` | DOS process model — use `LOAD`, or PHP functions such as `\PROC_OPEN` |
 | `DEF FN` | Legacy; use `FUNCTION` |
-| `SLEEP` | Blocks a web worker; use `\USLEEP` explicitly if needed |
+| `SETMEM`, `IOCTL`, `IOCTL$`, `OPEN COM`, `DATE$ =`, `TIME$ =` | DOS memory, devices, and the system clock |
 
 The text screen, keyboard, speaker, printer, and the most common memory tricks are available in the PHP CLI as the console capability (section 14.9). Graphics draw into PHP images as the graphics capability (section 14.10).
 
@@ -853,6 +854,30 @@ QuickBASIC's graphics draw into images of PHP's gd extension; docs/GRAPHICS.md i
 | PASIC extensions | `IMAGE@` (the active page as a `GdImage`), `SCREEN IMAGE img@` (draw into a PHP image of any size, palette or true colour), `IPRINT` (text drawn into the image with PASIC's own CP437 font, formatted as `PRINT`) |
 
 Pages are GD palette images that PHP's `imagecreate()` makes; BASIC sets their pixels directly, through a mirror of the head of libgd's image struct, so PHP's image functions and BASIC's statements work on the same image, one after the other. The algorithms (lines, circles, fill, `DRAW`) are the runtime library's (`src/runtime/graphics.cpp`), so both backends draw the same pixels. `PRINT` never draws into the image: it stays with the console or the output stream.
+
+
+### 14.11 DOS statements mapped onto PHP
+
+QuickBASIC statements that reach the DOS file system or runtime, where PHP has an equivalent. They work in every SAPI:
+
+| Statement | Mapping |
+|---|---|
+| `NAME a$ AS b$` | `rename()`; error 53 if `a$` does not exist, 58 if `b$` does, 75 otherwise |
+| `MKDIR`, `RMDIR`, `CHDIR` | `mkdir()`, `rmdir()` (error 75), `chdir()` (error 76) |
+| `FILES [spec$]` | `scandir()` plus `is_dir()`, filtered with DOS wildcards in the runtime library (`rt::files_listing`), printed on channel 0 |
+| `RESET` | `CLOSE` |
+| `OPEN … ACCESS READ\|WRITE` | Mode `rb` or `cb` for `RANDOM`/`BINARY` files; a clause contradicting `INPUT`/`OUTPUT`/`APPEND` is error 75 |
+| `OPEN … LOCK READ\|WRITE\|READ WRITE`, `LOCK`, `UNLOCK` | `flock(LOCK_EX \| LOCK_NB)` on the whole file (`php_stream_lock`; `flock` in the interpreter); a conflict is error 70 at once. Record ranges are evaluated and ignored. `SHARED` takes no lock |
+| `WIDTH #n, w` | Line width of an open file: `OpenFile` breaks lines at `w` (255: unlimited) |
+| `FILEATTR(n, 1\|2)` | The mode code; the file descriptor (`php_stream_cast` to an fd), -1 without one |
+| `MKSMBF$`, `MKDMBF$`, `CVSMBF`, `CVDMBF` | Microsoft Binary Format conversion in the runtime library; error 6 on overflow |
+| `ENVIRON "N=v"` | `putenv()`; an empty value removes the variable |
+| `SLEEP n` | `usleep()` after flushing output; on the console a key ends it (left in the buffer). `SLEEP` without a time needs the console |
+| `TRON`, `TROFF` | A program that contains `TRON` gets a `TraceLine(line)` call before every statement, which prints `[line]` on channel 0 while tracing is on; other programs pay nothing |
+| `CLEAR` | Module level only. `CLOSE`, then a hidden `GOSUB` to a block placed after the function's code that resets every non-hidden variable (static arrays with `ArrayReset`, dynamic ones erased, records new). Procedure `STATIC`s and the `GOSUB` stack are kept |
+| `FRE(x)` | `memory_limit` minus `zend_memory_usage()`, at most 2147483647 (the interpreter: 2147483647) |
+
+`NAME`, `FILES`, `RESET`, `CLEAR`, `LOCK`, `UNLOCK`, `MKDIR`, `CHDIR`, `RMDIR`, `ENVIRON`, `TRON`, and `TROFF` are soft keywords in the statement registry (`StatementType::soft`): they are not reserved, and a line where an assignment follows (`name = 1`, `files(2) = 3`) stays an assignment, so programs written before these statements existed keep compiling. They cannot be labels.
 
 ## 15. Error handling
 
@@ -1227,6 +1252,7 @@ Released: 0.1.0 (V1 and most of V2), 0.2.0 (PHP guard header, section 4.1), 0.3.
 - `TYPE … END TYPE` and `AS type` declarations; each `TYPE` is a PHP class (docs/RECORDCLASSES.md)
 - `REDIM`, `REDIM PRESERVE`, `ERASE`
 - File I/O on PHP streams: sequential, `RANDOM` with `FIELD`, and `BINARY` files
+- DOS statements mapped onto PHP (section 14.11): directories, `NAME`, `FILES`, locks, `ACCESS`, `WIDTH #`, `FILEATTR`, MBF numbers, `ENVIRON`, `SLEEP`, `TRON`/`TROFF`, `CLEAR`, `FRE`
 - **Open:** `ON ERROR RESUME NEXT`, `ON LOCAL ERROR GOTO` (section 14.2)
 - Further PHP integration:
   - `NEW`, `METHOD`, and `FOREACH` (docs/METHOD.md, docs/FOREACH.md), `FOREACH` on native `FE_*` opcodes

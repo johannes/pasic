@@ -43,7 +43,7 @@ void StatementRegistry::rebuild_reserved() {
     reserved_.clear();
     for (auto w : kOperatorWords) reserved_.emplace(w);
     for (const auto& [kw, type] : types_) {
-        reserved_.insert(kw);
+        if (!type.soft) reserved_.insert(kw);
         reserved_.insert(type.reserved.begin(), type.reserved.end());
     }
 }

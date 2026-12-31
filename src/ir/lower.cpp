@@ -577,6 +577,8 @@ Result<void> Lowerer::collect(const StmtList& body, bool module_level) {
                 }
             } else if (dynamic_cast<const OnErrorStmt*>(s.get())) {
                 uses_on_error_ = true;
+            } else if (auto* c = dynamic_cast<const CommandStmt*>(s.get()); c && c->keyword == "TRON") {
+                uses_tron_ = true;
             } else if (auto* p = dynamic_cast<const ProcedureStmt*>(s.get())) {
                 walk(p->body, false);
             }
@@ -1531,6 +1533,64 @@ Result<void> Lowerer::gosub(const LabelRef& target, SourceLocation loc) {
 
 void Lowerer::gosub_return(SourceLocation loc) { emit(Instr(Op::GosubReturn, loc)); }
 
+Result<void> Lowerer::clear(SourceLocation loc) {
+    if (mode_ == Mode::Procedure) return make_error(loc, "CLEAR is only allowed in the module-level code");
+    emit_call_void(RuntimeFn::Close, {Value::of_int(0)}, loc);
+    if (!clear_label_) clear_label_ = new_label();
+    auto site = static_cast<std::int64_t>(fn_.gosub_returns.size());
+    std::uint32_t ret = new_label();
+    fn_.gosub_returns.push_back(ret);
+    Instr in(Op::Gosub, loc);
+    in.a = Value::of_int(site);
+    in.label = *clear_label_;
+    emit(std::move(in));
+    if (!active_iterators().empty()) fn_.gosub_in_iteration = true;
+    place(ret);
+    return {};
+}
+
+// The CLEAR block, after the function's code: every variable the module
+// code uses, also those it uses after the CLEAR, back to its initial value.
+void Lowerer::emit_clear_block() {
+    if (!clear_label_) return;
+    SourceLocation loc = fn_.loc;
+    place(*clear_label_);
+    std::size_t count = fn_.vars.size();  // default values may add temporaries
+    for (std::uint32_t i = 0; i < count; ++i) {
+        Variable v = fn_.vars[i];
+        if (v.hidden) continue;
+        Value var = Value::var(i, v.type);
+        Value fresh;
+        if (v.type == Type::Array) {
+            auto info = find_array(v.name);
+            if (!info) continue;
+            auto def = default_value(info->element, loc);
+            if (!def) continue;
+            fresh = info->dynamic ? emit_call(RuntimeFn::Dim, Type::Array, {std::move(*def)}, loc)
+                                  : emit_call(RuntimeFn::ArrayReset, Type::Array, {var, std::move(*def)}, loc);
+        } else {
+            TypeInfo t;
+            t.type = v.type;
+            if (v.type == Type::Record) {
+                auto it = declared_.find(v.name);
+                if (it == declared_.end()) it = module_declared_.find(v.name);
+                if (it == module_declared_.end()) continue;
+                t = it->second;
+            } else if (auto it = fixed_length_.find(v.name); it != fixed_length_.end()) {
+                t.length = it->second;
+            }
+            auto def = default_value(t, loc);
+            if (!def) continue;
+            fresh = std::move(*def);
+        }
+        Instr in(Op::Assign, loc);
+        in.result = var;
+        in.a = std::move(fresh);
+        emit(std::move(in));
+    }
+    gosub_return(loc);
+}
+
 Result<void> Lowerer::on_error(const OnErrorStmt& s) {
     std::int64_t entry = 0;
     if (s.handler) {
@@ -1877,6 +1937,9 @@ Result<void> Lowerer::statements(const StmtList& body) {
             remark();
         }
 
+        if (uses_tron_ && !is_declarative(stmt)) {
+            emit_call_void(RuntimeFn::TraceLine, {Value::of_int(s->loc.line)}, s->loc);
+        }
         auto it = lowerings_.find(std::type_index(typeid(stmt)));
         Result<void> r = it != lowerings_.end()
                              ? it->second(*this, *s)
@@ -1912,6 +1975,7 @@ void Lowerer::begin_function(Function::Kind kind, std::string name, Mode mode) {
     pending_jumps_.clear();
     label_iterators_.clear();
     current_stmt_.reset();
+    clear_label_.reset();
     end_label_ = new_label();
 }
 
@@ -2090,6 +2154,7 @@ std::expected<Module, std::vector<Diagnostic>> Lowerer::lower(const Program& pro
     in_prologue_ = false;
     (void)statements(program.body);
     end_program(program.body.empty() ? SourceLocation{1, 1} : program.body.back()->loc);
+    emit_clear_block();
     std::map<std::string, std::uint32_t, std::less<>> main_labels;
     for (const auto& [key, info] : labels_) main_labels.emplace(key, info.id);
     module.main = finish_function();
@@ -2130,6 +2195,7 @@ std::expected<Module, std::vector<Diagnostic>> Lowerer::lower(const Program& pro
         Instr ret(Op::Return);
         ret.a = Value::of_int(0);
         emit(std::move(ret));
+        emit_clear_block();
         module.handler = finish_function();
     }
 

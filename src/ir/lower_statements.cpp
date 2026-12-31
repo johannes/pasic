@@ -620,7 +620,8 @@ Result<void> lower_open(Lowerer& l, const OpenStmt& s) {
     PASIC_TRY(Value number, l.channel(*s.number));
     PASIC_TRY(Value reclen, optional_int(l, s.record_length, -1));
     l.emit_call_void(RuntimeFn::Open,
-                     {std::move(path), Value::of_int(static_cast<std::int64_t>(s.mode)), std::move(number), std::move(reclen)},
+                     {std::move(path), Value::of_int(static_cast<std::int64_t>(s.mode)), std::move(number), std::move(reclen),
+                      Value::of_int(static_cast<std::int64_t>(s.access)), Value::of_int(static_cast<std::int64_t>(s.lock))},
                      s.loc);
     return {};
 }
@@ -744,6 +745,78 @@ Result<void> lower_command(Lowerer& l, const CommandStmt& s) {
         PASIC_TRY(Value path, l.expression(*s.args[0]));
         if (path.type != Type::String) return make_error(s.args[0]->loc, "type mismatch");
         l.emit_call_void(RuntimeFn::Kill, {std::move(path)}, s.loc);
+        return {};
+    }
+    // One string argument (NAME takes two).
+    auto string_arg = [&](std::size_t i, std::string_view what) -> Result<Value> {
+        if (i >= s.args.size() || !s.args[i]) return make_error(s.loc, std::format("{} expects {}", kw, what));
+        PASIC_TRY(Value v, l.expression(*s.args[i]));
+        if (v.type != Type::String) return make_error(s.args[i]->loc, "type mismatch");
+        return v;
+    };
+    if (kw == "NAME") {
+        PASIC_TRY(Value from, string_arg(0, "old$ AS new$"));
+        PASIC_TRY(Value to, string_arg(1, "old$ AS new$"));
+        l.emit_call_void(RuntimeFn::Name, {std::move(from), std::move(to)}, s.loc);
+        return {};
+    }
+    if (kw == "MKDIR" || kw == "RMDIR" || kw == "CHDIR" || kw == "ENVIRON") {
+        PASIC_CHECK(at_most(1));
+        PASIC_TRY(Value v, string_arg(0, kw == "ENVIRON" ? "a string \"NAME=value\"" : "a directory name"));
+        RuntimeFn fn = kw == "MKDIR" ? RuntimeFn::MkDir : kw == "RMDIR" ? RuntimeFn::RmDir
+                     : kw == "CHDIR" ? RuntimeFn::ChDir : RuntimeFn::Environ;
+        l.emit_call_void(fn, {std::move(v)}, s.loc);
+        return {};
+    }
+    if (kw == "FILES") {
+        PASIC_CHECK(at_most(1));
+        Value spec = Value::of_string("");
+        if (!s.args.empty()) {
+            PASIC_TRY(spec, string_arg(0, "a file specification"));
+        }
+        l.emit_call_void(RuntimeFn::Files, {std::move(spec)}, s.loc);
+        return {};
+    }
+    if (kw == "RESET") {
+        PASIC_CHECK(at_most(0));
+        l.emit_call_void(RuntimeFn::Close, {Value::of_int(0)}, s.loc);
+        return {};
+    }
+    if (kw == "CLEAR") {
+        // CLEAR [, [stack]]: the DOS memory arguments are evaluated and ignored.
+        PASIC_CHECK(at_most(3));
+        for (std::size_t i = 0; i < s.args.size(); ++i) PASIC_CHECK(arg(i, 0));
+        return l.clear(s.loc);
+    }
+    if (kw == "TRON" || kw == "TROFF") {
+        PASIC_CHECK(at_most(0));
+        l.emit_call_void(RuntimeFn::Trace, {Value::of_int(kw == "TRON" ? 1 : 0)}, s.loc);
+        return {};
+    }
+    if (kw == "LOCK" || kw == "UNLOCK") {
+        PASIC_TRY(Value number, l.channel(*s.args[0]));
+        // The record range is evaluated; the whole file is locked.
+        for (std::size_t i = 1; i < s.args.size(); ++i) PASIC_CHECK(arg(i, 0));
+        l.emit_call_void(RuntimeFn::Lock, {std::move(number), Value::of_int(kw == "LOCK" ? 1 : 0)}, s.loc);
+        return {};
+    }
+    if (kw == "WIDTH #") {
+        PASIC_TRY(Value number, l.channel(*s.args[0]));
+        PASIC_TRY(Value width, l.expression_as(*s.args[1], Type::Integer));
+        l.emit_call_void(RuntimeFn::FileWidth, {std::move(number), std::move(width)}, s.loc);
+        return {};
+    }
+    if (kw == "SLEEP") {
+        // SLEEP n waits n seconds (a key ends it early on the console);
+        // SLEEP and SLEEP 0 wait for a key and need the console.
+        PASIC_CHECK(at_most(1));
+        if (s.args.empty() || !s.args[0]) {
+            PASIC_CHECK(l.require_console(s.loc, "SLEEP without a time"));
+            l.emit_call_void(RuntimeFn::Sleep, {Value::of_double(0)}, s.loc);
+            return {};
+        }
+        PASIC_TRY(Value seconds, l.expression_as(*s.args[0], Type::Double));
+        l.emit_call_void(RuntimeFn::Sleep, {std::move(seconds)}, s.loc);
         return {};
     }
     if (kw == "CLS" || kw == "COLOR" || kw == "SCREEN") {

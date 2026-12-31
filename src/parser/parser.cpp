@@ -310,7 +310,7 @@ Result<StmtPtr> Parser::parse_statement() {
 
     // Alphanumeric label: `Start:` at the beginning of a line.
     if (tok.kind == TokenKind::Identifier && tok.line_start && tok.suffix == lexer::Suffix::None &&
-        check(TokenKind::Colon, 1) && !is_reserved(tok)) {
+        check(TokenKind::Colon, 1) && !is_reserved(tok) && !registry_.find(tok.text)) {  // soft keywords: no labels
         advance();
         advance();
         auto label = make_node<LabelStmt>(tok.loc);
@@ -333,7 +333,9 @@ Result<StmtPtr> Parser::parse_statement() {
 
     if (tok.kind == TokenKind::DataText || (tok.kind == TokenKind::Identifier && tok.suffix == lexer::Suffix::None)) {
         std::string_view keyword = tok.kind == TokenKind::DataText ? std::string_view("DATA") : tok.text;
-        if (const StatementType* type = registry_.find(keyword)) {
+        const StatementType* type = registry_.find(keyword);
+        if (type && type->soft && tok.kind == TokenKind::Identifier && assignment_follows()) type = nullptr;
+        if (type) {
             Token kw = advance();
             PASIC_TRY(StmtPtr stmt, type->parse(*this, kw));
             if (stmt && stmt->loc.line == 0) stmt->loc = kw.loc;
@@ -350,6 +352,24 @@ Result<StmtPtr> Parser::parse_statement() {
     if (tok.kind == TokenKind::Identifier) return parse_assignment_or_call();
 
     return error_at(tok, std::format("expected statement, found {}", describe(tok)));
+}
+
+// After a name: `= ...` or `(...) = ...` (an array element or record
+// field assignment), for soft keywords such as NAME.
+bool Parser::assignment_follows() const {
+    std::size_t i = 1;
+    if (check(TokenKind::LParen, i)) {
+        int depth = 0;
+        for (;; ++i) {
+            TokenKind k = peek(i).kind;
+            if (k == TokenKind::Newline || k == TokenKind::Eof || k == TokenKind::Colon) return false;
+            if (k == TokenKind::LParen) ++depth;
+            if (k == TokenKind::RParen && --depth == 0) break;
+        }
+        ++i;
+    }
+    // name.field = (a dotted name lexes as one identifier)
+    return check(TokenKind::Equal, i);
 }
 
 Result<StmtPtr> Parser::parse_assignment_or_call() {

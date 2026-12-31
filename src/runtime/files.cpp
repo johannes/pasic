@@ -16,9 +16,48 @@ OpenFile::OpenFile(std::unique_ptr<Stream> stream, FileMode mode, std::int64_t r
 void OpenFile::write(std::string_view bytes) {
     if (mode_ != FileMode::Output && mode_ != FileMode::Append) raise(54);
     // Lines end with LF (the host convention), not DOS CR LF.
-    stream_->write(bytes);
-    std::size_t nl = bytes.find_last_of('\n');
-    column_ = nl == std::string_view::npos ? column_ + bytes.size() : bytes.size() - nl - 1;
+    if (width_ == 0) {
+        stream_->write(bytes);
+        std::size_t nl = bytes.find_last_of('\n');
+        column_ = nl == std::string_view::npos ? column_ + bytes.size() : bytes.size() - nl - 1;
+        return;
+    }
+    // WIDTH #n: a line that reaches the width is continued on the next.
+    std::string out;
+    for (char c : bytes) {
+        if (c == '\n') {
+            out += c;
+            column_ = 0;
+            continue;
+        }
+        if (column_ >= width_) {
+            out += '\n';
+            column_ = 0;
+        }
+        out += c;
+        ++column_;
+    }
+    stream_->write(out);
+}
+
+void OpenFile::set_width(std::int64_t width) {
+    if (width < 0 || width > 255) raise(5);
+    width_ = width == 255 ? 0 : static_cast<std::size_t>(width);  // 255: unlimited, as in QuickBASIC
+}
+
+std::int64_t OpenFile::mode_code() const {
+    switch (mode_) {
+        case FileMode::Input: return 1;
+        case FileMode::Output: return 2;
+        case FileMode::Random: return 4;
+        case FileMode::Append: return 8;
+        case FileMode::Binary: return 32;
+    }
+    return 0;
+}
+
+void OpenFile::lock(bool exclusive) {
+    if (!stream_->lock(exclusive)) raise(70);
 }
 
 void OpenFile::fill() {
@@ -179,13 +218,23 @@ std::int64_t OpenFile::loc() {
     }
 }
 
-void FileTable::open(const std::string& path, FileMode mode, std::int64_t number, std::int64_t record_length) {
+void FileTable::open(const std::string& path, FileMode mode, std::int64_t number, std::int64_t record_length,
+                     FileAccess access, FileLock lock) {
     if (number < 1 || number > 255) raise(52);
     if (files_.contains(number)) raise(55);
     if (record_length == -1) record_length = mode == FileMode::Random ? 128 : 512;
     if (record_length < 1 || record_length > 32767) raise(59);
     if (path.empty()) raise(64);
-    files_.emplace(number, std::make_unique<OpenFile>(opener_(path, mode), mode, record_length));
+    if (access != FileAccess::Default && mode != FileMode::Random && mode != FileMode::Binary) {
+        // INPUT reads and OUTPUT/APPEND write anyway; a contradicting ACCESS is an error.
+        bool reads = mode == FileMode::Input;
+        if ((reads && access == FileAccess::Write) || (!reads && access == FileAccess::Read)) raise(75);
+    }
+    auto file = std::make_unique<OpenFile>(opener_(path, mode, access), mode, record_length);
+    // LOCK READ, WRITE, READ WRITE keep other processes out (an exclusive
+    // advisory lock); SHARED and the default take none.
+    if (lock == FileLock::Read || lock == FileLock::Write || lock == FileLock::ReadWrite) file->lock(true);
+    files_.emplace(number, std::move(file));
 }
 
 void FileTable::close(std::int64_t number) {
@@ -208,6 +257,69 @@ std::int64_t FileTable::free_file() const {
         if (!files_.contains(n)) return n;
     }
     raise(67);
+}
+
+// ------------------------------------------------------------ FILES
+
+FilesSpec files_spec(std::string_view spec) {
+    if (spec.empty()) return {".", "*"};
+    std::size_t slash = spec.find_last_of("/\\");
+    if (slash == std::string_view::npos) return {".", std::string(spec)};
+    std::string directory(spec.substr(0, slash));
+    if (directory.empty()) directory = "/";
+    std::string pattern(spec.substr(slash + 1));
+    if (pattern.empty()) pattern = "*";
+    return {std::move(directory), std::move(pattern)};
+}
+
+bool wildcard_match(std::string_view pattern, std::string_view name) {
+    // Iterative matching with backtracking to the last '*'.
+    std::size_t p = 0, n = 0, star = std::string_view::npos, mark = 0;
+    auto same = [](char a, char b) {
+        return std::tolower(static_cast<unsigned char>(a)) == std::tolower(static_cast<unsigned char>(b));
+    };
+    while (n < name.size()) {
+        if (p < pattern.size() && (pattern[p] == '?' || same(pattern[p], name[n]))) {
+            ++p;
+            ++n;
+        } else if (p < pattern.size() && pattern[p] == '*') {
+            star = p++;
+            mark = n;
+        } else if (star != std::string_view::npos) {
+            p = star + 1;
+            n = ++mark;
+        } else {
+            return false;
+        }
+    }
+    while (p < pattern.size() && pattern[p] == '*') ++p;
+    return p == pattern.size();
+}
+
+std::string files_listing(std::string_view directory, std::vector<DirEntry> entries, std::string_view pattern) {
+    std::erase_if(entries, [&](const DirEntry& e) {
+        return e.name == "." || e.name == ".." || !wildcard_match(pattern, e.name);
+    });
+    if (entries.empty()) raise(53);
+    std::ranges::sort(entries, {}, &DirEntry::name);
+    std::string out(directory);
+    out += '\n';
+    constexpr std::size_t zone = 18, width = 80;
+    std::size_t column = 0;
+    for (const auto& e : entries) {
+        std::string name = e.name + (e.directory ? "/" : "");
+        std::size_t cells = std::max<std::size_t>(1, (name.size() + 1 + zone - 1) / zone) * zone;
+        if (column > 0 && column + cells > width) {
+            out += '\n';
+            column = 0;
+        }
+        out += name;
+        out.append(cells - name.size(), ' ');
+        column += cells;
+    }
+    while (!out.empty() && out.back() == ' ') out.pop_back();
+    out += '\n';
+    return out;
 }
 
 }  // namespace pasic::runtime

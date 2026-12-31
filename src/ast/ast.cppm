@@ -458,6 +458,8 @@ struct OpenStmt : Statement {
     ExprPtr path;
     ExprPtr number;
     ExprPtr record_length;  // may be null
+    enum class Access { Default, Read, Write, ReadWrite } access = Access::Default;
+    enum class Lock { Default, Shared, Read, Write, ReadWrite } lock = Lock::Default;
     void print(Printer& p) const override;
 };
 

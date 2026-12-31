@@ -56,6 +56,13 @@ std::string mkd(double v);
 double cvd(std::string_view s);  // error 5 if shorter than 8 bytes
 std::string mks(double v);
 double cvs(std::string_view s);
+// Microsoft Binary Format (BASIC before QuickBASIC 4): MKSMBF$, CVSMBF,
+// MKDMBF$, CVDMBF. Error 6 if the value does not fit, error 5 if the
+// string is too short.
+std::string mksmbf(double v);
+double cvsmbf(std::string_view s);
+std::string mkdmbf(double v);
+double cvdmbf(std::string_view s);
 std::string mki(std::int64_t v);
 std::int64_t cvi(std::string_view s);
 std::string mkl(std::int64_t v);

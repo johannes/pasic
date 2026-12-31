@@ -23,6 +23,11 @@ struct StatementType {
     std::string keyword;                  // upper case, e.g. "PRINT"
     StatementParseFn parse;
     std::vector<std::string> reserved;    // further words this statement reserves (e.g. "THEN")
+    // A soft keyword is not reserved, and starts the statement only when no
+    // '=' follows it: `name = 1` stays an assignment, `NAME a$ AS b$` a
+    // statement. For statements added after programs could use the word as
+    // a variable or record field (NAME, FILES, ...).
+    bool soft = false;
 };
 
 class StatementRegistry {

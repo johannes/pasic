@@ -1,0 +1,38 @@
+FILEATTR: 2 -1 
+abcde|fghij 1 
+pasic-dos.tmp
+sub/              two.dat
+pasic-dos.tmp
+two.dat
+error 53 
+error 53 
+error 58 
+error 75 
+error 76 
+error 75 
+BINARY, RANDOM: 32  4  8 
+error 70 
+error 70 
+locked by #2
+error 70 
+#3 got the lock
+error 53 
+error 75 
+XYcde
+ 1 00000081 0000000000000081 1  1 
+-2.5 0000A082 000000000000A082-2.5 -2.5 
+ 10 00002084 0000000000002084 10  10 
+ .1 CDCC4C7D D0CCCCCCCCCC4C7D .1000000014901161  .1 
+ 9.999999680285692D+37  1D+38 
+error 6 
+hello
+ 0 -1 -1 
+error 5 
+[80][80] 1 
+[81]
+ 7  3  5  4  3  0  2 
+open after CLEAR: 1 
+ 0  3  0  0  0  0  2 
+ 2 
+error 9 
+exit: 0

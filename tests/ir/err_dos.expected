@@ -1,0 +1,7 @@
+err_dos.bas:3:5: error: CLEAR is only allowed in the module-level code
+err_dos.bas:5:6: error: type mismatch
+err_dos.bas:6:1: error: MKDIR expects a directory name
+err_dos.bas:7:1: error: too many arguments for FILES
+err_dos.bas:8:1: error: too many arguments for RESET
+err_dos.bas:9:1: error: too many arguments for TRON
+exit: 1

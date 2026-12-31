@@ -12,6 +12,8 @@
 | Leaving | `EXIT FOR`, `EXIT DO`, `EXIT SUB`, `EXIT FUNCTION` |
 | Jumps | `GOTO`, `GOSUB` / `RETURN`, `ON n GOTO l1, l2, …`, `ON n GOSUB …` |
 | Ending | `END`, `STOP`, `SYSTEM` |
+| Waiting | `SLEEP seconds` |
+| Tracing | `TRON`, `TROFF` |
 | Random numbers | `RANDOMIZE [seed]` |
 
 `GOTO` and `GOSUB` targets can be labels or line numbers.
@@ -21,6 +23,16 @@
 ### END, STOP, and SYSTEM
 
 All three end the program. `STOP` does not enter a debugger, and `SYSTEM` is the same as `END`. When a `.bas` file was included from PHP, `END` ends that file's module-level code, like a `return` from an included PHP file: the PHP script that included it continues.
+
+### SLEEP
+
+`SLEEP n` waits n seconds; fractions are allowed (`SLEEP 0.25`). In a [console program](console.md) a key ends the wait early, and the key stays to be read with `INKEY$`. `SLEEP` without a time, or `SLEEP 0`, waits for a key and is only available with the console; elsewhere `SLEEP 0` returns at once.
+
+On a web server, `SLEEP` holds the PHP worker for that time, as PHP's `sleep()` does. Output printed so far is sent before the wait.
+
+### TRON and TROFF
+
+After `TRON`, every statement prints its source line number in brackets before it runs, `[12]`, on the screen, as QuickBASIC prints line numbers; `TROFF` stops it. A line with several statements prints its number once per statement. Programs that never use `TRON` are not slowed down by it.
 
 ### RANDOMIZE and RND
 

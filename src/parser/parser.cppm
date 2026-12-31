@@ -40,6 +40,7 @@ public:
     const Token& peek(std::size_t ahead = 0) const;
     const Token& advance();
     bool check(TokenKind kind, std::size_t ahead = 0) const { return peek(ahead).kind == kind; }
+    bool assignment_follows() const;
     bool accept(TokenKind kind);
     Result<Token> expect(TokenKind kind, std::string_view what);
 

@@ -80,6 +80,10 @@
     X(Cvi, "cvi")                     /* (s) -> i */                                       \
     X(Mkl, "mkl")                     /* (i) -> s 4-byte */                                \
     X(Cvl, "cvl")                     /* (s) -> i */                                       \
+    X(Mksmbf, "mksmbf")               /* (d) -> s 4-byte Microsoft Binary Format */        \
+    X(Cvsmbf, "cvsmbf")               /* (s) -> d */                                       \
+    X(Mkdmbf, "mkdmbf")               /* (d) -> s 8-byte Microsoft Binary Format */        \
+    X(Cvdmbf, "cvdmbf")               /* (s) -> d */                                       \
     X(Date, "date")                   /* () -> s mm-dd-yyyy */                             \
     X(Time, "time")                   /* () -> s hh:mm:ss */                               \
     /* arrays and records */                                                               \
@@ -108,7 +112,8 @@
     X(ReadString, "read_string")      /* () -> s */                                        \
     X(Restore, "restore")             /* (index) */                                        \
     /* files */                                                                            \
-    X(Open, "open")                   /* (path, mode, number, record_length) */            \
+    X(Open, "open")                   /* (path, mode, number, record_length, access, lock) \
+                                         access, lock: runtime FileAccess, FileLock */       \
     X(Close, "close")                 /* (number) 0: all */                                \
     X(Field, "field")                 /* (number, offset, width, &var) */                  \
     X(Get, "get")                     /* (number, record or -1) */                         \
@@ -119,6 +124,14 @@
     X(Lof, "lof")                     /* (number) -> i */                                  \
     X(FreeFile, "freefile")           /* () -> i */                                        \
     X(Kill, "kill")                   /* (path) */                                         \
+    X(Name, "name")                   /* (old, new) NAME old AS new */                     \
+    X(MkDir, "mkdir")                 /* (path) */                                         \
+    X(RmDir, "rmdir")                 /* (path) */                                         \
+    X(ChDir, "chdir")                 /* (path) */                                         \
+    X(Files, "files")                 /* (spec) prints the listing on the screen (chan 0) */ \
+    X(Lock, "lock")                   /* (number, lock) 1 LOCK, 0 UNLOCK, whole file */    \
+    X(FileWidth, "file_width")        /* (number, width) WIDTH #n */                       \
+    X(FileAttr, "fileattr")           /* (number, attribute) -> i */                       \
     X(GetBytes, "get_bytes")          /* (number, record/position or -1, count) -> s */    \
     X(PutBytes, "put_bytes")          /* (number, record/position or -1, s) */             \
     X(Seek, "seek")                   /* (number, record/position)  SEEK statement */      \
@@ -137,6 +150,12 @@
                                          5 ENVIRON */                                       \
     X(EnvironIndex, "environ_index")  /* (n) -> "NAME=value" of the nth variable, or "" */ \
     X(Command, "command")             /* () -> COMMAND$ */                                 \
+    X(Environ, "environ")             /* (assignment) ENVIRON "NAME=value" */              \
+    X(Sleep, "sleep")                 /* (seconds) SLEEP n, n > 0 */                       \
+    X(Fre, "fre")                     /* (n) -> i  bytes PHP may still allocate */         \
+    X(Trace, "trace")                 /* (on) TRON 1, TROFF 0 */                           \
+    X(TraceLine, "trace_line")        /* (line) "[line]" on the screen while TRON is on;   \
+                                         emitted only in programs that use TRON */           \
     X(LoadPhp, "load_php")            /* (path) LOAD "x.php": require once */              \
     X(ArrayObject, "array_object")    /* (&array, kind, length) -> PasicArray (opaque) */  \
     X(ArrayToPhp, "array_to_php")     /* (array) -> PHP array [subscript => value], nested \

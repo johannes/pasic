@@ -42,6 +42,7 @@ const std::set<std::string, std::less<>>& intrinsic_names() {
         "CINT",   "CLNG",  "CDBL",  "CSNG",   "ERR",     "ERL",    "ERR$",   "EOF",     "LOF",     "FREEFILE",
         "LBOUND", "UBOUND", "INKEY$", "CSRLIN", "POS", "PLAY", "INPUT$", "SEEK", "LOC",    "PEEK",   "VARPTR", "VARSEG",
         "COMMAND$", "NEW", "NEW@", "METHOD", "POINT", "PMAP", "IMAGE@",
+        "MKSMBF$", "CVSMBF", "MKDMBF$", "CVDMBF", "FILEATTR", "FRE",
         };
         for (const char* suffix : {"$", "%", "&", "!", "#", "@"}) out.insert(std::string("METHOD") + suffix);
         for (const auto& [name, source] : superglobal_sources()) {
@@ -225,6 +226,10 @@ std::optional<Result<Value>> Lowerer::intrinsic(const NameExpr& n) {
     if (key == "MKL$") { PASIC_CHECK(one("one number")); return call1(RuntimeFn::Mkl, Type::String, integer(0)); }
     if (key == "CVD") { PASIC_CHECK(one("one string")); return call1(RuntimeFn::Cvd, Type::Double, str(0)); }
     if (key == "CVS") { PASIC_CHECK(one("one string")); return call1(RuntimeFn::Cvs, Type::Double, str(0)); }
+    if (key == "MKSMBF$") { PASIC_CHECK(one("one number")); return call1(RuntimeFn::Mksmbf, Type::String, dbl(0)); }
+    if (key == "CVSMBF") { PASIC_CHECK(one("one string")); return call1(RuntimeFn::Cvsmbf, Type::Double, str(0)); }
+    if (key == "MKDMBF$") { PASIC_CHECK(one("one number")); return call1(RuntimeFn::Mkdmbf, Type::String, dbl(0)); }
+    if (key == "CVDMBF") { PASIC_CHECK(one("one string")); return call1(RuntimeFn::Cvdmbf, Type::Double, str(0)); }
     if (key == "CVI") { PASIC_CHECK(one("one string")); return call1(RuntimeFn::Cvi, Type::Integer, str(0)); }
     if (key == "CVL") { PASIC_CHECK(one("one string")); return call1(RuntimeFn::Cvl, Type::Integer, str(0)); }
     if (key == "DATE$") { PASIC_CHECK(none()); return emit_call(RuntimeFn::Date, Type::String, {}, loc); }
@@ -270,6 +275,24 @@ std::optional<Result<Value>> Lowerer::intrinsic(const NameExpr& n) {
     if (key == "EOF") { PASIC_CHECK(one("a file number")); return call1(RuntimeFn::Eof, Type::Integer, integer(0)); }
     if (key == "LOF") { PASIC_CHECK(one("a file number")); return call1(RuntimeFn::Lof, Type::Integer, integer(0)); }
     if (key == "FREEFILE") { PASIC_CHECK(none()); return emit_call(RuntimeFn::FreeFile, Type::Integer, {}, loc); }
+    if (key == "FILEATTR") {
+        if (argc != 2) return arity(n, "a file number and an attribute (1 or 2)");
+        PASIC_TRY(Value number, integer(0));
+        PASIC_TRY(Value attribute, integer(1));
+        return emit_call(RuntimeFn::FileAttr, Type::Integer, {std::move(number), std::move(attribute)}, loc);
+    }
+    if (key == "FRE") {
+        // FRE(x$) / FRE(n): free memory. The argument only selects which
+        // DOS memory pool to report; every form reports PHP's.
+        PASIC_CHECK(one("a string or a number"));
+        PASIC_TRY(Value v, arg(0));
+        if (v.type == Type::Opaque) return make_error(n.args[0]->loc, "type mismatch");
+        Value which = Value::of_int(0);
+        if (v.type != Type::String) {
+            PASIC_TRY(which, to_integer(std::move(v), n.args[0]->loc));
+        }
+        return emit_call(RuntimeFn::Fre, Type::Integer, {std::move(which)}, loc);
+    }
     if (key == "LBOUND" || key == "UBOUND") {
         if (argc != 1 && argc != 2) return arity(n, "an array and an optional dimension");
         auto* a = dynamic_cast<const NameExpr*>(n.args[0].get());

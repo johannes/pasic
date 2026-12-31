@@ -2,6 +2,5 @@ err_excluded.bas:1:1: error: SHELL is not supported in PASIC (DOS process model;
 err_excluded.bas:2:1: error: DEF FN is not supported in PASIC (legacy; use FUNCTION)
 err_excluded.bas:3:10: error: ON ERROR GOSUB does not exist in QuickBASIC; use ON ERROR GOTO with RESUME
 err_excluded.bas:4:4: error: ON TIMER event trapping is not supported in PASIC
-err_excluded.bas:5:1: error: SLEEP is not supported in PASIC (would block a web worker; call \USLEEP explicitly)
-err_excluded.bas:6:1: error: BLOAD is not supported in PASIC (memory and hardware access)
+err_excluded.bas:5:1: error: BLOAD is not supported in PASIC (memory and hardware access)
 exit: 1

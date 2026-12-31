@@ -211,6 +211,9 @@ public:
     Result<Value> encode_bytes(const LValue& lv, SourceLocation loc);
     Result<void> decode_bytes(const LValue& lv, Value data, std::int64_t offset, SourceLocation loc);
     Result<void> erase(const ast::Expression& e);
+    // CLEAR: module level only. Calls a block at the end of the function
+    // that resets every variable of the module code (emit_clear_block).
+    Result<void> clear(SourceLocation loc);
     Result<LValue> whole_array(const ast::Expression& e);
 
 private:
@@ -329,6 +332,9 @@ private:
     std::string data_;
     std::int64_t data_count_ = 0;
     bool uses_on_error_ = false;
+    bool uses_tron_ = false;  // TRON anywhere: every statement reports its line
+    std::optional<std::uint32_t> clear_label_;  // this function's CLEAR block
+    void emit_clear_block();
     std::vector<Diagnostic> diagnostics_;
     std::set<std::pair<std::uint64_t, std::string>> reported_;
 

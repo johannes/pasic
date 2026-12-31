@@ -7,6 +7,8 @@
 module;
 #include <stdio.h>
 #include <stdlib.h>
+#include <fcntl.h>
+#include <sys/file.h>
 #include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
@@ -201,6 +203,9 @@ public:
         if (fseeko(f_, static_cast<off_t>(pos), SEEK_SET) != 0) rt::raise(57);
     }
     std::int64_t tell() override { return ftello(f_); }
+    bool lock(bool exclusive) override { return flock(fileno(f_), (exclusive ? LOCK_EX : LOCK_SH) | LOCK_NB) == 0; }
+    void unlock() override { flock(fileno(f_), LOCK_UN); }
+    std::int64_t handle() override { return fileno(f_); }
     std::int64_t size() override {
         std::fflush(f_);
         struct stat st;
@@ -212,19 +217,26 @@ private:
     FILE* f_;
 };
 
-std::unique_ptr<rt::Stream> open_file(const std::string& path, rt::FileMode mode) {
+std::unique_ptr<rt::Stream> open_file(const std::string& path, rt::FileMode mode, rt::FileAccess access) {
     FILE* f = nullptr;
     switch (mode) {
         case rt::FileMode::Input: f = std::fopen(path.c_str(), "rb"); break;
         case rt::FileMode::Output: f = std::fopen(path.c_str(), "wb"); break;
         case rt::FileMode::Append: f = std::fopen(path.c_str(), "ab"); break;
         case rt::FileMode::Random:
-        case rt::FileMode::Binary:  // "c+b": read/write, created if missing
-            f = std::fopen(path.c_str(), "r+b");
-            if (!f) f = std::fopen(path.c_str(), "w+b");
+        case rt::FileMode::Binary:
+            if (access == rt::FileAccess::Read) {
+                f = std::fopen(path.c_str(), "rb");
+            } else if (access == rt::FileAccess::Write) {  // PHP's "cb": created if missing, not truncated
+                int fd = ::open(path.c_str(), O_WRONLY | O_CREAT, 0666);
+                if (fd >= 0 && !(f = fdopen(fd, "wb"))) ::close(fd);
+            } else {  // "c+b": read/write, created if missing
+                f = std::fopen(path.c_str(), "r+b");
+                if (!f) f = std::fopen(path.c_str(), "w+b");
+            }
             break;
     }
-    if (!f) rt::raise(mode == rt::FileMode::Input ? 53 : 75, path);
+    if (!f) rt::raise(mode == rt::FileMode::Input || access == rt::FileAccess::Read ? 53 : 75, path);
     return std::make_unique<FileStream>(f);
 }
 
@@ -899,6 +911,10 @@ private:
             case RuntimeFn::Cvd: return dbl(rt::cvd(S(0)));
             case RuntimeFn::Mks: return str(rt::mks(D(0)));
             case RuntimeFn::Cvs: return dbl(rt::cvs(S(0)));
+            case RuntimeFn::Mksmbf: return str(rt::mksmbf(D(0)));
+            case RuntimeFn::Cvsmbf: return dbl(rt::cvsmbf(S(0)));
+            case RuntimeFn::Mkdmbf: return str(rt::mkdmbf(D(0)));
+            case RuntimeFn::Cvdmbf: return dbl(rt::cvdmbf(S(0)));
             case RuntimeFn::Mki: return str(rt::mki(I(0)));
             case RuntimeFn::Cvi: return num(rt::cvi(S(0)));
             case RuntimeFn::Mkl: return str(rt::mkl(I(0)));
@@ -981,7 +997,10 @@ private:
             case RuntimeFn::Restore: data_.restore(I(0)); return {};
 
             // ---- files
-            case RuntimeFn::Open: files_.open(S(0), static_cast<rt::FileMode>(I(1)), I(2), I(3)); return {};
+            case RuntimeFn::Open:
+                files_.open(S(0), static_cast<rt::FileMode>(I(1)), I(2), I(3), static_cast<rt::FileAccess>(I(4)),
+                            static_cast<rt::FileLock>(I(5)));
+                return {};
             case RuntimeFn::Close:
                 for (auto it = fields_.begin(); it != fields_.end();) {
                     it = I(0) == 0 || it->first == I(0) ? fields_.erase(it) : std::next(it);
@@ -1037,6 +1056,52 @@ private:
             case RuntimeFn::Kill:
                 if (std::remove(S(0).c_str()) != 0) rt::raise(53, S(0));
                 return {};
+            case RuntimeFn::Name: {
+                namespace fs = std::filesystem;
+                std::error_code ec;
+                if (!fs::exists(fs::symlink_status(S(0), ec))) rt::raise(53, S(0));
+                if (fs::exists(fs::symlink_status(S(1), ec))) rt::raise(58, S(1));
+                fs::rename(S(0), S(1), ec);
+                if (ec) rt::raise(75, S(0));
+                return {};
+            }
+            case RuntimeFn::MkDir: {
+                std::error_code ec;
+                if (!std::filesystem::create_directory(S(0), ec)) rt::raise(75, S(0));
+                return {};
+            }
+            case RuntimeFn::RmDir:
+                if (::rmdir(S(0).c_str()) != 0) rt::raise(75, S(0));
+                return {};
+            case RuntimeFn::ChDir:
+                if (::chdir(S(0).c_str()) != 0) rt::raise(76, S(0));
+                return {};
+            case RuntimeFn::Files: {
+                namespace fs = std::filesystem;
+                rt::FilesSpec spec = rt::files_spec(S(0));
+                std::error_code ec;
+                fs::directory_iterator it(spec.directory, ec);
+                if (ec) rt::raise(76, spec.directory);
+                std::vector<rt::DirEntry> entries;
+                for (const auto& e : it) entries.push_back({e.path().filename().string(), e.is_directory(ec)});
+                std::string directory = spec.directory == "." ? fs::current_path(ec).string() : spec.directory;
+                screen_.write(rt::files_listing(directory, std::move(entries), spec.pattern));
+                return {};
+            }
+            case RuntimeFn::Lock:
+                if (I(1)) {
+                    files_.get(I(0)).lock(true);
+                } else {
+                    files_.get(I(0)).unlock();
+                }
+                return {};
+            case RuntimeFn::FileWidth: files_.get(I(0)).set_width(I(1)); return {};
+            case RuntimeFn::FileAttr: {
+                rt::OpenFile& file = files_.get(I(0));
+                if (I(1) == 1) return num(file.mode_code());
+                if (I(1) == 2) return num(file.handle());
+                rt::raise(5);
+            }
 
             // ---- errors and program control
             case RuntimeFn::OnErrorGoto:
@@ -1062,6 +1127,26 @@ private:
                 }
                 return str("");
             }
+            case RuntimeFn::Environ: {
+                std::string a = S(0);
+                std::size_t eq = a.find('=');
+                if (eq == std::string::npos || eq == 0) rt::raise(5, a);
+                std::string name = a.substr(0, eq);
+                if (eq + 1 == a.size() ? ::unsetenv(name.c_str()) : ::setenv(name.c_str(), a.c_str() + eq + 1, 1)) rt::raise(5, a);
+                return {};
+            }
+            case RuntimeFn::Sleep: {
+                double seconds = D(0);
+                if (seconds <= 0) return {};  // waiting for a key needs the console
+                std::fflush(stdout);
+                std::this_thread::sleep_for(std::chrono::duration<double>(std::min(seconds, 1e6)));
+                return {};
+            }
+            case RuntimeFn::Fre: return num(2147483647);
+            case RuntimeFn::Trace: trace_ = I(0) != 0; return {};
+            case RuntimeFn::TraceLine:
+                if (trace_) screen_.write("[" + std::to_string(I(0)) + "]");
+                return {};
             case RuntimeFn::Command: {
                 std::string out;
                 for (std::size_t i = 0; i < options_.args.size(); ++i) out += (i ? " " : "") + options_.args[i];
@@ -1169,6 +1254,7 @@ private:
     std::int64_t err_ = 0;
     std::int64_t erl_ = 0;
     std::string err_description_;
+    bool trace_ = false;  // TRON
 };
 
 }  // namespace
