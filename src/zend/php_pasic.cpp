@@ -31,7 +31,7 @@ import pasic.runtime;
 extern "C" {
 }
 
-#define PHP_PASIC_VERSION "0.1.0"
+#define PHP_PASIC_VERSION "0.2.0"
 
 namespace rt = pasic::runtime;
 

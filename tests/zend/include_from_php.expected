@@ -3,7 +3,7 @@ PHP before
 PHP after, include returned 1
  1  2  3 from PASIC
 bool(true)
-string(5) "0.1.0"
+string(5) "0.2.0"
 ParseError: type mismatch (and 1 more)
   line 3:6: label not defined: Missing
   at compile_error.bas:2
