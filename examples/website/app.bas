@@ -22,6 +22,12 @@
 '         GET  /logo.png          the logo, drawn with BASIC's graphics
 '                                 statements on each request (needs PHP's
 '                                 gd extension)
+'         GET  /phpinfo           PHP's phpinfo() inside the site's page
+'         GET  /extension         the pasic extension as PHP's Reflection
+'                                 API describes it
+'
+' The last two show the server's configuration to anyone who asks: fine
+' for a development server, not for a public one.
 '
 ' Each address's URL comes from the name: lower case, ASCII (with PHP's intl
 ' extension), and a number added when two people have the same name.
@@ -37,6 +43,7 @@ CONST BOUND = \PDO::FETCH_BOUND
 CONST VALIDEMAIL = \FILTER_VALIDATE_EMAIL
 CONST PHPVERSION$ = \PHP_VERSION
 CONST URLPATH = \PHP_URL_PATH
+CONST NOQUOTES = \ENT_NOQUOTES
 CONST FIELDS = 7
 CONST SEEOTHER = 303
 CONST NOTFOUND = 404
@@ -73,6 +80,10 @@ DECLARE SUB NotFound (message$)
 DECLARE SUB PageStart (title$)
 DECLARE SUB PageEnd ()
 DECLARE SUB Logo ()
+DECLARE SUB PhpInfo ()
+DECLARE SUB ExtensionInfo ()
+DECLARE SUB Fact (label$, value$)
+DECLARE FUNCTION Highlight$ (dump$)
 
 ' The columns of the table, their labels on the pages, and their lengths
 ' in the Person record
@@ -93,9 +104,15 @@ IF path$ = "/style.css" THEN
     END
 END IF
 
-' The logo in the page header
+' The logo in the page header, and the pages about PHP and PASIC
 IF path$ = "/logo.png" THEN
     Logo
+    END
+ELSEIF path$ = "/phpinfo" THEN
+    PhpInfo
+    END
+ELSEIF path$ = "/extension" THEN
+    ExtensionInfo
     END
 END IF
 
@@ -363,9 +380,78 @@ SUB Logo
 END SUB
 
 SUB PageEnd ()
-    PRINT "<footer>Written in PASIC, served by PHP "; PHPVERSION$; "</footer>"
+    PRINT "<footer>Written in PASIC, served by PHP "; PHPVERSION$
+    PRINT " · <a href='/phpinfo'>PHP configuration</a> · <a href='/extension'>The pasic extension</a></footer>"
     PRINT "</body></html>"
 END SUB
+
+' phpinfo() inside the site's page. PHP prints a whole HTML document of its
+' own, so the output is caught with output buffering and only its body is
+' kept; style.css styles it. In the command line phpinfo() prints text.
+SUB PhpInfo
+    q$ = CHR$(34)
+    \OB_START
+    \PHPINFO
+    info$ = \OB_GET_CLEAN$()
+    first = INSTR(info$, "<body>")
+    last = INSTR(info$, "</body>")
+    PageStart "PHP configuration"
+    PRINT "<p>PHP's <code>phpinfo()</code> for this server. Jump to <a href='#module_pasic'>pasic</a>.</p>"
+    IF first = 0 OR last = 0 THEN
+        PRINT "<pre>"; H$(info$); "</pre>"
+    ELSE
+        body$ = MID$(info$, first + 6, last - first - 6)
+        ' The pasic section stands out
+        anchor$ = "<h2><a name=" + q$ + "module_pasic" + q$
+        body$ = \STR_REPLACE$(anchor$, "<h2 class=ours><a name=" + q$ + "module_pasic" + q$, body$)
+        PRINT "<div class=phpinfo>"; body$; "</div>"
+    END IF
+    PageEnd
+END SUB
+
+' The pasic extension through PHP's Reflection API: a summary, then what
+' ReflectionExtension's __toString() writes, highlighted.
+SUB ExtensionInfo
+    ext@ = NEW@("ReflectionExtension", "pasic")
+    PageStart "The pasic extension"
+    PRINT "<table class=facts>"
+    Fact "Name", METHOD$(ext@, "getName")
+    Fact "Version", METHOD$(ext@, "getVersion")
+    Fact "Functions", N$(\COUNT%(METHOD@(ext@, "getFunctions")))
+    Fact "Classes", \IMPLODE$(", ", METHOD@(ext@, "getClassNames"))
+    deps$ = ""
+    FOREACH dep$, kind$ IN METHOD@(ext@, "getDependencies")
+        IF deps$ <> "" THEN deps$ = deps$ + ", "
+        deps$ = deps$ + dep$ + " (" + LCASE$(kind$) + ")"
+    NEXT
+    Fact "Dependencies", deps$
+    FOREACH setting$, value@ IN METHOD@(ext@, "getINIEntries")
+        Fact setting$, \VAR_EXPORT$(value@, -1)
+    NEXT
+    PRINT "</table>"
+    PRINT "<h2>ReflectionExtension::__toString()</h2>"
+    PRINT "<pre class=dump>"; Highlight$(METHOD$(ext@, "__toString")); "</pre>"
+    PageEnd
+END SUB
+
+' One row of the summary table
+SUB Fact (label$, value$)
+    PRINT "<tr><th>"; H$(label$); "</th><td><code>"; H$(value$); "</code></td></tr>"
+END SUB
+
+' Reflection's text, escaped for HTML, with spans around its parts. The
+' class attributes have no quotes, so the patterns for 'strings' cannot
+' match inside the markup they add.
+FUNCTION Highlight$ (dump$)
+    s$ = \HTMLSPECIALCHARS$(dump$, NOQUOTES)
+    s$ = \PREG_REPLACE$("/'[^'\n]*'/", "<span class=str>$0</span>", s$)
+    s$ = \PREG_REPLACE$("/^(\s*)(- [A-Za-z ]+)((?: \[\d+\])?) \{/m", "$1<span class=sec>$2$3</span> {", s$)
+    s$ = \PREG_REPLACE$("/^(\s*)(Extension|Dependency|Entry|Function|Method|Class|Parameter|Property|Constant)\b/m", "$1<span class=kw>$2</span>", s$)
+    s$ = \PREG_REPLACE$("/&lt;[\w: -]+&gt;/", "<span class=tag>$0</span>", s$)
+    s$ = \PREG_REPLACE$("/(function|method) ([\w\\]+)/", "$1 <span class=fn>$2</span>", s$)
+    s$ = \PREG_REPLACE$("/(?<![\w>])\$\w+/", "<span class=var>$0</span>", s$)
+    Highlight$ = s$
+END FUNCTION
 
 ' Text for HTML: <, >, &, and quotes escaped
 FUNCTION H$ (text$)

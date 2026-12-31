@@ -4,7 +4,7 @@
 
 | File | Purpose |
 |---|---|
-| `app.bas` | The whole application, about 380 lines of BASIC |
+| `app.bas` | The whole application, about 460 lines of BASIC |
 | `style.css` | The stylesheet, which `app.bas` serves itself |
 | `serve` | Starts the site in the dev container |
 | `addresses.db` | The database, created by the first request (not in the repository) |
@@ -39,6 +39,8 @@ The first request creates `examples/website/addresses.db` with five sample peopl
 | `POST /address` | Saves a new address and redirects to its page |
 | `GET /style.css` | The stylesheet |
 | `GET /logo.png` | The logo, drawn on each request |
+| `GET /phpinfo` | PHP's `phpinfo()`, inside the site's page |
+| `GET /extension` | The pasic extension, as PHP's Reflection API describes it |
 
 Any other path is a 404 page, and `GET /address` is a 405 (`Allow: POST`).
 
@@ -258,6 +260,35 @@ big@ = \IMAGESCALE@(img@, W * 2, HEIGHT * 2, NEAREST)
 ```
 
 The corners are set to `&H7F000000`, GD's fully transparent colour, and `\IMAGESAVEALPHA` keeps the transparency in the PNG. The text is in PASIC's own font with the DOS characters ([Graphics](../qbasic/graphics.md#iprint)). Graphics need PHP's gd extension; without it, the program does not compile.
+
+### PHP about itself: phpinfo() and Reflection
+
+The footer links to two pages that show the server's PHP and the pasic extension. They show the configuration to anyone, which is fine for a development server but not for a public one.
+
+`/phpinfo` calls PHP's `phpinfo()`. It prints a complete HTML document with its own styles, so `PhpInfo` catches the output with PHP's output buffering and prints only what is between `<body>` and `</body>`, inside the site's own page. `style.css` gives the tables the site's look, and a `STR_REPLACE` marks the pasic section's heading so that it stands out:
+
+```basic
+\OB_START
+\PHPINFO
+info$ = \OB_GET_CLEAN$()
+first = INSTR(info$, "<body>")
+last = INSTR(info$, "</body>")
+body$ = MID$(info$, first + 6, last - first - 6)
+```
+
+`/extension` asks PHP's Reflection API about the extension that runs the program. A `ReflectionExtension` object gives the name, version, functions, classes, dependencies, and ini settings, which `FOREACH` walks:
+
+```basic
+ext@ = NEW@("ReflectionExtension", "pasic")
+Fact "Version", METHOD$(ext@, "getVersion")
+FOREACH dep$, kind$ IN METHOD@(ext@, "getDependencies")
+    ...
+NEXT
+```
+
+Below the summary is the text that `ReflectionExtension::__toString()` writes, in a `<pre>` block. `Highlight$` escapes it for HTML and then wraps its parts in `<span>`s with `\PREG_REPLACE$`: section headings, keywords, `<internal:pasic>` tags, function names, parameters, and strings each get a colour from `style.css`. The `class` attributes it adds have no quotes, so the pattern for `'strings'` cannot match inside them.
+
+The dump lists every function in `PASIC\Runtime`: these are the runtime helpers that the compiled program calls ([How it works](../how-it-works.md)).
 
 ## Ideas for extending it
 

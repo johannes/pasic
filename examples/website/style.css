@@ -9,3 +9,27 @@ input { padding: .3rem; font: inherit; }
 .button, button { display: inline-block; padding: .4rem .9rem; background: #2457a6; color: #fff; border: 0; border-radius: 4px; text-decoration: none; font: inherit; cursor: pointer; }
 .error { color: #b00020; }
 footer { margin-top: 3rem; color: #888; font-size: .85rem; }
+
+/* /extension: the summary and the highlighted Reflection dump */
+.facts th { width: 12rem; color: #666; font-weight: normal; }
+.facts code { overflow-wrap: anywhere; }
+pre.dump { background: #10203a; color: #d7deea; padding: 1rem; border-radius: 4px; overflow-x: auto; font-size: .8rem; line-height: 1.4; }
+.dump .sec { color: #ffd84a; font-weight: bold; }
+.dump .kw { color: #7fb4ff; }
+.dump .tag { color: #9aa7bd; }
+.dump .fn { color: #ffffff; font-weight: bold; }
+.dump .var { color: #8fdc9a; }
+.dump .str { color: #f0a46c; }
+
+/* /phpinfo: phpinfo()'s tables in the site's look */
+.phpinfo table { width: 100%; margin: 1rem 0; font-size: .8rem; table-layout: fixed; }
+.phpinfo th, .phpinfo td { vertical-align: top; overflow-wrap: anywhere; }
+.phpinfo .h th, .phpinfo .h td { background: #2457a6; color: #fff; }
+.phpinfo .e { width: 35%; background: #eef2fa; font-weight: 600; }
+.phpinfo .v i { color: #999; }
+.phpinfo h1 { font-size: 1.3rem; }
+.phpinfo h2 { margin-top: 2rem; font-size: 1.15rem; }
+.phpinfo h2.ours { background: #ffd84a; padding: .3rem .6rem; border-radius: 4px; }
+.phpinfo h2 a { color: inherit; text-decoration: none; }
+.phpinfo img { float: right; border: 0; }
+.phpinfo hr { display: none; }
