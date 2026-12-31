@@ -15,7 +15,7 @@ PASIC programs run in any environment PHP runs in — CLI and web SAPIs alike. T
 The project has two interoperability directions:
 
 - PASIC programs can call PHP functions.
-- Starting with V2, PHP programs can call exported PASIC functions as regular PHP function calls.
+- PHP programs can call PASIC `SUB`s and `FUNCTION`s as regular PHP functions (V2, section 18.2).
 
 The design prioritizes native Zend VM execution, a PHP-independent language front end, and a clearly isolated PHP integration layer.
 
@@ -118,12 +118,14 @@ A backend consumes the IR and the program's symbol information and produces an e
 
 Each backend declares its capabilities (for example: PHP host available, opaque `@` values, PHP function calls, superglobals). The front end checks programs against them.
 
-Planned backends:
+Backends:
 
 | Backend | Status | Purpose |
 |---|---|---|
-| Zend opcodes | Primary, V1 | Production execution inside PHP |
-| IR interpreter | Secondary | Reference semantics and testing of the front end and runtime library without PHP; runs in the standalone CLI tool |
+| Zend opcodes | Primary; implemented | Production execution inside PHP |
+| IR interpreter | Secondary; implemented (`pasic --run`) | Reference semantics and testing of the front end and runtime library without PHP; runs in the standalone CLI tool |
+
+Further backends are possible (section 23, "Later"); none is planned yet.
 
 The IR interpreter is a test and reference tool, not a production execution path. It has no PHP host, so PHP interop features (`\` calls, `@` values, superglobal helpers, `LOAD "*.php"`) are unavailable there.
 
@@ -1134,8 +1136,10 @@ The front end, IR, and runtime library build as the static library `pasic_fronte
 - `./pasic-run [php options] program.bas` runs one program in the container with the current directory mounted, a terminal when there is one, and the host's PipeWire/PulseAudio socket for sound.
 - Third-party code is vendored unmodified under `third_party/` and recorded in `sbom.cdx.json` (CycloneDX) and `DEPENDENCIES.md`; the `deps/sbom` test checks the vendored files against the SBOM's hashes.
 - `make image` builds the container; `make build` (or `make test`) builds and runs all tests in it, as the calling user.
-- A standalone CLI tool (`src/main.cpp`): `pasic --tokens file.bas` dumps tokens, `pasic --ast file.bas` dumps the AST, and once the IR interpreter exists it will run programs against the test host. This tests the front end and runtime library without PHP.
+- A standalone CLI tool (`src/main.cpp`): `pasic --tokens file.bas` dumps tokens, `pasic --ast file.bas` the AST, `pasic --ir file.bas` the IR, and `pasic --run file.bas` runs the program on the IR interpreter against the test host. This tests the front end and runtime library without PHP.
 - Golden tests: each `tests/<suite>/<name>.bas` has a `<name>.expected` file holding the tool's output and exit code. After an intended change, run `make update-golden` and review the diff before committing.
+- CI (GitHub Actions): `build` builds and tests every push to `master` and every pull request in the dev container; `docs` publishes the user documentation (`docs/`, MkDocs) to GitHub Pages.
+- Releases: pushing a version tag (`0.2.0`, no `v`) runs `release`, which creates the GitHub release and attaches Linux binaries (x86_64, arm64) in the form PIE downloads (`composer.json`, `php-ext/`). The version is `PHP_PASIC_VERSION` in `src/zend/php_pasic.cpp`; `tests/zend/include_from_php.expected` and `sbom.cdx.json` carry it too.
 
 ## 22. Original implementation and migration
 
@@ -1168,19 +1172,21 @@ The original source should be treated as a reference for behavior and historical
 
 ## 23. Version roadmap
 
-### V1 — Core language and PHP interoperability
+Released: 0.1.0 (V1 and most of V2), 0.2.0 (PHP guard header, section 4.1). Items without a mark are done; **open** marks the remaining work.
+
+### V1 — Core language and PHP interoperability (complete)
 
 - PHP 8 native extension
 - Backend-independent source reader, lexer, parser, AST, semantic analysis, and IR
 - Runtime library behind a host interface (CLI and web hosts)
 - Zend opcode backend (primary)
-- IR interpreter backend with test host, for front-end and runtime testing
+- IR interpreter backend with test host, for front-end and runtime testing (`pasic --run`)
 - Unnumbered source with alphanumeric labels; line numbers accepted as labels
-- Type suffixes `$`, `%` (`&` alias), `#`, and `@`; `DEFINT`/`DEFDBL`/`DEFSTR`
+- Type suffixes `$`, `%`, `&`, `#`, `!` (alias of `#`), and `@`; `DEFINT`/`DEFLNG`/`DEFSNG`/`DEFDBL`/`DEFSTR`
 - No Boolean type; true is `-1`; bitwise logical operators
 - Variables, constants, `DIM SHARED`, `SHARED`, `STATIC`
 - `FUNCTION` and `SUB` with by-reference argument passing, `CALL`, `DECLARE`
-- PHP function calls and PHP constant imports
+- PHP function calls and PHP constant imports, class constants included
 - Opaque PHP values backed by zvals
 - PHP globals and superglobal helpers
 - `PasicArray`
@@ -1195,20 +1201,45 @@ The original source should be treated as a reference for behavior and historical
 
 ### V2 — Extended interoperability, records, files
 
-- PHP calls PASIC functions as regular PHP function calls (done, section 18.2)
-- PASIC function registration or dynamic dispatch strategy (done: compile-time registration)
-- PHP-to-PASIC argument conversion and PASIC-to-PHP return conversion (done for scalars, `@`, and records; arrays open)
-- PHP exception integration
-- `TYPE … END TYPE` and `AS type` declarations
+- PHP calls PASIC functions as regular PHP function calls (section 18.2), with compile-time registration as `pasic\<name>`
+- Argument and return conversion between PHP and PASIC for scalars, `@` values, and records
+- **Open:** array parameters for procedures called from PHP (section 18.2)
+- **Open:** whether PHP calls to PASIC procedures share the program's state or get their own context (section 24, item 7)
+- PHP exception integration: PHP exceptions are error 255 and trappable with `ON ERROR` (section 15.1)
+- `TYPE … END TYPE` and `AS type` declarations; each `TYPE` is a PHP class (docs/RECORDCLASSES.md)
 - `REDIM`, `REDIM PRESERVE`, `ERASE`
-- File I/O on PHP streams (`OPEN`, `CLOSE`, `PRINT #`, `INPUT #`, …)
-- `ON ERROR RESUME NEXT`, `ON LOCAL ERROR`
-- Further PHP integration improvements
+- File I/O on PHP streams: sequential, `RANDOM` with `FIELD`, and `BINARY` files
+- **Open:** `ON ERROR RESUME NEXT`, `ON LOCAL ERROR GOTO` (section 14.2)
+- Further PHP integration:
+  - `NEW`, `METHOD`, and `FOREACH` (docs/METHOD.md, docs/FOREACH.md), `FOREACH` on native `FE_*` opcodes
+  - PHP array access: `ITEM`, `HASITEM%`, `APPEND`, `REMOVE`, `ARRAY@`, `MAP@`, `TOARRAY@`, `FROMARRAY` (docs/PHPARRAYS.md)
+  - `@` values in `PRINT`, `WRITE`, and `PRINT USING`
+  - The PHP guard header (section 4.1)
+
+### Console programs (PHP CLI)
+
+Classic programs that drive the text screen run through the console capability (section 14.9), which exists only where the host provides it:
+
+- Text screen, keyboard, `PLAY`/`SOUND`/`BEEP` with audio output (miniaudio), `LPRINT` to a file, DOS memory and a `CALL ABSOLUTE` subset
+- QBasic's `MONEY.BAS` and `NIBBLES.BAS` run unchanged
+- **Open:** the Zend host on Windows: `src/zend/php_pasic.cpp` uses POSIX calls (`read`, `usleep`); the Windows terminal code is compiled with mingw-w64 but has not run
+
+### Distribution
+
+- CI builds and tests every push; the user documentation is published on GitHub Pages
+- Releases from version tags, with Linux binaries (x86_64, arm64) for PIE (section 21.3)
+- **Open:** PHP versions other than 8.4 (section 24, item 1)
+- **Open:** ZTS (thread-safe) PHP builds: `composer.json` declares `support-zts: false`, and they are not tested
+- **Open:** release binaries for macOS and Windows (PIE's `os-families` lists Linux only)
+
+### Open design decisions
+
+Section 24 items 7 (state of PHP calls to PASIC procedures), 12 (input streams on web SAPIs), and 13 (the full error-number table, including PASIC-specific numbers).
 
 ### Later / optional
 
-- Additional backends
-- Optional host modules for terminal features (section 14.8), CLI only
+- Additional backends (section 3.3)
+- Property syntax for PHP objects (section 10 has methods, but no `.`/`->` on objects)
 
 ## 24. Design constraints and open decisions
 
@@ -1221,7 +1252,7 @@ The following areas require explicit specification before implementation:
 5. The exact source of `ENVIRON$` values (`getenv()` vs. `$_ENV`). *Decided:* the SAPI environment, then `getenv()` (section 11).
 6. The PHP-visible naming and registration strategy for V2 PASIC functions. *Decided:* section 18.2: `pasic\<name>` without the suffix, registered by the compile hook, a clash is a compile error.
 7. Whether PHP calls to PASIC functions share state with an already loaded PASIC program or create an independent execution context.
-8. The exact conversion and error rules for PHP-to-PASIC calls, including by-reference parameters. *Decided:* section 18.2: "prefer reference" parameters, conversion on entry by the PHP-result rules (error 13), errors as `PasicError`. Record parameters take record objects of their class (docs/RECORDCLASSES.md); array parameters are still open.
+8. The exact conversion and error rules for PHP-to-PASIC calls, including by-reference parameters. *Decided:* section 18.2: "prefer reference" parameters, conversion on entry by the PHP-result rules (error 13), errors as `PasicError`. Record parameters take record objects of their class (docs/RECORDCLASSES.md). *Open:* array parameters.
 9. The runtime representation and ownership rules for PASIC arrays and opaque zvals. *Decided:* sections 9 (current state) and 12.1.
 10. The IR's exact form (instruction set, control-flow graph, typing) and the capability model shared by backends. *Current state:* linear, typed three-address code with labels (`src/ir/ir.cppm`). All QuickBASIC type decisions are made during lowering, temporaries are single-use, and runtime operations are named abstractly (`RuntimeFn`); PHP calls are an operation of their own (`CallPhp`). A basic-block view can be derived from it when optimizations need one. The capability model is the backend's `LowerOptions`: `console` (rejected at compile time when absent) and a PHP constant resolver; PHP interop is always compiled, and a host without PHP raises error 73 at run time.
 11. How by-reference argument passing to `SUB`/`FUNCTION` lowers to Zend (`SEND_REF` vs. runtime-managed slots). *Decided:* `SEND_REF` of the variable, or of a hidden copy for expressions (section 3.4); the parameters are declared `ZEND_SEND_PREFER_REF` for PHP callers (section 18.2).

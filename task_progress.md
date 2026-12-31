@@ -39,5 +39,12 @@ See the roadmap in DESIGN.md (§23) and the open decisions (§24).
 - [x] PHP array access: ITEM, HASITEM%, APPEND, REMOVE, ARRAY@, MAP@, TOARRAY@, FROMARRAY (docs/PHPARRAYS.md, docs/extensions/arrays.md)
 - [x] Inline integer division on Zend (`(a - a MOD b) / b`, no intdiv() call; IR op `intdiv`)
 - [ ] State of PASIC procedures called from PHP: shared or own context (DESIGN.md §24 item 7)
-- [ ] Array and record parameters for PHP callers
+- [x] Record parameters for PHP callers (record objects of their class)
+- [ ] Array parameters for PHP callers
 - [ ] ON ERROR RESUME NEXT, ON LOCAL ERROR GOTO
+- [x] CI on GitHub Actions (build and test, docs on GitHub Pages)
+- [x] PIE packaging and tag-driven releases with Linux binaries (0.1.0, 0.2.0)
+- [x] Example website (examples/website), user documentation incl. How it works and NIBBLES
+- [x] PHP guard header `<?php … __halt_compiler(); ?>` (DESIGN.md §4.1)
+- [ ] PHP versions other than 8.4; ZTS builds; macOS/Windows release binaries
+- [ ] Error-number table (DESIGN.md §24 item 13); input streams on web SAPIs (§24 item 12)
