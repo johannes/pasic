@@ -38,10 +38,21 @@ APPEND row@, "tags", "new"
 Examples (run with `./pasic-run examples/<name>.bas`):
 
 - `examples/addressbook.bas`: an address book in an in-memory SQLite database through PDO (needs the `pdo_sqlite` extension).
-- `examples/website/`: an address book website in PASIC alone, with an SQLite database file, on PHP's built-in web server (`examples/website/serve`, then http://localhost:8080/); [the documentation](https://johannes.github.io/pasic/examples/website/) walks through it.
+- `examples/website/`: an address book website in PASIC alone, with an SQLite database file and a logo drawn with graphics statements on each request, on PHP's built-in web server (`examples/website/serve`, then http://localhost:8080/; needs `pdo_sqlite` and `gd`); [the documentation](https://johannes.github.io/pasic/examples/website/) walks through it.
 - `examples/jit.bas`: integer and floating-point loops to compare PHP's JIT with the interpreter; run with `JITINFO=1` for timings and JIT status.
 - `examples/call_basic.php`: PHP code calling the `SUB`s and `FUNCTION`s of a PASIC library (`examples/geometry.inc.bas`): values and variables by reference, callbacks, named arguments, and reflection.
 - `examples/reflection.bas`: PASIC `SUB`s and `FUNCTION`s are PHP functions (`pasic\<name>`, such as `pasic\twice` for `Twice%`); the program finds and describes its own procedures with PHP's Reflection API.
+
+With PHP's gd extension, the graphics capability adds QuickBASIC's `SCREEN` modes 1, 2, 7–9, 11–13 and drawing statements (`PSET`, `LINE`, `CIRCLE`, `PAINT`, `DRAW`, `VIEW`, `WINDOW`, `PALETTE`, graphics `GET`/`PUT`, …), in every SAPI. They draw into GD images: `IMAGE@` returns the screen as a `GdImage` for PHP's image functions, `SCREEN IMAGE img@` draws into an image PHP made, and `IPRINT` draws text in PASIC's own CP437 font ([docs/GRAPHICS.md](docs/GRAPHICS.md)):
+
+```basic
+SCREEN 12
+CIRCLE (320, 240), 100, 14
+PAINT (320, 240), 4, 14
+IPRINT (296, 232), "PASIC"
+\HEADER("Content-Type: image/png")
+\IMAGEPNG(IMAGE@)
+```
 
 In the PHP CLI, the console capability adds `CLS`, `LOCATE`, `COLOR`, `INKEY$`, `PLAY`/`SOUND`/`BEEP` with real audio, `LPRINT`, `PEEK`/`POKE`, and a small `CALL ABSOLUTE` (DESIGN.md §14.9). Elsewhere these statements are compile errors. With it, QBasic's `MONEY.BAS` and `NIBBLES.BAS` run unchanged:
 
@@ -106,7 +117,7 @@ The CLI reports errors as `file:line:col: error: message` and exits with code 1.
 
 ## Tests
 
-- `tests/{lexer,parser,ir,zend}/`: golden tests. Each `.expected` file holds the output and exit code of a `.bas` (or `.php`) case. The `zend` suite runs the cases through PHP with the extension loaded; `interp` runs the same cases through the IR interpreter and compares them with the same expected files (except cases that need PHP or the console). A `<case>.stdin` file is the case's standard input. Files named `*.inc.bas` are only included by other cases. After an intended output change, run `make update-golden` and review the diff.
+- `tests/{lexer,parser,ir,zend,graphics}/`: golden tests. Each `.expected` file holds the output and exit code of a `.bas` (or `.php`) case. The `zend` suite runs the cases through PHP with the extension loaded, `graphics` with gd loaded as well; `interp` runs the same cases through the IR interpreter and compares them with the same expected files (except cases that need PHP or the console), and `interp_graphics` does the same for `graphics`. A `<case>.stdin` file is the case's standard input. Files named `*.inc.bas` are only included by other cases. After an intended output change, run `make update-golden` and review the diff.
 - `examples/`: the examples, run as golden tests too (`examples/…`; only when PHP has `pdo_sqlite`).
 - `tests/unit/`: C++ unit tests (statement registry extensibility).
 - `tests/money/`, `tests/nibbles/`: run QBasic's `MONEY.BAS` and `NIBBLES.BAS` with scripted keystrokes in snapshot mode (NIBBLES also records its music to a WAV file). Skipped unless the `fetch.sh` next to them has downloaded the program.

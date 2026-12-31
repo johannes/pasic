@@ -48,5 +48,7 @@ private:
 // Registers the V1 statement set (DESIGN.md section 14.1) plus diagnostics
 // for excluded (14.8) and not-yet-supported (14.2) statements.
 void register_core_statements(StatementRegistry& registry);
+// Graphics statements (docs/GRAPHICS.md); called by register_core_statements.
+void register_graphics_statements(StatementRegistry& registry);
 
 }  // namespace pasic::parser

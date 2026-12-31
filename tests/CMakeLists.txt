@@ -9,6 +9,7 @@
 #                   PHP and the BASIC source is not printed
 #   examples/*.bas  php with the pasic extension and the system's ini files
 #                   (PDO SQLite), if pdo_sqlite is available
+#   graphics/*.bas  php with the gd and pasic extensions (docs/GRAPHICS.md)
 #   interp/<case>   zend/*.bas again, run by the IR interpreter (pasic --run)
 #                   and compared with the same expected output: both
 #                   backends must behave alike. Cases that need PHP or the
@@ -55,12 +56,17 @@ pasic_golden_suite(ir "$<TARGET_FILE:pasic>|--ir")
 # Cross-backend: PHP's error messages, php:// streams, PHP interop, and the
 # console make these Zend-only.
 pasic_golden_suite(interp "$<TARGET_FILE:pasic>|--run" DIR zend BAS_ONLY
-    EXCLUDE compile_error runtime_error on_error files interop console play foreach_php foreach_native objects record_objects php_arrays print_php write_using_php)
+    EXCLUDE compile_error runtime_error on_error files interop console play foreach_php foreach_native objects record_objects php_arrays print_php write_using_php
+            graphics_without_gd)
+# The graphics suite in the interpreter, which draws into memory; GD images
+# need PHP.
+pasic_golden_suite(interp_graphics "$<TARGET_FILE:pasic>|--run" DIR graphics BAS_ONLY EXCLUDE image)
 
 if(PASIC_HAVE_PHP)
     find_program(PHP_EXECUTABLE NAMES php8.4 php REQUIRED)
     pasic_golden_suite(zend "${PHP_EXECUTABLE}|-n|-d|extension=${PASIC_PHP_EXTENSION}")
     pasic_golden_suite(plain_php "${PHP_EXECUTABLE}|-n" BAS_ONLY)
+    pasic_golden_suite(graphics "${PHP_EXECUTABLE}|-n|-d|extension=gd|-d|extension=${PASIC_PHP_EXTENSION}")
     # The website example's guard header, without PASIC: the message only.
     add_test(NAME plain_php/website COMMAND ${PHP_EXECUTABLE} -n ${PROJECT_SOURCE_DIR}/examples/website/app.bas)
     set_tests_properties(plain_php/website PROPERTIES

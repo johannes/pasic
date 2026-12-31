@@ -1,4 +1,4 @@
-ParseError: CLS needs the console capability (PHP CLI only, see pasic.console) (and 4 more)
+ParseError: CLS needs the console capability (PHP CLI only, see pasic.console) or the graphics capability (the PHP gd extension) (and 4 more)
   line 3:1: LOCATE needs the console capability (PHP CLI only, see pasic.console)
   line 4:6: INKEY$ needs the console capability (PHP CLI only, see pasic.console)
   line 5:1: LPRINT needs the console capability (PHP CLI only, see pasic.console)

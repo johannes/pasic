@@ -1,0 +1,27 @@
+SCREEN 13
+SCREEN IMAGE img@
+PSET (1, 2), 3
+PRESET STEP(1, 1)
+LINE (0, 0)-(10, 10), 4, BF
+LINE -STEP(5, 5), , B, &HFF00
+LINE (1, 1)-(2, 2), , , &HF0F0
+LINE INPUT a$
+CIRCLE (5, 5), 3, _, 0, 3.14, .5
+PAINT (5, 5), (CHR$ 255), 2
+DRAW "U4 R4"
+VIEW SCREEN (1, 1)-(10, 10), 1, 2
+VIEW
+VIEW PRINT 1, 10
+WINDOW (0, 0)-(1, 1)
+WINDOW
+PALETTE 1, 63
+PALETTE USING (p& 0)
+PALETTE
+PCOPY 1, 0
+GET (0, 0)-(3, 3), s
+PUT (5, 5), (s 1), XOR
+GET #1, 2, r
+IPRINT (10, 10), "x" ; 1
+IPRINT USING "##" ; 2
+LET x (+ (POINT 1 1) (PMAP 1 0))
+exit: 0

@@ -1,6 +1,6 @@
 # Not supported
 
-PASIC programs run inside PHP, also on web servers, where there is no screen, no PC hardware, and no DOS. Features that only make sense there are left out. Most of them give a compile error that says why, for example:
+PASIC programs run inside PHP, also on web servers, where there is no screen, no PC hardware, and no DOS. (Graphics are drawn into PHP images: see [Graphics](graphics.md).) Features that only make sense there are left out. Most of them give a compile error that says why, for example:
 
 ```
 SLEEP is not supported in PASIC (would block a web worker; call \USLEEP explicitly)
@@ -10,7 +10,7 @@ SLEEP is not supported in PASIC (would block a web worker; call \USLEEP explicit
 
 | Feature | Reason | Instead |
 |---|---|---|
-| `SCREEN` modes other than 0, `PSET`, `PRESET`, `LINE` (graphics), `CIRCLE`, `DRAW`, `PAINT`, `PALETTE`, `VIEW` (graphics), `WINDOW`, `PCOPY`, graphics `GET`/`PUT`, `POINT`, `PMAP` | VGA graphics | PHP's GD extension (`\IMAGECREATE@`, …) for image files |
+| `SCREEN` 3, 4, and 10 | Hercules, Olivetti, and monochrome EGA modes | The other [graphics](graphics.md) modes |
 | `KEY`, `ON KEY`, `ON TIMER`, `ON PLAY`, `ON PEN`, `ON STRIG`, `ON COM` | Hardware event trapping | Poll `INKEY$` or `TIMER` in a loop |
 | `BLOAD`, `BSAVE`, `INP`, `OUT`, `WAIT`, `CALL INTERRUPT`, `SADD` | Memory and hardware access | Files; the [console's](console.md) small `PEEK`/`POKE` emulation |
 | `SHELL`, `CHAIN`, `COMMON`, `RUN` | The DOS process model | [`LOAD`](../extensions/load.md) to combine files; PHP's `\EXEC`, `\PROC_OPEN@`, … to run programs |

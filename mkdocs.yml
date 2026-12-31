@@ -37,6 +37,7 @@ markdown_extensions:
 # Internal design notes for PASIC developers; not part of the user documentation.
 exclude_docs: |
   FOREACH.md
+  GRAPHICS.md
   METHOD.md
   PHPARRAYS.md
   RECORDCLASSES.md
@@ -58,6 +59,7 @@ nav:
       - Error handling: qbasic/errors.md
       - Built-in functions: qbasic/functions.md
       - Console programs: qbasic/console.md
+      - Graphics: qbasic/graphics.md
       - Not supported: qbasic/unsupported.md
   - PASIC extensions:
       - Overview: extensions/index.md

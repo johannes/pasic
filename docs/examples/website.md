@@ -1,10 +1,10 @@
 # Example: an address book website
 
-`examples/website/` is a small web application written entirely in PASIC. It lists people, shows one person's address, and adds new addresses through a form. The data is kept in an SQLite database file.
+`examples/website/` is a small web application written entirely in PASIC. It lists people, shows one person's address, and adds new addresses through a form. The data is kept in an SQLite database file, and the logo in the page header is drawn by BASIC on each request.
 
 | File | Purpose |
 |---|---|
-| `app.bas` | The whole application, about 300 lines of BASIC |
+| `app.bas` | The whole application, about 380 lines of BASIC |
 | `style.css` | The stylesheet, which `app.bas` serves itself |
 | `serve` | Starts the site in the dev container |
 | `addresses.db` | The database, created by the first request (not in the repository) |
@@ -21,7 +21,7 @@ BIND=0.0.0.0 examples/website/serve # reachable from other machines
 
 Stop it with Ctrl-C. `serve` calls `pasic-run --port 8080 -S 0.0.0.0:8080 app.bas`. The `--port` option of `pasic-run` publishes the container's port on `localhost` only, unless an address is given (`--port 0.0.0.0:8080`).
 
-Without the container, with PHP 8.4, `pdo_sqlite`, `intl`, and the extension built:
+Without the container, with PHP 8.4, `pdo_sqlite`, `gd`, `intl`, and the extension built:
 
 ```sh
 php -d extension=build/src/pasic.so -S localhost:8080 examples/website/app.bas
@@ -38,6 +38,7 @@ The first request creates `examples/website/addresses.db` with five sample peopl
 | `GET /new` | The form for a new address |
 | `POST /address` | Saves a new address and redirects to its page |
 | `GET /style.css` | The stylesheet |
+| `GET /logo.png` | The logo, drawn on each request |
 
 Any other path is a 404 page, and `GET /address` is a 405 (`Allow: POST`).
 
@@ -227,8 +228,40 @@ Two people can have the same name, so `InsertPerson$` checks whether the slug is
 
 The function is not called `Slug$`, because, as in QuickBASIC, a function and a variable (`slug$`) cannot have the same name.
 
+### The logo: graphics into a PHP image
+
+The header of every page shows `/logo.png`, and `app.bas` draws it for each request with QuickBASIC's graphics statements:
+
+![The address book's logo](website-logo.png)
+
+`SUB Logo` asks PHP for a 150×40 true-colour image and makes it the screen with `SCREEN IMAGE`. From there on it is QuickBASIC: `LINE … BF` for the panel and the book, `CIRCLE` and `PAINT` for the person on the page, and `IPRINT` for the name, drawn twice for a shadow. Colours are `&HRRGGBB` values on a true-colour image:
+
+```basic
+img@ = \IMAGECREATETRUECOLOR@(W, HEIGHT)
+SCREEN IMAGE img@
+LINE (0, 0)-(W - 1, HEIGHT - 1), DARK&, BF
+...
+CIRCLE (21, 13), 4, INK&
+PAINT (21, 13), INK&, INK&
+...
+COLOR GOLD&
+IPRINT (42, 2), "PASIC"
+```
+
+The image is PHP's, so PHP finishes the job: `\IMAGESCALE@` doubles it without smoothing (`\IMG_NEAREST_NEIGHBOUR`), which keeps the pixels sharp, and `\IMAGEPNG` sends it after the `Content-Type` header:
+
+```basic
+big@ = \IMAGESCALE@(img@, W * 2, HEIGHT * 2, NEAREST)
+\IMAGESAVEALPHA(big@, -1)
+\HEADER("Content-Type: image/png")
+\IMAGEPNG(big@)
+```
+
+The corners are set to `&H7F000000`, GD's fully transparent colour, and `\IMAGESAVEALPHA` keeps the transparency in the PNG. The text is in PASIC's own font with the DOS characters ([Graphics](../qbasic/graphics.md#iprint)). Graphics need PHP's gd extension; without it, the program does not compile.
+
 ## Ideas for extending it
 
 - Edit and delete addresses: an `UPDATE` or `DELETE` statement with `execute`, behind `/address/<name>/edit` and a form that posts to `/address/<name>`.
 - Search: `GET /?q=…`, read with `GET$("q")`, and `WHERE name LIKE ?`.
+- A chart: the number of people per country as bars, drawn with `LINE … BF` into an image like the logo.
 - Another database: change the DSN in `OpenDatabase@`, for example to `mysql:host=…;dbname=…`, and pass a user and password to `NEW@`.

@@ -41,7 +41,7 @@ const std::set<std::string, std::less<>>& intrinsic_names() {
         "ABS",    "SGN",   "SQR",   "SIN",    "COS",     "TAN",    "ATN",    "EXP",     "LOG",     "RND",
         "CINT",   "CLNG",  "CDBL",  "CSNG",   "ERR",     "ERL",    "ERR$",   "EOF",     "LOF",     "FREEFILE",
         "LBOUND", "UBOUND", "INKEY$", "CSRLIN", "POS", "PLAY", "INPUT$", "SEEK", "LOC",    "PEEK",   "VARPTR", "VARSEG",
-        "COMMAND$", "NEW", "NEW@", "METHOD",
+        "COMMAND$", "NEW", "NEW@", "METHOD", "POINT", "PMAP", "IMAGE@",
         };
         for (const char* suffix : {"$", "%", "&", "!", "#", "@"}) out.insert(std::string("METHOD") + suffix);
         for (const auto& [name, source] : superglobal_sources()) {
@@ -325,6 +325,7 @@ std::optional<Result<Value>> Lowerer::intrinsic(const NameExpr& n) {
         PASIC_CHECK(require_console(loc, "PEEK"));
         return call1(RuntimeFn::Peek, Type::Integer, integer(0));
     }
+    if (auto r = graphics_function(n)) return std::move(*r);
     if (key == "VARPTR") return varptr(n, false);
     if (key == "VARSEG") return varptr(n, true);
     return make_error(loc, std::format("internal error: intrinsic {}", key));

@@ -1,5 +1,5 @@
 body { font-family: system-ui, sans-serif; max-width: 42rem; margin: 2rem auto; padding: 0 1rem; color: #222; }
-h1 a { color: inherit; text-decoration: none; }
+header img { display: block; max-width: 100%; height: auto; image-rendering: pixelated; }
 table { border-collapse: collapse; width: 100%; }
 th, td { text-align: left; padding: .4rem .6rem; border-bottom: 1px solid #ddd; }
 dl { display: grid; grid-template-columns: 8rem 1fr; gap: .4rem 1rem; }

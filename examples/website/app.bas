@@ -19,6 +19,9 @@
 '         GET  /address/anna-berger   one address, by the person's name
 '         GET  /new               the form for a new address
 '         POST /address           saves it and redirects to its page
+'         GET  /logo.png          the logo, drawn with BASIC's graphics
+'                                 statements on each request (needs PHP's
+'                                 gd extension)
 '
 ' Each address's URL comes from the name: lower case, ASCII (with PHP's intl
 ' extension), and a number added when two people have the same name.
@@ -69,6 +72,7 @@ DECLARE SUB SaveAddress (db@)
 DECLARE SUB NotFound (message$)
 DECLARE SUB PageStart (title$)
 DECLARE SUB PageEnd ()
+DECLARE SUB Logo ()
 
 ' The columns of the table, their labels on the pages, and their lengths
 ' in the Person record
@@ -86,6 +90,12 @@ method$ = SERVER$("REQUEST_METHOD")
 IF path$ = "/style.css" THEN
     \HEADER("Content-Type: text/css")
     \READFILE(\DIRNAME$(SERVER$("SCRIPT_FILENAME")) + "/style.css")
+    END
+END IF
+
+' The logo in the page header
+IF path$ = "/logo.png" THEN
+    Logo
     END
 END IF
 
@@ -299,7 +309,57 @@ SUB PageStart (title$)
     PRINT "<html lang='en'><head><meta charset='utf-8'>"
     PRINT "<meta name='viewport' content='width=device-width, initial-scale=1'>"
     PRINT "<title>"; H$(title$); "</title><link rel='stylesheet' href='/style.css'></head><body>"
-    PRINT "<header><h1><a href='/'>"; H$(title$); "</a></h1></header>"
+    PRINT "<header><a href='/'><img src='/logo.png' alt='PASIC Address book' width='300' height='80'></a>"
+    PRINT "<h1>"; H$(title$); "</h1></header>"
+END SUB
+
+' The logo: drawn into a GD image with LINE, CIRCLE, PAINT and IPRINT,
+' doubled in size with PHP's imagescale(), and sent as a PNG.
+SUB Logo
+    CONST W = 150, HEIGHT = 40
+    CONST BLUE& = &H2457A6, DARK& = &H173B73, PAPER& = &HF4F1E8, INK& = &H5B6B82
+    CONST GOLD& = &HFFD84A, WHITE& = &HFFFFFF, CLEAR& = &H7F000000
+    CONST NEAREST = \IMG_NEAREST_NEIGHBOUR
+    img@ = \IMAGECREATETRUECOLOR@(W, HEIGHT)
+    SCREEN IMAGE img@
+
+    ' The panel, with a darker edge and cut corners
+    LINE (0, 0)-(W - 1, HEIGHT - 1), DARK&, BF
+    LINE (1, 1)-(W - 2, HEIGHT - 3), BLUE&, BF
+    FOR i = 0 TO 1
+        PSET (i, 0), CLEAR&: PSET (0, i), CLEAR&
+        PSET (W - 1 - i, 0), CLEAR&: PSET (W - 1, i), CLEAR&
+        PSET (i, HEIGHT - 1), CLEAR&: PSET (0, HEIGHT - 1 - i), CLEAR&
+        PSET (W - 1 - i, HEIGHT - 1), CLEAR&: PSET (W - 1, HEIGHT - 1 - i), CLEAR&
+    NEXT
+
+    ' An address book: cover, spine, and a person on the page
+    LINE (8, 6)-(33, 33), DARK&, BF
+    LINE (7, 5)-(31, 31), PAPER&, BF
+    LINE (7, 5)-(10, 31), GOLD&, BF
+    FOR y = 8 TO 28 STEP 4
+        PSET (8, y), DARK&
+    NEXT
+    CIRCLE (21, 13), 4, INK&
+    PAINT (21, 13), INK&, INK&
+    CIRCLE (21, 28), 8, INK&, 0, 3.141593
+    LINE (13, 28)-(29, 28), INK&
+    PAINT (21, 25), INK&, INK&
+
+    ' The name, with a shadow
+    COLOR DARK&
+    IPRINT (43, 3), "PASIC"
+    IPRINT (43, 20), "Address book"
+    COLOR GOLD&
+    IPRINT (42, 2), "PASIC"
+    COLOR WHITE&
+    IPRINT (42, 19), "Address book"
+
+    big@ = \IMAGESCALE@(img@, W * 2, HEIGHT * 2, NEAREST)
+    \IMAGESAVEALPHA(big@, -1)
+    \HEADER("Content-Type: image/png")
+    \HEADER("Cache-Control: max-age=3600")
+    \IMAGEPNG(big@)
 END SUB
 
 SUB PageEnd ()

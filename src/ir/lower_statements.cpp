@@ -111,7 +111,21 @@ const NameExpr* print_function(const Expression& e, std::string_view name) {
 }
 
 Result<void> lower_print(Lowerer& l, const PrintStmt& s) {
-    PASIC_TRY(Value chan, output_channel(l, s.file, s.printer, s.loc, "LPRINT"));
+    Value chan;
+    if (s.image) {
+        // IPRINT (docs/GRAPHICS.md): channel -2, the graphics screen.
+        PASIC_CHECK(l.require_graphics(s.loc, "IPRINT"));
+        std::vector<Value> args{Value::of_int(s.position ? 1 : 0)};
+        if (s.position) {
+            PASIC_CHECK(l.graphics_point(*s.position, args));
+        } else {
+            args.insert(args.end(), {Value::of_double(0), Value::of_double(0), Value::of_int(0)});
+        }
+        l.emit_call_void(RuntimeFn::TextPosition, std::move(args), s.loc);
+        chan = Value::of_int(-2);
+    } else {
+        PASIC_TRY(chan, output_channel(l, s.file, s.printer, s.loc, "LPRINT"));
+    }
     if (s.using_format) {
         PASIC_TRY(Value fmt, l.expression(*s.using_format));
         if (fmt.type != Type::String) return make_error(s.using_format->loc, "type mismatch");
@@ -732,7 +746,11 @@ Result<void> lower_command(Lowerer& l, const CommandStmt& s) {
         l.emit_call_void(RuntimeFn::Kill, {std::move(path)}, s.loc);
         return {};
     }
-    PASIC_CHECK(l.require_console(s.loc, kw));
+    if (kw == "CLS" || kw == "COLOR" || kw == "SCREEN") {
+        PASIC_CHECK(l.require_screen(s.loc, kw));
+    } else {
+        PASIC_CHECK(l.require_console(s.loc, kw));
+    }
     if (kw == "CLS") {
         PASIC_CHECK(at_most(1));
         PASIC_TRY(Value mode, arg(0, -1));
@@ -749,7 +767,7 @@ Result<void> lower_command(Lowerer& l, const CommandStmt& s) {
         PASIC_CHECK(at_most(3));
         PASIC_TRY(Value fg, arg(0, -1));
         PASIC_TRY(Value bg, arg(1, -1));
-        PASIC_CHECK(arg(2, -1));  // border: no effect on a terminal
+        PASIC_CHECK(arg(2, -1));  // border: no effect on a terminal or an image
         l.emit_call_void(RuntimeFn::Color, {std::move(fg), std::move(bg)}, s.loc);
     } else if (kw == "WIDTH") {
         PASIC_CHECK(at_most(2));
@@ -758,8 +776,12 @@ Result<void> lower_command(Lowerer& l, const CommandStmt& s) {
         l.emit_call_void(RuntimeFn::Width, {std::move(cols), std::move(rows)}, s.loc);
     } else if (kw == "SCREEN") {
         PASIC_CHECK(at_most(4));
-        PASIC_TRY(Value mode, arg(0, 0));
-        l.emit_call_void(RuntimeFn::Screen, {std::move(mode)}, s.loc);
+        PASIC_TRY(Value mode, arg(0, -1));
+        PASIC_TRY(Value colorswitch, arg(1, -1));
+        PASIC_TRY(Value apage, arg(2, -1));
+        PASIC_TRY(Value vpage, arg(3, -1));
+        l.emit_call_void(RuntimeFn::Screen, {std::move(mode), std::move(colorswitch), std::move(apage), std::move(vpage)},
+                         s.loc);
     } else if (kw == "BEEP") {
         PASIC_CHECK(at_most(0));
         l.emit_call_void(RuntimeFn::Beep, {}, s.loc);
@@ -803,6 +825,9 @@ void register_core_lowerings(Lowerer& l) {
     add_nothing<OptionBaseStmt>(l);
     add_nothing<TypeStmt>(l);
     add<LabelStmt>(l, lower_label);
+    l.register_statement(typeid(GraphicsStmt), [](Lowerer& low, const Statement& s) {
+        return low.graphics_statement(static_cast<const GraphicsStmt&>(s));
+    });
     add<AssignStmt>(l, lower_assign);
     add<CallStmt>(l, lower_call);
     add<PrintStmt>(l, lower_print);

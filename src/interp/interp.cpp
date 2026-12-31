@@ -619,6 +619,7 @@ private:
     rt::TextOutput& output(std::int64_t chan) {
         if (chan == 0) return screen_;
         if (chan == -1) rt::raise(25, "no printer");
+        if (chan == -2) return graphics_.text();
         return files_.get(chan);
     }
 
@@ -1066,6 +1067,67 @@ private:
                 for (std::size_t i = 0; i < options_.args.size(); ++i) out += (i ? " " : "") + options_.args[i];
                 return str(std::move(out));
             }
+            // ---- graphics (docs/GRAPHICS.md), into memory
+            case RuntimeFn::Screen: graphics_.screen(I(0), I(1), I(2), I(3)); return {};
+            case RuntimeFn::Cls:
+                if (!graphics_.active()) rt::raise(73, "CLS outside graphics modes needs the console");
+                graphics_.cls();
+                return {};
+            case RuntimeFn::Color:
+                if (!graphics_.active()) rt::raise(73, "COLOR outside graphics modes needs the console");
+                graphics_.color(I(0), I(1));
+                return {};
+            case RuntimeFn::Pset: graphics_.pset(D(0), D(1), I(2) != 0, I(3), I(4) != 0); return {};
+            case RuntimeFn::Line:
+                graphics_.line(I(0) != 0, D(1), D(2), I(3) != 0, D(4), D(5), I(6) != 0, I(7), static_cast<int>(I(8)), I(9));
+                return {};
+            case RuntimeFn::Circle: graphics_.circle(D(0), D(1), I(2) != 0, D(3), I(4), D(5), D(6), D(7)); return {};
+            case RuntimeFn::Paint: graphics_.paint(D(0), D(1), I(2) != 0, I(3), S(4), I(5)); return {};
+            case RuntimeFn::Draw: graphics_.draw(S(0)); return {};
+            case RuntimeFn::Point: return num(graphics_.point(D(0), D(1)));
+            case RuntimeFn::PointInfo: return dbl(graphics_.point_info(I(0)));
+            case RuntimeFn::Pmap: return dbl(graphics_.pmap(D(0), I(1)));
+            case RuntimeFn::View: graphics_.view(I(0) != 0, D(1), D(2), D(3), D(4), I(5), I(6)); return {};
+            case RuntimeFn::ViewReset: graphics_.view_reset(); return {};
+            case RuntimeFn::Window: graphics_.window(I(0) != 0, D(1), D(2), D(3), D(4)); return {};
+            case RuntimeFn::WindowReset: graphics_.window_reset(); return {};
+            case RuntimeFn::Palette: graphics_.palette(I(0), I(1)); return {};
+            case RuntimeFn::PaletteReset: graphics_.palette_reset(); return {};
+            case RuntimeFn::PaletteUsing: graphics_.palette_using(rt::element_integers(S(0), I(1))); return {};
+            case RuntimeFn::GraphicsGet: return str(graphics_.get_image(D(0), D(1), I(2) != 0, D(3), D(4), I(5) != 0));
+            case RuntimeFn::GraphicsPut: graphics_.put_image(D(0), D(1), I(2) != 0, S(3), static_cast<int>(I(4))); return {};
+            case RuntimeFn::Pcopy: graphics_.pcopy(I(0), I(1)); return {};
+            case RuntimeFn::TextPosition: graphics_.text_position(I(0) != 0, D(1), D(2), I(3) != 0); return {};
+            case RuntimeFn::ArrayBytes: {
+                const Array& arr = array_of(a[0]);
+                std::int64_t code = I(2);
+                std::string out;
+                for (auto k = static_cast<std::size_t>(I(1)); k <= arr.elems.size(); ++k) {
+                    const Val& e = arr.elems[k - 1];
+                    rt::append_element(out, code, code > 0 ? as_int(e) : 0, code < 0 ? as_dbl(e) : 0.0);
+                }
+                return str(std::move(out));
+            }
+            case RuntimeFn::ArrayFromBytes: {
+                auto copy = std::make_shared<Array>(array_of(a[0]));
+                std::int64_t code = I(2);
+                const std::string& bytes = S(3);
+                std::size_t size = rt::element_size(code);
+                std::size_t count = (bytes.size() + size - 1) / size;
+                auto first = static_cast<std::size_t>(I(1));
+                if (first - 1 + count > copy->elems.size()) rt::raise(5, "GET: the array is too small for the image");
+                for (std::size_t n = 0; n < count; ++n) {
+                    rt::Element e = rt::element_at(bytes, code, n);
+                    copy->elems[first - 1 + n] = code > 0 ? Val::of_int(e.i) : Val::of_dbl(e.d);
+                }
+                Val out;
+                out.k = Val::K::Arr;
+                out.a = std::move(copy);
+                return out;
+            }
+            case RuntimeFn::ScreenImage:
+            case RuntimeFn::Image: rt::raise(73, "GD images need the Zend backend");
+
             case RuntimeFn::FromPhp:
             case RuntimeFn::PhpConstant:
             case RuntimeFn::LoadPhp:
@@ -1093,6 +1155,7 @@ private:
 
     StdoutSink stdout_;
     rt::StreamOutput screen_{&stdout_};
+    rt::Graphics graphics_{[](int width, int height) { return std::make_unique<rt::MemorySurface>(width, height); }};
     rt::UsingFormatter using_;
     rt::DataReader data_;
     rt::FileTable files_{open_file};

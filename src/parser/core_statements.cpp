@@ -178,11 +178,9 @@ Result<StmtPtr> parse_input_common(Parser& p, const Token& kw, bool line_input) 
 
 Result<StmtPtr> parse_input(Parser& p, const Token& kw) { return parse_input_common(p, kw, false); }
 
+// LINE INPUT; graphics LINE is in graphics_statements.cpp.
 Result<StmtPtr> parse_line(Parser& p, const Token& kw) {
-    if (!p.check_keyword("INPUT")) {
-        return p.error_at(kw, "LINE (graphics) is not supported in PASIC; did you mean LINE INPUT?");
-    }
-    p.advance();
+    PASIC_CHECK(p.expect_keyword("INPUT"));
     return parse_input_common(p, kw, true);
 }
 
@@ -581,10 +579,8 @@ Result<StmtPtr> parse_field(Parser& p, const Token& kw) {
     return stmt;
 }
 
+// File GET/PUT; the graphics forms are in graphics_statements.cpp.
 Result<StmtPtr> parse_record_io(Parser& p, const Token& kw) {
-    if (p.check(TokenKind::LParen) || p.check(TokenKind::Minus) || p.check_keyword("STEP")) {
-        return p.error_at(kw, std::format("{} (graphics) is not supported in PASIC", to_upper(kw.text)));
-    }
     auto stmt = make_node<RecordIoStmt>(kw.loc);
     stmt->put = kw.is_keyword("PUT");
     PASIC_TRY(stmt->number, parse_file_number(p));
@@ -630,9 +626,9 @@ Result<StmtPtr> parse_command(Parser& p, const Token& kw) {
     return stmt;
 }
 
-// VIEW PRINT [top TO bottom]; graphics VIEW is excluded.
+// VIEW PRINT [top TO bottom]; graphics VIEW is in graphics_statements.cpp.
 Result<StmtPtr> parse_view(Parser& p, const Token& kw) {
-    if (!p.accept_keyword("PRINT")) return p.error_at(kw, "VIEW (graphics) is not supported in PASIC; did you mean VIEW PRINT?");
+    PASIC_CHECK(p.expect_keyword("PRINT"));
     auto stmt = make_node<CommandStmt>(kw.loc);
     stmt->keyword = "VIEW PRINT";
     if (!p.at_statement_end()) {
@@ -1063,9 +1059,6 @@ void register_core_statements(StatementRegistry& r) {
     r.add(unmatched("CASE", "SELECT CASE"));
 
     // Excluded QuickBASIC statements (DESIGN.md section 14.8).
-    for (std::string kw : {"PSET", "PRESET", "CIRCLE", "DRAW", "PAINT", "PALETTE", "WINDOW", "PCOPY"}) {
-        r.add(excluded(kw, "VGA graphics"));
-    }
     r.add(excluded("KEY", "keyboard event trapping"));
     for (std::string kw : {"BLOAD", "BSAVE", "OUT", "WAIT"}) r.add(excluded(kw, "memory and hardware access"));
     for (std::string kw : {"SHELL", "CHAIN", "COMMON", "RUN"}) r.add(excluded(kw, "DOS process model; use LOAD or PHP functions"));
@@ -1073,6 +1066,9 @@ void register_core_statements(StatementRegistry& r) {
 
     r.add({"ERASE", parse_command, {}});
     r.add({"SEEK", parse_seek, {}});
+
+    // Graphics (docs/GRAPHICS.md): extends LINE, VIEW, GET, PUT, SCREEN.
+    register_graphics_statements(r);
 }
 
 }  // namespace pasic::parser

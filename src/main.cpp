@@ -114,6 +114,7 @@ int main(int argc, char* argv[]) {
         // The interpreter's host has no console capability.
         pasic::ir::LowerOptions options;
         options.console = mode == "--ir";
+        options.graphics = true;  // the interpreter draws into memory
         auto module = pasic::compile_to_ir(pasic::CompileInput{source, std::string(path), reader}, std::move(options));
         if (!module) {
             for (const auto& d : module.error()) {

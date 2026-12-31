@@ -64,4 +64,4 @@ There is no DOS memory. PASIC emulates just enough for common tricks:
 - `VARSEG` and `VARPTR` give each variable an emulated address of its own.
 - `CALL ABSOLUTE` runs a tiny subset of x86 code: `MOV` with constants, `INT 10h` functions 02h (set cursor) and 06h/07h (scroll a window), and `RET`/`RETF`. This covers the scroll routines that QBasic's sample programs poke into an array. Anything else is error 5.
 
-`SCREEN` modes other than 0 and all graphics statements are [not supported](unsupported.md).
+`SCREEN` with a graphics mode draws into a PHP image instead of the console: see [Graphics](graphics.md). The console keeps showing text; `PRINT` never draws into the image.

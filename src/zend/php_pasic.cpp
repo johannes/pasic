@@ -11,7 +11,8 @@
 //  - files: PHP streams (so stream wrappers, open_basedir, and friends
 //    apply), plugged into the runtime's StreamOpener;
 //  - console (CLI only): terminal or snapshot rendering, keyboard, printer
-//    device (pasic.lpt1), emulated DOS memory.
+//    device (pasic.lpt1), emulated DOS memory;
+//  - graphics (with the gd extension): GD images (graphics.cpp).
 
 #include <unistd.h>
 
@@ -19,6 +20,7 @@
 #include "zend/zend_backend.hpp"
 #include "zend/interop.hpp"
 #include "zend/records.hpp"
+#include "zend/graphics.hpp"
 #include "SAPI.h"
 #include "main/php_streams.h"
 #include "main/php_output.h"
@@ -408,6 +410,7 @@ rt::TextOutput& output(zend_long chan) {
         }
         return s.printer;
     }
+    if (chan == -2) return pasic::zend_host::graphics().text();
     return s.files.get(chan);
 }
 
@@ -1345,20 +1348,66 @@ RT_FUNCTION(error_trap) {
     RETURN_LONG(mode);
 }
 
+// ---- screen: graphics modes (docs/GRAPHICS.md) or the console
+
+namespace {
+void require_console() {
+    if (!console_capability()) rt::raise(73, "text mode needs the console capability (PHP CLI only)");
+}
+}  // namespace
+
+RT_FUNCTION(cls) {
+    zend_long m;
+    ARGS("l", &m);
+    GUARD_BEGIN
+    if (pasic::zend_host::graphics_active()) {
+        pasic::zend_host::graphics().cls();
+    } else {
+        require_console();
+        console().cls(m);
+    }
+    GUARD_END
+}
+RT_FUNCTION(color) {
+    zend_long fg, bg;
+    ARGS("ll", &fg, &bg);
+    GUARD_BEGIN
+    if (pasic::zend_host::graphics_active()) {
+        pasic::zend_host::graphics().color(fg, bg);
+    } else {
+        require_console();
+        console().color(fg, bg);
+    }
+    GUARD_END
+}
+// SCREEN 0 leaves graphics; other modes need the graphics capability.
+RT_FUNCTION(screen) {
+    zend_long mode, colorswitch, apage, vpage;
+    ARGS("llll", &mode, &colorswitch, &apage, &vpage);
+    GUARD_BEGIN
+    namespace zh = pasic::zend_host;
+    if (mode == 0 || (mode == -1 && !zh::graphics_active())) {
+        if (zh::graphics_active()) {
+            zh::graphics().screen(0, -1, -1, -1);
+        } else if (console_capability()) {
+            console().screen(mode < 0 ? 0 : mode);
+        }
+    } else if (zh::graphics_capability()) {
+        zh::graphics().screen(mode, colorswitch, apage, vpage);
+    } else {
+        require_console();
+        console().screen(mode);
+    }
+    GUARD_END
+}
+
 // ---- console (registered in the CLI only)
 
-RT_FUNCTION(cls) { zend_long m; ARGS("l", &m); GUARD_BEGIN console().cls(m); GUARD_END }
 RT_FUNCTION(locate) {
     zend_long row, col, cursor;
     ARGS("lll", &row, &col, &cursor);
     GUARD_BEGIN console().locate(row, col, cursor); GUARD_END
 }
-RT_FUNCTION(color) {
-    zend_long fg, bg;
-    ARGS("ll", &fg, &bg);
-    GUARD_BEGIN console().color(fg, bg); GUARD_END
-}
-RT_FUNCTION(screen) { zend_long m; ARGS("l", &m); GUARD_BEGIN console().screen(m); GUARD_END }
 RT_FUNCTION(width) {
     zend_long cols, rows;
     ARGS("ll", &cols, &rows);
@@ -1467,13 +1516,14 @@ static const zend_function_entry pasic_functions[] = {
     RT_ENTRY(eof) RT_ENTRY(lof) RT_ENTRY(freefile) RT_ENTRY(kill)
     RT_ENTRY(program_init) RT_ENTRY(on_error_goto) RT_ENTRY(raise) RT_ENTRY(err) RT_ENTRY(erl)
     RT_ENTRY(err_description) RT_ENTRY(end_program) RT_ENTRY(error_trap)
+    RT_ENTRY(cls) RT_ENTRY(color) RT_ENTRY(screen)
     PHP_FE(pasic_version, arginfo_pasic_version)
     PHP_FE_END
 };
 
 // Console capability: registered only when the SAPI is the CLI.
 static const zend_function_entry pasic_console_functions[] = {
-    RT_ENTRY(cls) RT_ENTRY(locate) RT_ENTRY(color) RT_ENTRY(screen) RT_ENTRY(width) RT_ENTRY(view_print)
+    RT_ENTRY(locate) RT_ENTRY(width) RT_ENTRY(view_print)
     RT_ENTRY(beep) RT_ENTRY(inkey) RT_ENTRY(csrlin) RT_ENTRY(pos) RT_ENTRY(peek) RT_ENTRY(poke)
     RT_ENTRY(def_seg) RT_ENTRY(varseg) RT_ENTRY(varptr) RT_ENTRY(call_absolute)
     RT_ENTRY(play) RT_ENTRY(sound) RT_ENTRY(play_count)
@@ -1514,6 +1564,7 @@ zend_op_array* pasic_compile_file(zend_file_handle* file_handle, int type) {
     zend_string* path = file_handle->opened_path ? file_handle->opened_path : file_handle->filename;
     pasic::ir::LowerOptions options;
     options.console = console_capability();
+    options.graphics = pasic::zend_host::graphics_capability();
     options.php_constant = pasic::zend_host::compile_time_constant;
     return pasic::zend_backend::compile(std::string_view(buf, len), path, options, pasic::zend_host::source_reader());
 }
@@ -1555,6 +1606,8 @@ static PHP_MINIT_FUNCTION(pasic) {
     pasic::zend_host::register_record_class();
     zend_register_functions(nullptr, pasic::zend_host::interop_functions, nullptr, type);
     zend_register_functions(nullptr, pasic::zend_host::record_functions, nullptr, type);
+    zend_register_functions(nullptr, pasic::zend_host::graphics_functions, nullptr, type);
+    pasic::zend_host::graphics_startup();
     if (is_cli()) {
         zend_register_functions(nullptr, pasic_console_functions, nullptr, type);
         previous_error_cb = zend_error_cb;
@@ -1584,6 +1637,7 @@ static PHP_RINIT_FUNCTION(pasic) {
 static PHP_RSHUTDOWN_FUNCTION(pasic) {
     shutdown_speaker();
     shutdown_console();
+    pasic::zend_host::graphics_request_end();
     delete PASIC_G(state);
     PASIC_G(state) = nullptr;
     pasic::zend_host::records_request_end();
@@ -1595,13 +1649,22 @@ static PHP_MINFO_FUNCTION(pasic) {
     php_info_print_table_row(2, "PASIC support", "enabled");
     php_info_print_table_row(2, "Version", PHP_PASIC_VERSION);
     php_info_print_table_row(2, "Console capability", console_capability() ? "yes" : "no");
+    php_info_print_table_row(2, "Graphics capability", pasic::zend_host::graphics_capability() ? "yes" : "no");
     php_info_print_table_row(2, "Audio library", rt::audio_library().c_str());
     php_info_print_table_end();
     DISPLAY_INI_ENTRIES();
 }
 
+// gd, when loaded, starts first: MINIT looks up its image helper.
+static const zend_module_dep pasic_deps[] = {
+    ZEND_MOD_OPTIONAL("gd")
+    ZEND_MOD_END
+};
+
 zend_module_entry pasic_module_entry = {
-    STANDARD_MODULE_HEADER,
+    STANDARD_MODULE_HEADER_EX,
+    nullptr,
+    pasic_deps,
     "pasic",
     pasic_functions,
     PHP_MINIT(pasic),

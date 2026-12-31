@@ -27,6 +27,8 @@ These are described with the QuickBASIC feature they extend:
 | No size limits for strings and arrays; 64-bit integers | [Data types](../qbasic/types.md) |
 | File names can be PHP stream URLs (`php://memory`, `compress.zlib://…`) | [Files](../qbasic/files.md#file-names-are-php-stream-names) |
 | Audio recording to WAV, printer output to a file | [Console programs](../qbasic/console.md) |
+| `IMAGE@`, the screen as a PHP `GdImage`; `SCREEN IMAGE img@`, drawing into PHP's images | [Graphics](../qbasic/graphics.md#image) |
+| `IPRINT`, text drawn into the image | [Graphics](../qbasic/graphics.md#iprint) |
 
 ## Planned
 
@@ -35,4 +37,4 @@ These are described with the QuickBASIC feature they extend:
 
 ## Where the extensions work
 
-The PHP features need PHP. The `pasic --run` interpreter compiles programs that use them, but raises error 73 (`Advanced feature unavailable`) when one of them runs.
+The PHP features need PHP. The `pasic --run` interpreter compiles programs that use them, but raises error 73 (`Advanced feature unavailable`) when one of them runs. It draws graphics into memory, so `IPRINT` works there, but `IMAGE@` and `SCREEN IMAGE` raise error 73.

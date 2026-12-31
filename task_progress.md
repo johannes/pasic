@@ -43,8 +43,10 @@ See the roadmap in DESIGN.md (§23) and the open decisions (§24).
 - [ ] Array parameters for PHP callers
 - [ ] ON ERROR RESUME NEXT, ON LOCAL ERROR GOTO
 - [x] CI on GitHub Actions (build and test, docs on GitHub Pages)
-- [x] PIE packaging and tag-driven releases with Linux binaries (0.1.0, 0.2.0)
+- [x] PIE packaging and tag-driven releases with Linux binaries (0.1.0, 0.2.0, 0.3.0)
 - [x] Example website (examples/website), user documentation incl. How it works and NIBBLES
 - [x] PHP guard header `<?php … __halt_compiler(); ?>` (DESIGN.md §4.1)
+- [x] Graphics capability (docs/GRAPHICS.md): SCREEN 1, 2, 7–9, 11–13 into GD images, drawing statements, GET/PUT, pages, IMAGE@, SCREEN IMAGE, IPRINT with PASIC's own CP437 font; the website's logo
+- [ ] Graphics: terminal display of the graphics screen, PNG snapshots (docs/GRAPHICS.md phase 3); pixel comparison with QuickBASIC 4.5
 - [ ] PHP versions other than 8.4; ZTS builds; macOS/Windows release binaries
 - [ ] Error-number table (DESIGN.md §24 item 13); input streams on web SAPIs (§24 item 12)

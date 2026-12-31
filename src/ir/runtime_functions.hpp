@@ -5,7 +5,7 @@
 // Operations implemented by the runtime library or the host, named
 // abstractly; each backend maps them to its own calls. `chan` arguments are
 // output/input channels: 0 the screen (host output stream), -1 the printer,
-// n > 0 file number n.
+// n > 0 file number n, -2 the graphics screen (IPRINT).
 #define PASIC_RUNTIME_FUNCTIONS(X)                                                         \
     /* PRINT, LPRINT, PRINT #, WRITE */                                                    \
     X(PrintString, "print_string")    /* (chan, s) */                                      \
@@ -159,7 +159,8 @@
     X(Cls, "cls")                     /* (mode or -1) */                                   \
     X(Locate, "locate")               /* (row, col, cursor) -1: unchanged */               \
     X(Color, "color")                 /* (fg, bg) -1: unchanged */                         \
-    X(Screen, "screen")               /* (mode) */                                         \
+    X(Screen, "screen")               /* (mode, colorswitch, apage, vpage) -1: not given;  \
+                                         graphics modes need the graphics capability */     \
     X(Width, "width")                 /* (cols, rows) -1: unchanged */                     \
     X(ViewPrint, "view_print")        /* (top, bottom) 0, 0: whole screen */               \
     X(Beep, "beep")                   /* () */                                             \
@@ -174,4 +175,36 @@
     X(CallAbsolute, "call_absolute")  /* (offset) run emulated x86 code */                \
     X(Play, "play")                   /* (music) PLAY macro language */                    \
     X(Sound, "sound")                 /* (frequency, ticks) */                             \
-    X(PlayCount, "play_count")        /* (n) -> i  PLAY(n): notes in background queue */
+    X(PlayCount, "play_count")        /* (n) -> i  PLAY(n): notes in background queue */   \
+    /* graphics capability (docs/GRAPHICS.md); CLS, COLOR, SCREEN go to graphics in a    \
+       graphics mode. Points: x, y (doubles), step (0/1). Colours -1: not given. */       \
+    X(ScreenImage, "screen_image")    /* (image) SCREEN IMAGE: draw into a GD image */     \
+    X(Image, "image")                 /* (page or -1) -> opaque GD image  IMAGE@ */        \
+    X(Pset, "pset")                   /* (x, y, step, colour, preset) */                   \
+    X(Line, "line")                   /* (has_start, x1, y1, step1, x2, y2, step2, colour, \
+                                         box 0/1 B/2 BF, style or -1) */                    \
+    X(Circle, "circle")               /* (x, y, step, radius, colour, start, end, aspect)  \
+                                         angles and aspect NaN when not given */            \
+    X(Paint, "paint")                 /* (x, y, step, colour, tile$ or "", border) */      \
+    X(Draw, "draw")                   /* (commands) */                                     \
+    X(Point, "point")                 /* (x, y) -> i  attribute, -1 outside the view */    \
+    X(PointInfo, "point_info")        /* (n) -> d  POINT(n) */                             \
+    X(Pmap, "pmap")                   /* (value, n) -> d */                                \
+    X(View, "view")                   /* (screen, x1, y1, x2, y2, fill, border) */         \
+    X(ViewReset, "view_reset")        /* () VIEW */                                        \
+    X(Window, "window")               /* (screen, x1, y1, x2, y2) */                       \
+    X(WindowReset, "window_reset")    /* () WINDOW */                                      \
+    X(Palette, "palette")             /* (attribute, colour) */                            \
+    X(PaletteReset, "palette_reset")  /* () PALETTE */                                     \
+    X(PaletteUsing, "palette_using")  /* (elements$, element) colours from ArrayBytes */   \
+    X(GraphicsGet, "graphics_get")    /* (x1, y1, step1, x2, y2, step2) -> s  GET image */ \
+    X(GraphicsPut, "graphics_put")    /* (x, y, step, image$, verb 0-4) PUT */             \
+    X(Pcopy, "pcopy")                 /* (source, destination) */                          \
+    X(TextPosition, "text_position")  /* (has_position, x, y, step) IPRINT start; chan -2 \
+                                         is the image text */                               \
+    X(ArrayBytes, "array_bytes")      /* (array, key, element) -> s  elements from `key`   \
+                                         to the end as bytes; element: 2 or 4 integer bytes,  \
+                                         -4 or -8 float bytes  graphics GET/PUT arrays */    \
+    X(ArrayFromBytes, "array_from_bytes") /* (array, key, element, s) -> array with the    \
+                                         elements from `key` set from s; error 5 if s does   \
+                                         not fit */

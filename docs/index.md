@@ -28,7 +28,8 @@ These pages assume that you know QuickBASIC or QBasic. They do not explain BASIC
 | `SINGLE` / `DOUBLE` | 32 / 64-bit floating point | Both are 64-bit doubles |
 | Line numbers | Optional | Optional; they are labels |
 | Text screen, keyboard, sound | Always | Only in the PHP command line ([console](qbasic/console.md)) |
-| Graphics, hardware ports, `SHELL`, `CHAIN` | Yes | No ([left out](qbasic/unsupported.md)) |
+| Graphics | On the screen | Into PHP's GD images, with the gd extension ([graphics](qbasic/graphics.md)) |
+| Hardware ports, `SHELL`, `CHAIN` | Yes | No ([left out](qbasic/unsupported.md)) |
 | Libraries | `$INCLUDE`, `COMMON`, linked modules | [`LOAD`](extensions/load.md) for `.bas` and `.php` files |
 | Foreign calls | `CALL ABSOLUTE`, `CALL INTERRUPT`, `DECLARE … CDECL` | [PHP functions](extensions/php-functions.md), [objects](extensions/objects.md) |
 

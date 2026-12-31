@@ -1,0 +1,6 @@
+
+Parse error: PSET needs the graphics capability (the PHP gd extension) (and 2 more)
+  line 4:1: IPRINT needs the graphics capability (the PHP gd extension)
+  line 5:6: IMAGE@ needs the graphics capability (the PHP gd extension)
+  in graphics_without_gd.bas on line 3
+exit: 255

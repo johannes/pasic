@@ -10,7 +10,7 @@ PASIC (PHP Advanced BASIC Interpreter / Compiler) is a BASIC dialect implemented
 
 Its primary language reference is QuickBASIC 4.5 (and QBasic 1.1, its subset), adapted for integration with PHP. PASIC compiles BASIC source code into Zend opcodes so that the Zend VM executes PASIC programs. The Zend VM is the primary backend; the compiler is structured so that further backends can be added (see section 3.3).
 
-PASIC programs run in any environment PHP runs in — CLI and web SAPIs alike. The language therefore covers QuickBASIC's general-purpose core and leaves out features that only make sense on a DOS text console or VGA screen (see section 14.8).
+PASIC programs run in any environment PHP runs in — CLI and web SAPIs alike. The language therefore covers QuickBASIC's general-purpose core and leaves out features that only make sense on a DOS machine (see section 14.8). The text console and graphics are capabilities that hosts provide where they make sense (sections 14.9 and 14.10).
 
 The project has two interoperability directions:
 
@@ -129,7 +129,7 @@ Further backends are possible (section 23, "Later"); none is planned yet.
 
 The IR interpreter is a test and reference tool, not a production execution path. It has no PHP host, so PHP interop features (`\` calls, `@` values, superglobal helpers, `LOAD "*.php"`) are unavailable there.
 
-*Current state:* the interpreter (`src/interp/`, module `pasic.interp`) runs with `pasic --run file.bas [arguments]`. Its host offers standard input and output, files through C stdio, `ENVIRON$`, and `COMMAND$`. It has no console capability, so programs are compiled with `LowerOptions::console = false`, and console statements are compile errors. PHP interop compiles but raises error 73 (`Advanced feature unavailable`) when it runs. Its values mirror the Zend representation: arrays carry their bounds and store elements at key 1 + row-major offset, records map field names to values, and both are copied on write (on Zend, records are objects, docs/RECORDCLASSES.md; the IR's record operations give both the same semantics). Arguments are by reference: variables share their storage, and array elements and record fields are copied in and back out. The golden suite runs the Zend cases through it as well (`interp/…`) and compares them with the same expected output, except cases that need PHP or the console.
+*Current state:* the interpreter (`src/interp/`, module `pasic.interp`) runs with `pasic --run file.bas [arguments]`. Its host offers standard input and output, files through C stdio, `ENVIRON$`, `COMMAND$`, and graphics in memory (section 14.10). It has no console capability, so programs are compiled with `LowerOptions::console = false`, and console statements are compile errors. PHP interop compiles but raises error 73 (`Advanced feature unavailable`) when it runs. Its values mirror the Zend representation: arrays carry their bounds and store elements at key 1 + row-major offset, records map field names to values, and both are copied on write (on Zend, records are objects, docs/RECORDCLASSES.md; the IR's record operations give both the same semantics). Arguments are by reference: variables share their storage, and array elements and record fields are copied in and back out. The golden suite runs the Zend cases through it as well (`interp/…`) and compares them with the same expected output, except cases that need PHP or the console.
 
 The IR must stay backend-neutral: no Zend opcode numbers, zval layouts, or other backend details may leak into it.
 
@@ -787,11 +787,12 @@ This requires a PASIC return-address stack or equivalent execution state. On Zen
 
 ### 14.8 Deliberately excluded QuickBASIC features
 
-These are tied to VGA hardware, the PC speaker, hardware events, or the DOS process model. On a web SAPI they have no sensible meaning:
+These are tied to PC hardware, hardware events, or the DOS process model. On a web SAPI they have no sensible meaning:
 
 | Feature | Reason / replacement |
 |---|---|
-| `SCREEN` modes other than 0, `PSET`, `PRESET`, `LINE` (graphics), `CIRCLE`, `DRAW`, `PAINT`, `PALETTE`, graphics `VIEW`, `WINDOW`, `PCOPY`, `GET`/`PUT` (graphics) | VGA graphics |
+| `SCREEN` 3, 4, and 10 | Hercules, Olivetti, and monochrome EGA modes; the other modes draw into images (section 14.10) |
+| `DRAW` with `X` or `=` + `VARPTR$` | Substrings by address; raises error 5 |
 | `KEY`, `ON KEY`, `ON TIMER`, `ON PLAY`, `ON PEN`, `ON STRIG`, `ON COM` | Keyboard and hardware event trapping |
 | `PLAY` with `X` or `=` + `VARPTR$` | Substrings by address; raises error 5 |
 | `LPOS` | Printer position |
@@ -800,7 +801,7 @@ These are tied to VGA hardware, the PC speaker, hardware events, or the DOS proc
 | `DEF FN` | Legacy; use `FUNCTION` |
 | `SLEEP` | Blocks a web worker; use `\USLEEP` explicitly if needed |
 
-The text screen, keyboard, speaker, printer, and the most common memory tricks are available in the PHP CLI as the console capability (section 14.9).
+The text screen, keyboard, speaker, printer, and the most common memory tricks are available in the PHP CLI as the console capability (section 14.9). Graphics draw into PHP images as the graphics capability (section 14.10).
 
 ### 14.9 Console capability (PHP CLI only)
 
@@ -834,7 +835,24 @@ Music takes real time only when the console renders to a terminal (`ansi`). In s
 
 The audio device is opened through miniaudio (third_party/, DEPENDENCIES.md). It loads the platform's audio system at run time: PipeWire, PulseAudio, ALSA, or JACK on Linux; CoreAudio on macOS; WASAPI or DirectSound on Windows. Without one, sound is silent and timing is unchanged.
 
+`SCREEN`, `COLOR`, and `CLS` are shared with the graphics capability (section 14.10): in a graphics mode they act on the graphics screen, in text mode on the console. They compile with either capability.
+
 The DOS memory emulation is deliberately small: a 1 MiB byte array (`PEEK`/`POKE` relative to `DEF SEG`; the BIOS keyboard flags at 0:0417 exist), `VARSEG`/`VARPTR` give each variable its own emulated segment, and `CALL ABSOLUTE` interprets a tiny x86 subset — `MOV` with immediates, `INT 10h` functions 02h (set cursor) and 06h/07h (scroll window) on the console, `RETF`/`RET`. Anything else raises error 5. This covers the scroll routines QBasic's sample programs (for example `MONEY.BAS`) poke into an array.
+
+### 14.10 Graphics capability
+
+QuickBASIC's graphics draw into images of PHP's gd extension; docs/GRAPHICS.md is the full design. The capability (`LowerOptions::graphics`) exists where the host can make images: the Zend host in every SAPI when gd is loaded (and its image layout checks out), the IR interpreter always, with in-memory surfaces. Elsewhere the statements are compile errors ("PSET needs the graphics capability (the PHP gd extension)").
+
+| Group | Statements and functions |
+|---|---|
+| Modes | `SCREEN` 1, 2, 7, 8, 9, 11, 12, 13 with pages (`apage`, `vpage`), `SCREEN 0` back to text, `COLOR` and `CLS` per mode |
+| Drawing | `PSET`, `PRESET`, `LINE` (styles, `B`, `BF`), `CIRCLE` (arcs, aspect), `PAINT` (colour or tile), `DRAW` |
+| Coordinates | `VIEW`, `WINDOW`, `PMAP`, `POINT(x, y)`, `POINT(n)` |
+| Palette | `PALETTE`, `PALETTE USING` |
+| Images | graphics `GET`/`PUT` (QuickBASIC's array layout), `PCOPY` |
+| PASIC extensions | `IMAGE@` (the active page as a `GdImage`), `SCREEN IMAGE img@` (draw into a PHP image of any size, palette or true colour), `IPRINT` (text drawn into the image with PASIC's own CP437 font, formatted as `PRINT`) |
+
+Pages are GD palette images that PHP's `imagecreate()` makes; BASIC sets their pixels directly, through a mirror of the head of libgd's image struct, so PHP's image functions and BASIC's statements work on the same image, one after the other. The algorithms (lines, circles, fill, `DRAW`) are the runtime library's (`src/runtime/graphics.cpp`), so both backends draw the same pixels. `PRINT` never draws into the image: it stays with the console or the output stream.
 
 ## 15. Error handling
 
@@ -1172,7 +1190,7 @@ The original source should be treated as a reference for behavior and historical
 
 ## 23. Version roadmap
 
-Released: 0.1.0 (V1 and most of V2), 0.2.0 (PHP guard header, section 4.1). Items without a mark are done; **open** marks the remaining work.
+Released: 0.1.0 (V1 and most of V2), 0.2.0 (PHP guard header, section 4.1), 0.3.0 (graphics, section 14.10). Items without a mark are done; **open** marks the remaining work.
 
 ### V1 — Core language and PHP interoperability (complete)
 
@@ -1223,6 +1241,16 @@ Classic programs that drive the text screen run through the console capability (
 - Text screen, keyboard, `PLAY`/`SOUND`/`BEEP` with audio output (miniaudio), `LPRINT` to a file, DOS memory and a `CALL ABSOLUTE` subset
 - QBasic's `MONEY.BAS` and `NIBBLES.BAS` run unchanged
 - **Open:** the Zend host on Windows: `src/zend/php_pasic.cpp` uses POSIX calls (`read`, `usleep`); the Windows terminal code is compiled with mingw-w64 but has not run
+
+### Graphics
+
+QuickBASIC's graphics into PHP's GD images, in every SAPI (section 14.10, docs/GRAPHICS.md):
+
+- `SCREEN` 1, 2, 7–9, 11–13 with pages; all drawing statements, `POINT`, `PMAP`, `VIEW`, `WINDOW`, `PALETTE`, graphics `GET`/`PUT`, `PCOPY`
+- `IMAGE@`, `SCREEN IMAGE`, `IPRINT` with PASIC's own CP437 font in 8×8, 8×14, and 8×16
+- The address book website draws its logo with them
+- **Open:** showing the graphics screen in a terminal (kitty, sixel, or half blocks) with the console's text over it, and PNG snapshots (`pasic.graphics`)
+- **Open:** checking the pixels against QuickBASIC 4.5's own (`CIRCLE` aspects and arcs, `PAINT`, `DRAW`)
 
 ### Distribution
 

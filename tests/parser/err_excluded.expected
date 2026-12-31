@@ -1,9 +1,7 @@
-err_excluded.bas:2:1: error: LINE (graphics) is not supported in PASIC; did you mean LINE INPUT?
-err_excluded.bas:3:1: error: PALETTE is not supported in PASIC (VGA graphics)
-err_excluded.bas:4:1: error: SHELL is not supported in PASIC (DOS process model; use LOAD or PHP functions)
-err_excluded.bas:5:1: error: DEF FN is not supported in PASIC (legacy; use FUNCTION)
-err_excluded.bas:6:10: error: ON ERROR GOSUB does not exist in QuickBASIC; use ON ERROR GOTO with RESUME
-err_excluded.bas:7:4: error: ON TIMER event trapping is not supported in PASIC
-err_excluded.bas:8:1: error: SLEEP is not supported in PASIC (would block a web worker; call \USLEEP explicitly)
-err_excluded.bas:9:1: error: BLOAD is not supported in PASIC (memory and hardware access)
+err_excluded.bas:1:1: error: SHELL is not supported in PASIC (DOS process model; use LOAD or PHP functions)
+err_excluded.bas:2:1: error: DEF FN is not supported in PASIC (legacy; use FUNCTION)
+err_excluded.bas:3:10: error: ON ERROR GOSUB does not exist in QuickBASIC; use ON ERROR GOTO with RESUME
+err_excluded.bas:4:4: error: ON TIMER event trapping is not supported in PASIC
+err_excluded.bas:5:1: error: SLEEP is not supported in PASIC (would block a web worker; call \USLEEP explicitly)
+err_excluded.bas:6:1: error: BLOAD is not supported in PASIC (memory and hardware access)
 exit: 1

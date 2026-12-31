@@ -1,6 +1,3 @@
-SCREEN 12
-LINE (0, 0)-(10, 10)
-PALETTE 1, 2
 SHELL "dir"
 DEF FNsq(x) = x * x
 ON ERROR GOSUB Handler

@@ -170,6 +170,13 @@ struct PhpCallStmt : Statement {
     void print(Printer& p) const override;
 };
 
+// A point in a graphics statement: [STEP](x, y) (docs/GRAPHICS.md).
+struct GraphicsPoint {
+    bool step = false;
+    ExprPtr x;
+    ExprPtr y;
+};
+
 struct PrintItem {
     enum class Kind { Expr, Semicolon, Comma } kind;
     ExprPtr expr;  // for Kind::Expr
@@ -179,6 +186,8 @@ struct PrintStmt : Statement {
     ExprPtr file;          // PRINT #n, ... (null for the screen)
     bool printer = false;  // LPRINT
     ExprPtr using_format;  // PRINT USING fmt$; ...
+    bool image = false;    // IPRINT: drawn into the graphics screen
+    std::optional<GraphicsPoint> position;  // IPRINT [STEP](x, y),
     std::vector<PrintItem> items;
     void print(Printer& p) const override;
 };
@@ -488,6 +497,20 @@ struct LsetStmt : Statement {
 struct CommandStmt : Statement {
     std::string keyword;  // upper case, e.g. "LOCATE", "VIEW PRINT", "DEF SEG"
     ExprList args;
+    void print(Printer& p) const override;
+};
+
+// Graphics statements (docs/GRAPHICS.md): PSET, PRESET, LINE, CIRCLE,
+// PAINT, DRAW, VIEW, WINDOW, PALETTE, PCOPY, GET and PUT (graphics), and
+// SCREEN IMAGE. Omitted arguments are null.
+struct GraphicsStmt : Statement {
+    std::string keyword;                  // upper case: "PSET", "PALETTE USING", ...
+    std::optional<GraphicsPoint> first;   // (x1, y1)
+    std::optional<GraphicsPoint> second;  // -(x2, y2)
+    bool screen = false;                  // VIEW SCREEN, WINDOW SCREEN
+    std::string option;                   // LINE: B or BF; PUT: PSET, PRESET, AND, OR, XOR
+    ExprList args;                        // further arguments
+    ExprPtr array;                        // GET, PUT, PALETTE USING: the array element
     void print(Printer& p) const override;
 };
 

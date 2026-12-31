@@ -138,6 +138,18 @@ Result<void> Lowerer::require_console(SourceLocation loc, std::string_view what)
                                        what));
 }
 
+Result<void> Lowerer::require_graphics(SourceLocation loc, std::string_view what) const {
+    if (options_.graphics) return {};
+    return make_error(loc, std::format("{} needs the graphics capability (the PHP gd extension)", what));
+}
+
+Result<void> Lowerer::require_screen(SourceLocation loc, std::string_view what) const {
+    if (options_.console || options_.graphics) return {};
+    return make_error(loc, std::format("{} needs the console capability (PHP CLI only, see pasic.console) "
+                                       "or the graphics capability (the PHP gd extension)",
+                                       what));
+}
+
 void Lowerer::report(Diagnostic d) {
     // The handler pass lowers module-level code a second time; report each
     // problem once.

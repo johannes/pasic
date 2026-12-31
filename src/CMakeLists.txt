@@ -18,6 +18,10 @@ add_library(pasic_frontend STATIC
     runtime/terminal.cpp
     runtime/terminal_windows.cpp  # empty unless _WIN32
     runtime/sound.cpp
+    runtime/graphics.cpp
+    runtime/font.cpp
+    parser/graphics_statements.cpp
+    ir/lower_graphics.cpp
 )
 # C++20 named modules (DESIGN.md section 21.1): one module per directory,
 # partitions per former header. Macros live in common/macros.hpp and
@@ -40,6 +44,7 @@ target_sources(pasic_frontend PUBLIC FILE_SET CXX_MODULES FILES
     runtime/console.cppm
     runtime/terminal.cppm
     runtime/sound.cppm
+    runtime/graphics.cppm
     runtime/module.cppm
 )
 target_include_directories(pasic_frontend PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
@@ -83,6 +88,7 @@ if(PHP_CONFIG)
         zend/zend_backend.cpp
         zend/interop.cpp
         zend/records.cpp
+        zend/graphics.cpp
     )
     target_compile_options(pasic_php PRIVATE ${PHP_INCLUDES}
         # PHP headers are C; silence warnings that only apply to C++ users.

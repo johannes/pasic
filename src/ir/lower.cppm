@@ -32,6 +32,9 @@ struct LowerOptions {
     // Console capability: screen, cursor, colors, keyboard, printer, and
     // the emulated DOS memory model. Provided by the PHP CLI host.
     bool console = false;
+    // Graphics capability (docs/GRAPHICS.md): SCREEN modes, drawing,
+    // IPRINT. The Zend host offers it when the gd extension is loaded.
+    bool graphics = false;
     // PHP constants whose value is fixed for the PHP build (`CONST X =
     // \PHP_INT_MAX`): folded at compile time. nullopt: looked up at run time.
     std::function<std::optional<PhpConstantValue>(std::string_view name)> php_constant = {};
@@ -90,6 +93,9 @@ public:
 
     const LowerOptions& options() const { return options_; }
     Result<void> require_console(SourceLocation loc, std::string_view what) const;
+    Result<void> require_graphics(SourceLocation loc, std::string_view what) const;
+    // CLS, COLOR, SCREEN: the console or the graphics capability.
+    Result<void> require_screen(SourceLocation loc, std::string_view what) const;
 
     Result<void> statements(const ast::StmtList& body);
     Result<Value> expression(const ast::Expression& e);
@@ -160,6 +166,10 @@ public:
     std::optional<Result<Value>> php_array_function(const ast::NameExpr& n);
     Result<void> item_assign(const ast::NameExpr& item, const ast::Expression& value, SourceLocation loc);
     Result<void> php_array_statement(const ast::CommandStmt& s);  // APPEND, REMOVE, FROMARRAY
+    // Graphics (docs/GRAPHICS.md, lower_graphics.cpp).
+    Result<void> graphics_statement(const ast::GraphicsStmt& s);
+    Result<void> graphics_point(const ast::GraphicsPoint& pt, std::vector<Value>& args);
+    std::optional<Result<Value>> graphics_function(const ast::NameExpr& n);  // POINT, PMAP, IMAGE@
 
     // ---- procedures, scopes, declarations ----------------------------------
 

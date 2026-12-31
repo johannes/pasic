@@ -1,6 +1,6 @@
 # QuickBASIC compatibility
 
-PASIC implements the general-purpose language of QuickBASIC 4.5 and QBasic 1.1. A typical QuickBASIC program that does not use graphics compiles with few or no changes. The pages in this section go through the language area by area. Each one says what works as in QuickBASIC and then lists the differences.
+PASIC implements the general-purpose language of QuickBASIC 4.5 and QBasic 1.1. A typical QuickBASIC program compiles with few or no changes. The pages in this section go through the language area by area. Each one says what works as in QuickBASIC and then lists the differences.
 
 | Page | Covers |
 |---|---|
@@ -22,7 +22,7 @@ These are the differences that most often matter when porting a program:
 
 1. **Integers are 64 bits wide.** `INTEGER` and `LONG` are the same type. Programs that rely on overflow at 32767, or on 16-bit wrap-around, behave differently. [More](types.md#integers)
 2. **`SINGLE` is `DOUBLE`.** Calculations are more precise, and `PRINT` shows up to 16 digits instead of 7. [More](types.md#floating-point-numbers)
-3. **Graphics are not supported.** `SCREEN` modes other than 0, `PSET`, `LINE`, `CIRCLE`, `DRAW`, and so on are compile errors. [More](unsupported.md)
+3. **Graphics draw into PHP images.** `SCREEN 12`, `LINE`, `CIRCLE`, `PAINT` and the rest set the pixels of a GD image, which PHP can send or save; nothing is shown on a screen. They need PHP's gd extension. [More](graphics.md)
 4. **The text screen and keyboard exist only in the PHP command line.** On a web server, `CLS`, `LOCATE`, `INKEY$`, and the other console statements are compile errors. `PRINT` and `INPUT` work everywhere. [More](console.md)
 5. **No `DEF FN`, `COMMON`, `CHAIN`, `SHELL`, or `SLEEP`.** Use `FUNCTION`, [`LOAD`](../extensions/load.md), and PHP functions. [More](unsupported.md)
 6. **`ON ERROR` traps PHP exceptions as well.** `ERR$` gives a description, and `ERL` is the physical line in the file, even when the program has line numbers. [More](errors.md)

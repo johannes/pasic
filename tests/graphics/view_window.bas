@@ -1,0 +1,23 @@
+' VIEW, WINDOW, PMAP, POINT(n), and CLS of a viewport
+DEFINT A-Z
+LOAD "show.inc.bas"
+SCREEN 13
+VIEW (2, 2)-(9, 7), 1, 2
+PSET (0, 0), 4
+LINE (5, 2)-(20, 2), 5
+PRINT POINT(0), POINT(1)
+Show 0, 0, 11, 9
+PRINT
+WINDOW (0, 0)-(70, 50)
+PRINT PMAP(70, 0); PMAP(0, 1); PMAP(7, 2); PMAP(0, 3)
+PSET (35, 25), 6
+PRINT POINT(0); POINT(1); POINT(2); POINT(3)
+VIEW
+WINDOW SCREEN (0, 0)-(31, 19)
+PRINT PMAP(31, 0); PMAP(19, 1)
+WINDOW
+CLS
+VIEW SCREEN (1, 1)-(4, 3)
+LINE (0, 0)-(10, 10), 7, BF
+VIEW
+Show 0, 0, 6, 4

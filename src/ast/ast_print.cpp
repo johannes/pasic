@@ -181,8 +181,15 @@ void CallStmt::print(Printer& p) const {
 
 void PhpCallStmt::print(Printer& p) const { p.line("PHPCALL " + expr_str(call.get())); }
 
+namespace {
+std::string point_str(const GraphicsPoint& pt) {
+    return std::format("{}({}, {})", pt.step ? "STEP" : "", expr_str(pt.x.get()), expr_str(pt.y.get()));
+}
+}  // namespace
+
 void PrintStmt::print(Printer& p) const {
-    std::string line = printer ? "LPRINT" : "PRINT";
+    std::string line = printer ? "LPRINT" : image ? "IPRINT" : "PRINT";
+    if (position) line += " " + point_str(*position) + ",";
     if (file) line += " #" + expr_str(file.get()) + ",";
     if (using_format) line += " USING " + expr_str(using_format.get()) + " ;";
     for (const auto& item : items) {
@@ -462,6 +469,33 @@ void CommandStmt::print(Printer& p) const {
         line += i ? ", " : " ";
         line += args[i] ? expr_str(args[i].get()) : "_";
     }
+    p.line(line);
+}
+
+void GraphicsStmt::print(Printer& p) const {
+    std::string line = keyword;
+    if (screen) line += " SCREEN";
+    if (first) line += " " + point_str(*first);
+    if (second) line += (first ? "-" : " -") + point_str(*second);
+    bool any = first || second;
+    if (keyword == "LINE") {
+        // LINE ..., colour, B|BF, style
+        auto arg = [&](std::size_t i) { return i < args.size() && args[i] ? expr_str(args[i].get()) : std::string(); };
+        std::string tail = ", " + arg(0) + ", " + option + ", " + arg(1);
+        while (tail.ends_with(", ")) tail.resize(tail.size() - 2);
+        p.line(line + tail);
+        return;
+    }
+    for (const auto& a : args) {
+        line += any ? ", " : " ";
+        line += a ? expr_str(a.get()) : "_";
+        any = true;
+    }
+    if (array) {
+        line += any ? ", " : " ";
+        line += expr_str(array.get());
+    }
+    if (!option.empty()) line += ", " + option;
     p.line(line);
 }
 
