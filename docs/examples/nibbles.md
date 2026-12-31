@@ -28,7 +28,7 @@ tests/nibbles/fetch.sh                        # downloads NIBBLES.BAS, writes NI
 Arrow keys steer Sammy, `P` pauses, and with two players Jake uses `W`, `A`, `S`, `D`. Sound comes out of the host's speakers through PipeWire or PulseAudio, as a square wave, the way the PC speaker intended.
 
 !!! warning "Why there is a -TIMED version"
-    NIBBLES calibrates its speed at startup by timing an empty loop of 1000 iterations against `TIMER`, which ticks 18.2 times a second. On a 1990 PC that took a few ticks. On a 2026 machine running Zend opcodes it takes a few microseconds, the measurement is mostly noise, and Sammy moves several times faster than any human can steer. `NIBBLES-TIMED.BAS` waits on `TIMER` instead. The unpatched `NIBBLES.BAS` is there for the purist, and for the speedrunner.
+    NIBBLES calibrates its speed at startup by timing an empty loop of 1000 iterations against `TIMER`, which ticks 18.2 times a second. On a 1990 PC that took a few ticks. On a 2026 machine running Zend opcodes it takes a few microseconds, the measurement is mostly noise, and Sammy moves several times faster than any human can steer. `NIBBLES-TIMED.BAS` sleeps instead, with a call to PHP's `usleep()` (`\USLEEP(curSpeed * 110&)`) as long as the loop would take on a PC of the time, so it plays at the intended speed and leaves the CPU idle. The unpatched `NIBBLES.BAS` is there for the purist, and for the speedrunner.
 
 ## What the snake is made of
 

@@ -51,7 +51,7 @@ tests/nibbles/fetch.sh            # the programs are not part of the repository
 ./pasic-run tests/nibbles/NIBBLES-TIMED.BAS
 ```
 
-NIBBLES times its delay loop against `TIMER` at the start, which on a fast machine measures mostly noise, so the game runs several times too fast. `fetch.sh` also writes `NIBBLES-TIMED.BAS`, which waits on `TIMER` instead and plays at the speed the game intends.
+NIBBLES times its delay loop against `TIMER` at the start, which on a fast machine measures mostly noise, so the game runs several times too fast. `fetch.sh` also writes `NIBBLES-TIMED.BAS`, which sleeps with PHP's `usleep()` instead and plays at the speed the game intends.
 
 | ini setting | Default | Meaning |
 |---|---|---|

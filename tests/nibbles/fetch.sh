@@ -8,8 +8,10 @@
 # by timing 1000 iterations with TIMER. On a fast machine that takes a few
 # microseconds, the measurement is mostly noise, and the game runs several
 # times too fast. The copy assumes a reference machine on which 1000
-# iterations take 0.11 s (two TIMER ticks), and waits on TIMER for as long as
-# the loop would take there: input speed 50 is 50 ms per move.
+# iterations take 0.11 s (two TIMER ticks), and sleeps with PHP's usleep()
+# for as long as the loop would take there: input speed 50 is 50 ms per move.
+# The copy calls PHP, so it needs the extension, not the pasic --run
+# interpreter.
 set -eu
 dir=$(dirname "$0")
 url=https://raw.githubusercontent.com/tangentstorm/tangentlabs/master/qbasic/NIBBLES.BAS
@@ -31,10 +33,8 @@ BEGIN { ORS = "\r\n"; done = 0 }
     print "    speed = speed * .5 / .11"; done++; next
 }
 /^            FOR a# = 1 TO curSpeed: +NEXT a#/ {
-    print "            \047 as long as curSpeed iterations of the reference machine take; the"
-    print "            \047 second test ends the wait when TIMER wraps at midnight"
-    print "            delayEnd# = TIMER + curSpeed * .00011"
-    print "            DO WHILE TIMER < delayEnd# AND TIMER > delayEnd# - 1: LOOP"
+    print "            \047 Sleep as long as curSpeed iterations of the reference machine take"
+    print "            \\USLEEP(curSpeed * 110&)"
     done++; next
 }
 { print }
