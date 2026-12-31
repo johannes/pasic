@@ -222,6 +222,6 @@ After the optimizer (shown here in a `SUB` of its own, with `curSpeed` as its pa
 
 ## The fine print
 
-- PASIC changes nothing in `NIBBLES.BAS`. The regression test (`tests/nibbles/nibbles_test.sh`) plays it in `snapshot` mode, with keys from standard input and the screen printed as text.
+- PASIC changes nothing in `NIBBLES.BAS`. In [`snapshot` mode](../qbasic/console.md) (`-d pasic.console=snapshot`) it plays without a terminal, with keys from standard input and the screen printed as text.
 - `NIBBLES.BAS` is copyright Microsoft Corporation and is downloaded from a third-party mirror by `fetch.sh`; it is not distributed with PASIC.
 - No snakes were harmed in the compilation of this program. Several were harmed during the testing.
