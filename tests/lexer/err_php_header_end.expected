@@ -1,0 +1,2 @@
+err_php_header_end.bas:1:37: error: invalid PHP header: expected ';' or '?>' after '__halt_compiler()'
+exit: 1

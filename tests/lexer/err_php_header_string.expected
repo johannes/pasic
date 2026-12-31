@@ -1,0 +1,2 @@
+err_php_header_string.bas:1:12: error: invalid PHP header: unterminated string
+exit: 1

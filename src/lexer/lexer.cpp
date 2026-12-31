@@ -119,6 +119,7 @@ Result<void> Lexer::skip_blanks() {
 
 Result<std::vector<Token>> Lexer::tokenize() {
     std::vector<Token> tokens;
+    if (src_.starts_with("<?")) PASIC_CHECK(skip_php_header());
     for (;;) {
         PASIC_TRY(Token tok, next_token());
         last_kind_ = tok.kind;
@@ -127,6 +128,120 @@ Result<std::vector<Token>> Lexer::tokenize() {
         if (done) break;
     }
     return tokens;
+}
+
+// The PHP guard header (DESIGN.md section 4.1), at the start of the file:
+//
+//   "<?" ["php" ws] {statement} "__halt_compiler" "(" ")" end
+//   statement := ("exit" | "die") "(" string ")" ";"
+//              | "http_response_code" "(" integer ")" ";"
+//   end       := ";" ["?>"] | "?>"
+//
+// with any whitespace, line breaks included, between the parts. Keywords are
+// case-insensitive, as in PHP. The string is a PHP literal, single- or
+// double-quoted; PASIC skips it. The header ends its line: the program
+// starts on the next one.
+Result<void> Lexer::skip_php_header() {
+    auto newline_at = [&]() -> std::size_t {  // length of a line break here, or 0
+        if (peek() == '\r') return peek(1) == '\n' ? 2 : 1;
+        return peek() == '\n' ? 1 : 0;
+    };
+    auto skip_ws = [&] {
+        for (;;) {
+            if (is_blank(peek())) {
+                advance();
+            } else if (std::size_t n = newline_at()) {
+                pos_ += n;
+                ++line_;
+                column_ = 1;
+            } else {
+                return;
+            }
+        }
+    };
+    auto is_word_char = [](char c) { return is_alpha(c) || is_digit(c) || c == '_'; };
+    auto word = [&](std::string_view kw) {
+        if (pos_ + kw.size() > src_.size() || !iequals(src_.substr(pos_, kw.size()), kw)) return false;
+        if (is_word_char(peek(kw.size()))) return false;
+        advance(kw.size());
+        return true;
+    };
+    auto fail = [&](std::string_view what) {
+        return make_error(here(), std::format("invalid PHP header: expected {}", what));
+    };
+    auto expect = [&](char c) -> Result<void> {
+        skip_ws();
+        if (peek() != c) return fail(std::format("'{}'", c));
+        advance();
+        return {};
+    };
+
+    advance(2);  // <?
+    if (word("php")) {
+        if (!is_blank(peek()) && !newline_at()) return fail("whitespace after '<?php'");
+    }
+    for (;;) {
+        skip_ws();
+        if (word("__halt_compiler")) break;
+        if (word("exit") || word("die")) {
+            PASIC_CHECK(expect('('));
+            skip_ws();
+            char quote = peek();
+            if (quote != '"' && quote != '\'') return fail("a string in quotes");
+            SourceLocation opening = here();
+            advance();
+            for (;;) {
+                if (at_end()) return make_error(opening, "invalid PHP header: unterminated string");
+                if (peek() == quote) break;
+                if (peek() == '\\') {
+                    advance();  // the escaped character below is skipped too, even a quote
+                    if (at_end()) continue;
+                }
+                if (std::size_t n = newline_at()) {
+                    pos_ += n;
+                    ++line_;
+                    column_ = 1;
+                } else {
+                    advance();
+                }
+            }
+            advance();
+        } else if (word("http_response_code")) {
+            PASIC_CHECK(expect('('));
+            skip_ws();
+            if (!is_digit(peek())) return fail("an HTTP status code");
+            while (is_digit(peek())) advance();
+        } else {
+            return fail("'__halt_compiler();' (or 'exit(\"...\");' or 'http_response_code(...);' before it)");
+        }
+        PASIC_CHECK(expect(')'));
+        PASIC_CHECK(expect(';'));
+    }
+    PASIC_CHECK(expect('('));
+    PASIC_CHECK(expect(')'));
+    skip_ws();
+    std::uint32_t line = line_;
+    if (peek() == ';') {
+        advance();
+        line = line_;
+        skip_ws();
+    } else if (peek() != '?' || peek(1) != '>') {
+        return fail("';' or '?>' after '__halt_compiler()'");
+    }
+    if (peek() == '?' && peek(1) == '>') {
+        advance(2);
+        line = line_;
+        while (is_blank(peek())) advance();
+    } else if (line_ != line || at_end()) {
+        return {};  // no closing tag; the program starts on a later line
+    }
+    if (at_end()) return {};
+    std::size_t n = newline_at();
+    if (!n) return make_error(here(), "invalid PHP header: the program must start on the line after it");
+    pos_ += n;
+    ++line_;
+    column_ = 1;
+    return {};
 }
 
 Result<Token> Lexer::next_token() {

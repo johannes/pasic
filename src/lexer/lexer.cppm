@@ -22,6 +22,9 @@ export namespace pasic::lexer {
 //  - `_` at the end of a line (optionally followed by spaces) continues it.
 //  - `?` is shorthand for PRINT.
 //  - Numbers: 12, 1.5, .5, 1E3, 2D-4, &H1F, &O17, optional type suffix.
+//  - A file may start with a PHP guard header that stops PHP when the file
+//    runs without PASIC: `<?php exit("..."); __halt_compiler(); ?>`
+//    (DESIGN.md section 4.1). It produces no tokens.
 class Lexer {
 public:
     explicit Lexer(std::string_view source, std::uint32_t file = 0) : src_(source), file_(file) {}
@@ -31,6 +34,7 @@ public:
 
 private:
     Result<Token> next_token();
+    Result<void> skip_php_header();
     Result<Token> lex_number();
     Result<Token> lex_amp_number();
     Result<Token> lex_identifier();

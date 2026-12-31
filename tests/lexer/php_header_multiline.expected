@@ -1,0 +1,5 @@
+10:1^ identifier PRINT
+10:7 integer 1 = 1
+10:8 end of line
+11:1^ end of file
+exit: 0

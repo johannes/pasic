@@ -211,6 +211,30 @@ Lexical rules:
 
 PHP names follow PHP's normal resolution rules. PHP function calls must be fully qualified.
 
+### 4.1 PHP guard header
+
+Without the extension, PHP treats a `.bas` file as template text and sends it out as it is, source code included, for example when a web server runs PHP without PASIC. A file can therefore start with a PHP block that stops PHP, and PASIC skips it:
+
+```basic
+<?php http_response_code(500); exit("This program requires PASIC."); __halt_compiler(); ?>
+PRINT "Hello"
+```
+
+The header is recognized only at the first byte of a file; anywhere else `<?` is an error as before (a BASIC program cannot start with `<`). Its grammar, with any whitespace including line breaks between the parts and case-insensitive words, as in PHP:
+
+```
+header    := "<?" ["php" ws] {statement} "__halt_compiler" "(" ")" end
+statement := ("exit" | "die") "(" string ")" ";"
+           | "http_response_code" "(" integer ")" ";"
+end       := ";" ["?>"] | "?>"
+```
+
+- `string` is a PHP string literal in single or double quotes; PASIC skips it, backslash escapes included, without interpreting it.
+- `__halt_compiler()` is required: without it PHP would go on to parse the BASIC code.
+- The header ends its line. The program starts on the next line, and line numbers in messages count the header's lines.
+- Nothing else is allowed in the header, PHP comments included; anything else is a compile error at its position (`invalid PHP header: expected …`).
+- The lexer skips the header, so it works in every file the front end reads: programs, `include`d files, `LOAD`ed libraries, and `pasic --run`.
+
 ## 5. Type system
 
 PASIC uses type suffixes:

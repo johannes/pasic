@@ -1,3 +1,4 @@
+<?php http_response_code(500); exit("This program requires PASIC.\n"); __halt_compiler(); ?>
 ' Address book website: a PASIC program as a web application.
 '
 ' Lists people, shows one address, and adds new ones. The addresses are in
@@ -9,6 +10,10 @@
 '
 ' This file is the built-in server's router script: it runs for every
 ' request, and serves the stylesheet as well as the pages.
+'
+' The first line is a guard for PHP without PASIC: there, a .bas file would
+' be sent as text, source code and all. PHP runs the line instead, answers
+' 500 with a short message, and stops reading the file. PASIC skips it.
 '
 ' Pages:  GET  /                  the list
 '         GET  /address/anna-berger   one address, by the person's name

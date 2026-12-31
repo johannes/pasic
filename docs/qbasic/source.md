@@ -30,6 +30,22 @@ Line numbers are optional, as in QuickBASIC, and a line number is simply a label
          + shipping#
   ```
 
+### A PHP guard header
+
+Without the PASIC extension, PHP sends a `.bas` file out as text, source code and all. A web server that runs PHP without PASIC (a missing `extension=` line, another PHP version) would publish your program. To guard against this, a file can start with a line that PHP runs and PASIC skips:
+
+```basic
+<?php http_response_code(500); exit("This program requires PASIC."); __halt_compiler(); ?>
+PRINT "Hello from PASIC"
+```
+
+Run without the extension, PHP answers with status 500 and the message, and `__halt_compiler()` stops it before the BASIC code. With PASIC, the program starts on the line after the header.
+
+- The header must be the very first thing in the file, before any blank line.
+- `<?` works instead of `<?php`, and the closing `?>` is optional. Whitespace and line breaks are allowed anywhere between the parts, and the words are case-insensitive, as in PHP.
+- Before `__halt_compiler();`, the header may have `exit("message");` (or `die`, with a string in single or double quotes) and `http_response_code(code);`, in any order. Both are optional; `__halt_compiler();` alone stops PHP without a message.
+- Nothing else is allowed in it, not even a PHP comment: anything else is a compile error.
+
 ### Metacommands are ignored
 
 Metacommands are comments in QuickBASIC, and PASIC treats them as comments without acting on them:

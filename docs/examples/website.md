@@ -43,6 +43,16 @@ Any other path is a 404 page, and `GET /address` is a 405 (`Allow: POST`).
 
 ## How it works
 
+### A guard against PHP without PASIC
+
+The first line of `app.bas` is PHP:
+
+```basic
+<?php http_response_code(500); exit("This program requires PASIC.\n"); __halt_compiler(); ?>
+```
+
+If the server runs PHP without the extension, PHP would send `app.bas` as text, with the source code and anything in it. With this line, PHP answers `500 Internal Server Error` with the message and stops reading the file. PASIC skips the line ([A PHP guard header](../qbasic/source.md#a-php-guard-header)). A test runs `app.bas` with plain PHP and checks that only the message comes out.
+
 ### One BASIC file per request
 
 PHP's built-in web server runs a *router script* for every request, whatever its path. Here the router script is `app.bas` itself: the extension compiles it like a PHP file, and it runs from the top for each request. The module-level code takes the path of the URL, without the query string, and the request method, and decides what to do:

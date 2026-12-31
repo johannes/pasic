@@ -1,0 +1,2 @@
+err_php_header_same_line.bas:1:29: error: invalid PHP header: the program must start on the line after it
+exit: 1

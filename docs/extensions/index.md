@@ -21,6 +21,7 @@ These are described with the QuickBASIC feature they extend:
 | Addition | Page |
 |---|---|
 | `_` in names; `_` at the end of a line continues the statement | [Source code](../qbasic/source.md#underscores) |
+| A `<?php … __halt_compiler(); ?>` first line that keeps PHP without PASIC from showing the source | [Source code](../qbasic/source.md#a-php-guard-header) |
 | `ERR$`, the error description; PHP exceptions trapped by `ON ERROR` | [Error handling](../qbasic/errors.md#err) |
 | `REDIM PRESERVE` (from QuickBASIC 7) | [Variables and arrays](../qbasic/variables.md#arrays) |
 | No size limits for strings and arrays; 64-bit integers | [Data types](../qbasic/types.md) |

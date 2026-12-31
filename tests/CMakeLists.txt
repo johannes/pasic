@@ -5,6 +5,8 @@
 #   parser/*.bas  pasic --ast
 #   ir/*.bas      pasic --ir
 #   zend/*.bas, zend/*.php   php with the pasic extension (if PHP was found)
+#   plain_php/*.bas  php without the extension: the PHP guard header stops
+#                   PHP and the BASIC source is not printed
 #   examples/*.bas  php with the pasic extension and the system's ini files
 #                   (PDO SQLite), if pdo_sqlite is available
 #   interp/<case>   zend/*.bas again, run by the IR interpreter (pasic --run)
@@ -58,6 +60,12 @@ pasic_golden_suite(interp "$<TARGET_FILE:pasic>|--run" DIR zend BAS_ONLY
 if(PASIC_HAVE_PHP)
     find_program(PHP_EXECUTABLE NAMES php8.4 php REQUIRED)
     pasic_golden_suite(zend "${PHP_EXECUTABLE}|-n|-d|extension=${PASIC_PHP_EXTENSION}")
+    pasic_golden_suite(plain_php "${PHP_EXECUTABLE}|-n" BAS_ONLY)
+    # The website example's guard header, without PASIC: the message only.
+    add_test(NAME plain_php/website COMMAND ${PHP_EXECUTABLE} -n ${PROJECT_SOURCE_DIR}/examples/website/app.bas)
+    set_tests_properties(plain_php/website PROPERTIES
+        PASS_REGULAR_EXPRESSION "^This program requires PASIC"
+        FAIL_REGULAR_EXPRESSION "DEFINT|PRINT")
     # examples/: skipped unless PHP has PDO's SQLite driver (DEPENDENCIES.md).
     execute_process(COMMAND ${PHP_EXECUTABLE} -m OUTPUT_VARIABLE php_modules ERROR_QUIET)
     if(php_modules MATCHES "pdo_sqlite")

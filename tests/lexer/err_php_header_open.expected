@@ -1,0 +1,2 @@
+err_php_header_open.bas:1:3: error: invalid PHP header: expected '__halt_compiler();' (or 'exit("...");' or 'http_response_code(...);' before it)
+exit: 1

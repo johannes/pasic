@@ -1,0 +1,2 @@
+# Kept byte for byte: tests CRLF line ends after the PHP guard header.
+tests/lexer/php_header.bas -text
