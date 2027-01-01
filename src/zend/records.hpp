@@ -1,5 +1,5 @@
 #pragma once
-// TYPE records as PHP classes (docs/RECORDCLASSES.md): every TYPE is a final
+// TYPE records as PHP classes (designs/RECORDCLASSES.md): every TYPE is a final
 // class pasic\<Name> extending the internal abstract class PasicRecord, and
 // every record is an object of it. Part of the PHP extension build only.
 

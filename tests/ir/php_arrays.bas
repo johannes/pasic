@@ -1,4 +1,4 @@
-' PHP arrays (docs/PHPARRAYS.md) in the IR
+' PHP arrays (designs/PHPARRAYS.md) in the IR
 a@ = MAP@("k", 1, "list", ARRAY@())
 k$ = "k"
 PRINT ITEM%(a@, k$); HASITEM%(a@, "list", 0)

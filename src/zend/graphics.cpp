@@ -1,4 +1,4 @@
-// Graphics capability of the Zend host (docs/GRAPHICS.md): screen pages are
+// Graphics capability of the Zend host (designs/GRAPHICS.md): screen pages are
 // GD images created by PHP's imagecreate(), and BASIC draws into their
 // pixels directly. See graphics.hpp.
 //

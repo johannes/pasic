@@ -70,7 +70,7 @@ Result<void> lower_assign(Lowerer& l, const AssignStmt& s) {
     PASIC_TRY(LValue target, l.lvalue(*s.target));
     if (target.type.type == Type::Record) {
         // From a record of the same TYPE, or from an opaque value holding
-        // a record object of its class (docs/RECORDCLASSES.md).
+        // a record object of its class (designs/RECORDCLASSES.md).
         if (auto st = l.variable_type(*s.value); st && st->type == Type::Record) {
             PASIC_TRY(LValue source, l.lvalue(*s.value));
             if (source.type != target.type) return make_error(s.value->loc, "type mismatch");
@@ -113,7 +113,7 @@ const NameExpr* print_function(const Expression& e, std::string_view name) {
 Result<void> lower_print(Lowerer& l, const PrintStmt& s) {
     Value chan;
     if (s.image) {
-        // IPRINT (docs/GRAPHICS.md): channel -2, the graphics screen.
+        // IPRINT (designs/GRAPHICS.md): channel -2, the graphics screen.
         PASIC_CHECK(l.require_graphics(s.loc, "IPRINT"));
         std::vector<Value> args{Value::of_int(s.position ? 1 : 0)};
         if (s.position) {

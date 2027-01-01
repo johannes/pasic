@@ -1,5 +1,5 @@
 #pragma once
-// Graphics capability of the Zend host (docs/GRAPHICS.md): the screen pages
+// Graphics capability of the Zend host (designs/GRAPHICS.md): the screen pages
 // are GD images of PHP's gd extension, so PHP's image functions work on
 // them (IMAGE@) and BASIC draws into PHP's images (SCREEN IMAGE). Part of
 // the PHP extension build only.

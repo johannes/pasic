@@ -1584,7 +1584,7 @@ RT_FUNCTION(error_trap) {
     RETURN_LONG(mode);
 }
 
-// ---- screen: graphics modes (docs/GRAPHICS.md) or the console
+// ---- screen: graphics modes (designs/GRAPHICS.md) or the console
 
 namespace {
 void require_console() {

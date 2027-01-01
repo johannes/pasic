@@ -1,4 +1,4 @@
-// Graphics capability (docs/GRAPHICS.md): QuickBASIC's SCREEN modes and
+// Graphics capability (designs/GRAPHICS.md): QuickBASIC's SCREEN modes and
 // drawing statements. The pixels live in surfaces the host provides (a GD
 // image on Zend, memory in the IR interpreter); this module keeps the
 // screen state (mode, pages, palette, viewport, window, graphics cursor)

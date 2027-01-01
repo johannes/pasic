@@ -1,4 +1,4 @@
-' FOREACH over PHP values (docs/FOREACH.md)
+' FOREACH over PHP values (designs/FOREACH.md)
 LOAD "objects_lib.inc.php"
 
 ' Arrays: lists, string keys, nested values kept opaque

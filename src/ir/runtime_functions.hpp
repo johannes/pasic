@@ -93,7 +93,7 @@
     X(Index, "index")                 /* (array, i1, ...) -> key, error 9 if out of range */ \
     X(LBound, "lbound")               /* (array, dim) -> i */                              \
     X(UBound, "ubound")               /* (array, dim) -> i */                              \
-    X(RecordNew, "record_new")        /* (spec, class) -> a new record (docs/RECORDCLASSES.md) */ \
+    X(RecordNew, "record_new")        /* (spec, class) -> a new record (designs/RECORDCLASSES.md) */ \
     X(RecordClass, "record_class")    /* (class, layout, line, file) declares a TYPE's class \
                                          (Zend: module start; file: Module::files index) */  \
     X(RecordAssign, "record_assign")  /* (&record, record) copies the fields */            \
@@ -208,7 +208,7 @@
     X(Play, "play")                   /* (music) PLAY macro language */                    \
     X(Sound, "sound")                 /* (frequency, ticks) */                             \
     X(PlayCount, "play_count")        /* (n) -> i  PLAY(n): notes in background queue */   \
-    /* graphics capability (docs/GRAPHICS.md); CLS, COLOR, SCREEN go to graphics in a    \
+    /* graphics capability (designs/GRAPHICS.md); CLS, COLOR, SCREEN go to graphics in a    \
        graphics mode. Points: x, y (doubles), step (0/1). Colours -1: not given. */       \
     X(ScreenImage, "screen_image")    /* (image) SCREEN IMAGE: draw into a GD image */     \
     X(Image, "image")                 /* (page or -1) -> opaque GD image  IMAGE@ */        \

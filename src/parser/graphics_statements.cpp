@@ -1,4 +1,4 @@
-// Graphics statements (docs/GRAPHICS.md), registered after the core ones.
+// Graphics statements (designs/GRAPHICS.md), registered after the core ones.
 // LINE, VIEW, GET, PUT, and SCREEN keep their core forms (LINE INPUT, VIEW
 // PRINT, file GET/PUT, SCREEN mode) and add the graphics ones.
 

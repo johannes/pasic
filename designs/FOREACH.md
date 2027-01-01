@@ -4,7 +4,7 @@ Status: implemented (Zend backend and IR interpreter; PHP sources need the Zend 
 
 ## Motivation
 
-PHP data reaches PASIC as opaque `@` values: query results, decoded JSON, `explode()` output, iterators. Many of them are visited element by element, and iterators can only be visited that way. QuickBASIC's `FOR` needs the bounds of an array, which `FOREACH` takes from the array itself. Single elements are read with `ITEM` (docs/PHPARRAYS.md).
+PHP data reaches PASIC as opaque `@` values: query results, decoded JSON, `explode()` output, iterators. Many of them are visited element by element, and iterators can only be visited that way. QuickBASIC's `FOR` needs the bounds of an array, which `FOREACH` takes from the array itself. Single elements are read with `ITEM` (designs/PHPARRAYS.md).
 
 `FOREACH` walks two kinds of source with the same statement: BASIC arrays declared with `DIM` (or `REDIM`), and PHP values held in `@` variables (arrays and `Traversable` objects). It hands each key and value to ordinary typed BASIC variables, so the loop body stays fully typed.
 

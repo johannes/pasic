@@ -259,7 +259,7 @@ private:
 
     // A record field in a place's path: its PHP property name, a string
     // constant (array keys are integers). Records are objects
-    // (docs/RECORDCLASSES.md), so fields use the FETCH_OBJ opcodes, with
+    // (designs/RECORDCLASSES.md), so fields use the FETCH_OBJ opcodes, with
     // the three cache slots PHP gives a property access.
     static bool is_property(const Value& step) { return step.kind == Value::Kind::String; }
 
@@ -478,7 +478,7 @@ private:
         return {};
     }
 
-    // ---- PHP arrays (docs/PHPARRAYS.md)
+    // ---- PHP arrays (designs/PHPARRAYS.md)
 
     // Continues unless `v` has a type in `mask`, else raises error 13. A
     // TMP `v` is consumed; a CV is not.
@@ -857,7 +857,7 @@ private:
         }
     }
 
-    // FOREACH over a PHP value (docs/FOREACH.md). Normally PHP's own
+    // FOREACH over a PHP value (designs/FOREACH.md). Normally PHP's own
     // FE_RESET_R / FE_FETCH_R / FE_FREE, with the iterator in a loop VAR and
     // the value fetched straight into its CV. With ON ERROR that does not
     // work: when an error is caught, PHP frees the live loop VARs, and RESUME
@@ -971,7 +971,7 @@ private:
         }
     }
 
-    // METHOD and NEW (docs/METHOD.md) with PHP's own call
+    // METHOD and NEW (designs/METHOD.md) with PHP's own call
     // opcodes. The object of an instance call goes through a CV (a check
     // on a TMP would consume it); anything but an object raises error 13.
     std::string call_object(const Instr& in) {

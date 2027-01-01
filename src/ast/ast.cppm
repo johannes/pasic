@@ -170,7 +170,7 @@ struct PhpCallStmt : Statement {
     void print(Printer& p) const override;
 };
 
-// A point in a graphics statement: [STEP](x, y) (docs/GRAPHICS.md).
+// A point in a graphics statement: [STEP](x, y) (designs/GRAPHICS.md).
 struct GraphicsPoint {
     bool step = false;
     ExprPtr x;
@@ -513,7 +513,7 @@ struct CommandStmt : Statement {
     void print(Printer& p) const override;
 };
 
-// Graphics statements (docs/GRAPHICS.md): PSET, PRESET, LINE, CIRCLE,
+// Graphics statements (designs/GRAPHICS.md): PSET, PRESET, LINE, CIRCLE,
 // PAINT, DRAW, VIEW, WINDOW, PALETTE, PCOPY, GET and PUT (graphics), and
 // SCREEN IMAGE. Omitted arguments are null.
 struct GraphicsStmt : Statement {

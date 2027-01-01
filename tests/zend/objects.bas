@@ -1,4 +1,4 @@
-' METHOD and NEW (docs/METHOD.md)
+' METHOD and NEW (designs/METHOD.md)
 LOAD "objects_lib.inc.php"
 CONST CARTCLASS$ = \Shop\Cart::class
 

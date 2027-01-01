@@ -1,6 +1,6 @@
 # Graphics: SCREEN modes drawing into GD images
 
-Status: implemented in 0.3.0, except the terminal display (phase 3, below). Relates to DESIGN.md sections 3.3 (capabilities), 9 (`@` values), 14.8 (excluded features, which this partly lifts), 14.9 (console capability), 20.1 (host interface), and docs/RECORDCLASSES.md (PHP objects owned by the runtime).
+Status: implemented in 0.3.0, except the terminal display (phase 3, below). Relates to DESIGN.md sections 3.3 (capabilities), 9 (`@` values), 14.8 (excluded features, which this partly lifts), 14.9 (console capability), 20.1 (host interface), and designs/RECORDCLASSES.md (PHP objects owned by the runtime).
 
 ## Motivation
 

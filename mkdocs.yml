@@ -34,13 +34,7 @@ markdown_extensions:
   - pymdownx.highlight
   - pymdownx.superfences
 
-# Internal design notes for PASIC developers; not part of the user documentation.
 exclude_docs: |
-  FOREACH.md
-  GRAPHICS.md
-  METHOD.md
-  PHPARRAYS.md
-  RECORDCLASSES.md
   requirements.txt
 
 nav:

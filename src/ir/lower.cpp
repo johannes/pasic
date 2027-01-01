@@ -978,7 +978,7 @@ Result<void> Lowerer::store(const LValue& lv, Value v, SourceLocation loc) {
     if (lv.type.type == Type::Record) {
         // Assigning a record copies the fields; the target's storage (on
         // Zend, its object) stays. An opaque value must be a record object
-        // of the same class (docs/RECORDCLASSES.md).
+        // of the same class (designs/RECORDCLASSES.md).
         Arg target{{}, lv.place, true};
         if (v.type == Type::Record) {
             emit_call_args(RuntimeFn::RecordAssign, {std::move(target), Arg{std::move(v)}}, loc);
@@ -1203,7 +1203,7 @@ Result<std::vector<Arg>> Lowerer::php_args(const ExprList& list, std::size_t fro
     return args;
 }
 
-// FOREACH [key, ...,] value IN source (docs/FOREACH.md). A whole
+// FOREACH [key, ...,] value IN source (designs/FOREACH.md). A whole
 // array is walked in storage (row-major) order over a snapshot, with the
 // subscripts as keys; an opaque value through PHP's iteration (arrays,
 // Traversable objects), with one key.
@@ -1350,7 +1350,7 @@ Result<void> Lowerer::foreach(const ForEachStmt& s) {
 }
 
 // METHOD<suffix>(object, name, args...), the METHOD statement, and
-// NEW@(class, args...) (docs/METHOD.md). The type of the first
+// NEW@(class, args...) (designs/METHOD.md). The type of the first
 // operand decides: an opaque value is the object of an instance method
 // call, a string names the class of a static call.
 Result<Value> Lowerer::php_object_call(bool is_new, const ExprList& list, Suffix suffix, bool want_result,
@@ -2404,7 +2404,7 @@ Result<void> Lowerer::lower_procedure(const ProcInfo& proc) {
         fn_.params.push_back(true);
         if (p.is_array) arrays_[key] = ArrayInfo{info.type, -1};
         if (!p.is_array && info.type.type == Type::Record) {
-            // PHP callers may pass anything (docs/RECORDCLASSES.md).
+            // PHP callers may pass anything (designs/RECORDCLASSES.md).
             in_prologue_ = true;
             emit_call_void(RuntimeFn::RecordCheck,
                            {Value::var(index, Type::Record),

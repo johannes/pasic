@@ -1,4 +1,4 @@
-' FOREACH over BASIC arrays (docs/FOREACH.md): keys are the
+' FOREACH over BASIC arrays (designs/FOREACH.md): keys are the
 ' subscripts, the loop walks a snapshot in row-major order.
 DECLARE SUB Total (a#())
 DECLARE SUB Keys (a#())

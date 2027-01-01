@@ -7,7 +7,7 @@ FROM ghcr.io/silkeh/clang:21
 # Common PHP extensions, enabled by default (Debian's conf.d), for examples
 # and PHP interop: PDO SQLite (examples/addressbook.bas), mbstring, intl, XML
 # (DOM, SimpleXML, XMLReader/Writer), cURL, BCMath, GMP, zip, readline, and
-# GD (the graphics capability, docs/GRAPHICS.md); opcache is part of
+# GD (the graphics capability, designs/GRAPHICS.md); opcache is part of
 # php8.4-cli. valgrind and gdb: for checking the extension.
 RUN apt-get update && \
     DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \

@@ -1,4 +1,4 @@
-// TYPE records as PHP classes (docs/RECORDCLASSES.md): the PasicRecord base
+// TYPE records as PHP classes (designs/RECORDCLASSES.md): the PasicRecord base
 // class, the classes of the TYPEs, and the runtime functions that create,
 // copy, and check records. See records.hpp.
 

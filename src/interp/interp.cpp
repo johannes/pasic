@@ -1205,7 +1205,7 @@ private:
                 for (std::size_t i = 0; i < options_.args.size(); ++i) out += (i ? " " : "") + options_.args[i];
                 return str(std::move(out));
             }
-            // ---- graphics (docs/GRAPHICS.md), into memory
+            // ---- graphics (designs/GRAPHICS.md), into memory
             case RuntimeFn::Screen: graphics_.screen(I(0), I(1), I(2), I(3)); return {};
             case RuntimeFn::Cls:
                 if (!graphics_.active()) rt::raise(73, "CLS outside graphics modes needs the console");

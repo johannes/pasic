@@ -1,4 +1,4 @@
-// Graphics capability: screen state and drawing algorithms (docs/GRAPHICS.md).
+// Graphics capability: screen state and drawing algorithms (designs/GRAPHICS.md).
 
 module;
 

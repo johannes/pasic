@@ -9,7 +9,7 @@
 #                   PHP and the BASIC source is not printed
 #   examples/*.bas  php with the pasic extension and the system's ini files
 #                   (PDO SQLite), if pdo_sqlite is available
-#   graphics/*.bas  php with the gd and pasic extensions (docs/GRAPHICS.md)
+#   graphics/*.bas  php with the gd and pasic extensions (designs/GRAPHICS.md)
 #   interp/<case>   zend/*.bas again, run by the IR interpreter (pasic --run)
 #                   and compared with the same expected output: both
 #                   backends must behave alike. Cases that need PHP or the

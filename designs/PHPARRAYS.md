@@ -1,6 +1,6 @@
 # PHP array access
 
-Status: implemented (Zend backend). User documentation: docs/extensions/arrays.md. Relates to DESIGN.md sections 8.1 (conversions), 9 (`@` values), 12 (BASIC arrays), 12.1 (`PasicArray`), docs/FOREACH.md, and docs/METHOD.md.
+Status: implemented (Zend backend). User documentation: docs/extensions/arrays.md. Relates to DESIGN.md sections 8.1 (conversions), 9 (`@` values), 12 (BASIC arrays), 12.1 (`PasicArray`), designs/FOREACH.md, and designs/METHOD.md.
 
 ## Motivation
 

@@ -1,4 +1,4 @@
-// PHP array access (docs/PHPARRAYS.md): ITEM, HASITEM%, APPEND, REMOVE,
+// PHP array access (designs/PHPARRAYS.md): ITEM, HASITEM%, APPEND, REMOVE,
 // ARRAY@, MAP@, TOARRAY@, FROMARRAY.
 //
 // Reads, writes, tests, and removals are IR operations of their own

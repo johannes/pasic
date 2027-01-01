@@ -1,6 +1,6 @@
 # Records as PHP classes
 
-Status: implemented (Zend backend; the IR interpreter keeps records as values and raises error 73 where they meet PHP). User documentation: docs/extensions/records.md. This note describes the design and its implementation. Relates to DESIGN.md sections 8.1 (conversions), 9 (`@` values), 12.1 (`PasicArray`), 18.2 (PHP calls PASIC procedures), and 24 (items 3 and 8), and to docs/PHPARRAYS.md.
+Status: implemented (Zend backend; the IR interpreter keeps records as values and raises error 73 where they meet PHP). User documentation: docs/extensions/records.md. This note describes the design and its implementation. Relates to DESIGN.md sections 8.1 (conversions), 9 (`@` values), 12.1 (`PasicArray`), 18.2 (PHP calls PASIC procedures), and 24 (items 3 and 8), and to designs/PHPARRAYS.md.
 
 ## Motivation
 

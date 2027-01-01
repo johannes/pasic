@@ -129,7 +129,7 @@ Further backends are possible (section 23, "Later"); none is planned yet.
 
 The IR interpreter is a test and reference tool, not a production execution path. It has no PHP host, so PHP interop features (`\` calls, `@` values, superglobal helpers, `LOAD "*.php"`) are unavailable there.
 
-*Current state:* the interpreter (`src/interp/`, module `pasic.interp`) runs with `pasic --run file.bas [arguments]`. Its host offers standard input and output, files through C stdio, `ENVIRON$`, `COMMAND$`, and graphics in memory (section 14.10). It has no console capability, so programs are compiled with `LowerOptions::console = false`, and console statements are compile errors. PHP interop compiles but raises error 73 (`Advanced feature unavailable`) when it runs. Its values mirror the Zend representation: arrays carry their bounds and store elements at key 1 + row-major offset, records map field names to values, and both are copied on write (on Zend, records are objects, docs/RECORDCLASSES.md; the IR's record operations give both the same semantics). Arguments are by reference: variables share their storage, and array elements and record fields are copied in and back out. The golden suite runs the Zend cases through it as well (`interp/…`) and compares them with the same expected output, except cases that need PHP or the console.
+*Current state:* the interpreter (`src/interp/`, module `pasic.interp`) runs with `pasic --run file.bas [arguments]`. Its host offers standard input and output, files through C stdio, `ENVIRON$`, `COMMAND$`, and graphics in memory (section 14.10). It has no console capability, so programs are compiled with `LowerOptions::console = false`, and console statements are compile errors. PHP interop compiles but raises error 73 (`Advanced feature unavailable`) when it runs. Its values mirror the Zend representation: arrays carry their bounds and store elements at key 1 + row-major offset, records map field names to values, and both are copied on write (on Zend, records are objects, designs/RECORDCLASSES.md; the IR's record operations give both the same semantics). Arguments are by reference: variables share their storage, and array elements and record fields are copied in and back out. The golden suite runs the Zend cases through it as well (`interp/…`) and compares them with the same expected output, except cases that need PHP or the console.
 
 The IR must stay backend-neutral: no Zend opcode numbers, zval layouts, or other backend details may leak into it.
 
@@ -164,8 +164,8 @@ Current mapping (PHP 8.4):
 - Module-level variables are PHP globals named like the PASIC variable (`COUNT%`, `ROW@`, `ACCOUNT()`; a record or a variable without a type character, such as `ACC`, has none), bound with `BIND_GLOBAL` in every function that uses them, so they are visible to PHP code. Procedure locals are compiled variables of the function's frame.
 - `STATIC` variables are hidden PHP globals named `<procedure function name>\<VARIABLE>`, which no PASIC name can collide with. Module-level code initializes them when the module starts. Static arrays and records are allocated on the first call, by prologue code behind a hidden static flag.
 - Array elements use `FETCH_DIM_R`/`FETCH_DIM_W`/`ASSIGN_DIM`, record fields `FETCH_OBJ_R`/`FETCH_OBJ_W`/`ASSIGN_OBJ` with the property name as a constant and three cache slots, as PHP compiles `$a->field`. Passing one by reference uses `FETCH_DIM_W`/`FETCH_OBJ_W` (with `ZEND_FETCH_REF`, so a reference to a typed property keeps its type) + `SEND_REF`. A whole record is passed as its object (`ir::Arg::record`), since assigning a record copies the fields into the object and never replaces it.
-- Runtime functions with a frameless variant (PHP 8.4) are called with `FRAMELESS_ICALL_0` to `_3` instead of `INIT_FCALL`/`SEND`/`DO_ICALL`, when every argument is passed by value; so far the record operations have one (docs/RECORDCLASSES.md, Performance).
-- Records are objects of a class per `TYPE` (docs/RECORDCLASSES.md). Module code declares the classes when it starts (`record_class`), before any record exists.
+- Runtime functions with a frameless variant (PHP 8.4) are called with `FRAMELESS_ICALL_0` to `_3` instead of `INIT_FCALL`/`SEND`/`DO_ICALL`, when every argument is passed by value; so far the record operations have one (designs/RECORDCLASSES.md, Performance).
+- Records are objects of a class per `TYPE` (designs/RECORDCLASSES.md). Module code declares the classes when it starts (`record_class`), before any record exists.
 - `GOSUB` pushes a return-site number onto a hidden local array; `RETURN` pops it with `array_pop()` and dispatches with `SWITCH_LONG`. `ON n GOTO` is a `SWITCH_LONG` too.
 - `ON ERROR` uses `try`/`catch` (section 15.1).
 
@@ -341,7 +341,7 @@ Once imported, the alias is an immutable PASIC constant. PHP constants cannot be
 
 The PHP integration layer resolves imported constants during compilation, preparation, or execution, according to the implementation's loading model.
 
-*Current state:* constants whose value is fixed for the PHP build (persistent internal constants such as `PHP_INT_MAX`, `PHP_EOL`, `E_ALL`) are folded at compile time, as PHP folds them; the alias then takes the constant's type (`true`/`false` become -1/0). Any other constant, for example one a loaded PHP file defines, is looked up each time the alias is used, with the type of the alias's suffix or `DEFtype`; an undefined constant raises error 5. Namespaced constants (`\NS\NAME`) and class constants (`\Cls::NAME`, `\NS\Cls::NAME`, written without blanks) work the same way; `\Cls::class` is the class name as a string, folded at compile time. Enum cases are objects, so they cannot be imported. `\Cls::name()` is a compile error: PHP calls take functions only (see docs/METHOD.md for static methods). An alias cannot be opaque (`@`).
+*Current state:* constants whose value is fixed for the PHP build (persistent internal constants such as `PHP_INT_MAX`, `PHP_EOL`, `E_ALL`) are folded at compile time, as PHP folds them; the alias then takes the constant's type (`true`/`false` become -1/0). Any other constant, for example one a loaded PHP file defines, is looked up each time the alias is used, with the type of the alias's suffix or `DEFtype`; an undefined constant raises error 5. Namespaced constants (`\NS\NAME`) and class constants (`\Cls::NAME`, `\NS\Cls::NAME`, written without blanks) work the same way; `\Cls::class` is the class name as a string, folded at compile time. Enum cases are objects, so they cannot be imported. `\Cls::name()` is a compile error: PHP calls take functions only (see designs/METHOD.md for static methods). An alias cannot be opaque (`@`).
 
 ## 7. Procedures: FUNCTION and SUB
 
@@ -422,7 +422,7 @@ PHP exceptions raised during calls must be handled by the PASIC runtime integrat
 *Current state (Zend):*
 
 - `\NAME(args)` compiles to `INIT_FCALL_BY_NAME`, so functions are resolved at run time (functions from a later `LOAD "x.php"` work); an unknown function raises PHP's `Error`.
-- Arguments are sent by value, so PHP cannot change the type of a typed PASIC variable. The exception is an `@` variable, which PHP may receive by reference (`SEND_VAR_EX`), for example the `$matches` of `preg_match`. A whole array `a()` is passed as a `PasicArray` sharing its storage (section 12.1). A record is passed as its object, which PHP sees and changes like the variable (docs/RECORDCLASSES.md).
+- Arguments are sent by value, so PHP cannot change the type of a typed PASIC variable. The exception is an `@` variable, which PHP may receive by reference (`SEND_VAR_EX`), for example the `$matches` of `preg_match`. A whole array `a()` is passed as a `PasicArray` sharing its storage (section 12.1). A record is passed as its object, which PHP sees and changes like the variable (designs/RECORDCLASSES.md).
 - The result conversion is strict: `null` becomes 0 or `""`; `true`/`false` become -1/0; integers convert to doubles and strings; a double converts to an integer only when it is integral and in range; a numeric string converts to a number; arrays, objects, and resources convert only to `@`, except objects with `__toString` to strings. Everything else raises error 13 with a description of the value.
 - A call used as a value needs a suffix. `\NAME` without parentheses outside `CONST` is a compile error.
 - Exceptions propagate as usual. Under `ON ERROR` they are trapped like PASIC errors: `ERR` is 13 for a `TypeError`, 5 for an `ArgumentCountError` or `ValueError`, 11 for a `DivisionByZeroError`, 6 for another `ArithmeticError`, and 255 for any other exception; `ERR$` is the exception's message.
@@ -446,7 +446,7 @@ The implementation uses PHP 8 `zval` storage.
 
 PASIC does not inspect the internal structure of an opaque value. It does not provide direct PHP array indexing, object property access, or method invocation on `@` values.
 
-*Current state:* PHP arrays are read and changed through intrinsics rather than indexing syntax: `ITEM<suffix>(a@, key, …)` reads (a missing key is `null`), `ITEM(a@, key, …) = v` writes, `APPEND a@ [, key …], v` appends, `HASITEM%` is `isset()`, `REMOVE` is `unset()`, `ARRAY@(…)` and `MAP@(…)` build arrays, and `TOARRAY@(a())` / `FROMARRAY a(), src@` copy between BASIC and PHP arrays. They compile to PHP's array opcodes (`FETCH_DIM_IS`, `ASSIGN_DIM`, `UNSET_DIM`, `INIT_ARRAY`, …) with explicit checks for error 13; see docs/PHPARRAYS.md. Methods are called with `METHOD` (section 10); object properties remain unavailable.
+*Current state:* PHP arrays are read and changed through intrinsics rather than indexing syntax: `ITEM<suffix>(a@, key, …)` reads (a missing key is `null`), `ITEM(a@, key, …) = v` writes, `APPEND a@ [, key …], v` appends, `HASITEM%` is `isset()`, `REMOVE` is `unset()`, `ARRAY@(…)` and `MAP@(…)` build arrays, and `TOARRAY@(a())` / `FROMARRAY a(), src@` copy between BASIC and PHP arrays. They compile to PHP's array opcodes (`FETCH_DIM_IS`, `ASSIGN_DIM`, `UNSET_DIM`, `INIT_ARRAY`, …) with explicit checks for error 13; see designs/PHPARRAYS.md. Methods are called with `METHOD` (section 10); object properties remain unavailable.
 
 Opaque values can be stored, returned, and passed back to PHP functions.
 
@@ -515,7 +515,7 @@ ROWS% = \DATABASE_QUERY%(CONNECTION@, "SELECT * FROM users")
 
 This keeps the PASIC language independent of PHP's object model while allowing access to PHP functionality.
 
-*Current state:* objects are created and used without PHP wrappers through `NEW` and `METHOD`, which take the class or object, the method name, and the arguments in the shape of a PHP call, with a type suffix for the result (docs/METHOD.md):
+*Current state:* objects are created and used without PHP wrappers through `NEW` and `METHOD`, which take the class or object, the method name, and the arguments in the shape of a PHP call, with a type suffix for the result (designs/METHOD.md):
 
 ```basic
 db@ = NEW@("PDO", "sqlite::memory:")
@@ -525,7 +525,7 @@ now@ = METHOD@("DateTimeImmutable", "createFromFormat", "Y-m-d", "2024-01-02")  
 ```
 
 - An `@` operand is the object of an instance call (error 13 if it holds no object); a string operand names the class of a static call. Class and method names may be computed. Arguments and result conversions follow section 8.1; exceptions map to `ERR` the same way.
-- Class constants come in through `CONST` (`CONST MODE% = \PDO::FETCH_ASSOC`, `\Ns\Cls::class`), and `FOREACH` walks arrays and `Traversable` objects (section 14.1, docs/FOREACH.md).
+- Class constants come in through `CONST` (`CONST MODE% = \PDO::FETCH_ASSOC`, `\Ns\Cls::class`), and `FOREACH` walks arrays and `Traversable` objects (section 14.1, designs/FOREACH.md).
 - On Zend these compile to PHP's own opcodes (`NEW`, `INIT_METHOD_CALL`, `INIT_STATIC_METHOD_CALL`, `FETCH_CLASS`), so opcache and the JIT treat them like PHP's own calls.
 - There is still no property syntax and no `.`/`->` operator. `examples/addressbook.bas` shows the result with PDO and SQLite.
 
@@ -617,7 +617,7 @@ $array->set(42, 2, 3);
 
 PHP's `$array[2, 3]` syntax is not used for multidimensional indexing.
 
-Current state of the Zend backend: arrays are stored as plain PHP arrays with the bounds at key 0 (`[lower1, upper1, lower2, upper2, …]`) and the elements at keys `1 + row-major offset`. The runtime's `index()` maps subscripts to keys and raises error 9 for out-of-range subscripts. Records (`TYPE`) are objects: every `TYPE` is a final class `pasic\<Name>` extending the internal abstract class `PasicRecord`, with a typed property per field (docs/RECORDCLASSES.md). Each record variable and array element owns one object; assignment copies fields into it.
+Current state of the Zend backend: arrays are stored as plain PHP arrays with the bounds at key 0 (`[lower1, upper1, lower2, upper2, …]`) and the elements at keys `1 + row-major offset`. The runtime's `index()` maps subscripts to keys and raises error 9 for out-of-range subscripts. Records (`TYPE`) are objects: every `TYPE` is a final class `pasic\<Name>` extending the internal abstract class `PasicRecord`, with a typed property per field (designs/RECORDCLASSES.md). Each record variable and array element owns one object; assignment copies fields into it.
 
 `PasicArray` (final, not constructible from PHP) wraps a reference to the PASIC array variable, so PHP sees and makes changes in place, and a later `REDIM` or `ERASE` in PASIC is visible through the object:
 
@@ -718,11 +718,11 @@ Selection criteria for the statement set:
 | Input | `INPUT`, `LINE INPUT` |
 | Errors | `ON ERROR GOTO`, `RESUME`, `ERROR n` (section 15) |
 | Program | `END`, `STOP`, `SYSTEM` (alias for `END`), `RANDOMIZE` |
-| PASIC extensions | `LOAD` (section 16), PHP calls as statements (section 8), `METHOD` (section 10), `FOREACH`, `ITEM(…) =`, `APPEND`, `REMOVE`, `FROMARRAY` (section 9, docs/PHPARRAYS.md) |
+| PASIC extensions | `LOAD` (section 16), PHP calls as statements (section 8), `METHOD` (section 10), `FOREACH`, `ITEM(…) =`, `APPEND`, `REMOVE`, `FROMARRAY` (section 9, designs/PHPARRAYS.md) |
 
 Line labels may be alphanumeric (`Start:`) or, for compatibility, plain line numbers (`100 PRINT "x"`). A line number is a label.
 
-`FOREACH` (docs/FOREACH.md) walks a BASIC array written `name()` or a PHP array or `Traversable` held in an `@` value, and stores each key and value in ordinary typed variables, converting them as PHP call results are converted (section 8.1):
+`FOREACH` (designs/FOREACH.md) walks a BASIC array written `name()` or a PHP array or `Traversable` held in an `@` value, and stores each key and value in ordinary typed variables, converting them as PHP call results are converted (section 8.1):
 
 ```basic
 FOREACH i%, name$ IN names$()          ' a BASIC array: the subscripts are the keys
@@ -736,7 +736,7 @@ The value variable comes last, the keys before it, as in PHP. BASIC arrays are v
 
 Implemented:
 
-- `TYPE … END TYPE` user-defined record types with `STRING * n`, numeric, and nested record fields; `DIM x AS type`, arrays of records, `AS INTEGER`/`LONG`/`DOUBLE`/`SINGLE`/`STRING [* n]` on `DIM` and parameters; record assignment copies the value; member access `a(i).field` and `a(i).inner.field`. On Zend each `TYPE` is a PHP class and each record an object of it (docs/RECORDCLASSES.md)
+- `TYPE … END TYPE` user-defined record types with `STRING * n`, numeric, and nested record fields; `DIM x AS type`, arrays of records, `AS INTEGER`/`LONG`/`DOUBLE`/`SINGLE`/`STRING [* n]` on `DIM` and parameters; record assignment copies the value; member access `a(i).field` and `a(i).inner.field`. On Zend each `TYPE` is a PHP class and each record an object of it (designs/RECORDCLASSES.md)
 - Fixed-length strings (`STRING * n`): start as NUL bytes, assignments pad with spaces or truncate
 - `REDIM`, `REDIM PRESERVE`, `ERASE` (section 12.3)
 - The `MID$` statement: `MID$(s$, start[, length]) = replacement` overwrites in place and never changes the length of `s$`
@@ -850,7 +850,7 @@ The DOS memory emulation is deliberately small: a 1 MiB byte array (`PEEK`/`POKE
 
 ### 14.10 Graphics capability
 
-QuickBASIC's graphics draw into images of PHP's gd extension; docs/GRAPHICS.md is the full design. The capability (`LowerOptions::graphics`) exists where the host can make images: the Zend host in every SAPI when gd is loaded (and its image layout checks out), the IR interpreter always, with in-memory surfaces. Elsewhere the statements are compile errors ("PSET needs the graphics capability (the PHP gd extension)").
+QuickBASIC's graphics draw into images of PHP's gd extension; designs/GRAPHICS.md is the full design. The capability (`LowerOptions::graphics`) exists where the host can make images: the Zend host in every SAPI when gd is loaded (and its image layout checks out), the IR interpreter always, with in-memory surfaces. Elsewhere the statements are compile errors ("PSET needs the graphics capability (the PHP gd extension)").
 
 | Group | Statements and functions |
 |---|---|
@@ -1261,7 +1261,7 @@ Released: 0.1.0 (V1 and most of V2), 0.2.0 (PHP guard header, section 4.1), 0.3.
 - **Open:** array parameters for procedures called from PHP (section 18.2)
 - **Open:** whether PHP calls to PASIC procedures share the program's state or get their own context (section 24, item 7)
 - PHP exception integration: PHP exceptions are error 255 and trappable with `ON ERROR` (section 15.1)
-- `TYPE … END TYPE` and `AS type` declarations; each `TYPE` is a PHP class (docs/RECORDCLASSES.md)
+- `TYPE … END TYPE` and `AS type` declarations; each `TYPE` is a PHP class (designs/RECORDCLASSES.md)
 - `REDIM`, `REDIM PRESERVE`, `ERASE`
 - File I/O on PHP streams: sequential, `RANDOM` with `FIELD`, and `BINARY` files
 - DOS statements mapped onto PHP (section 14.11): directories, `NAME`, `FILES`, locks, `ACCESS`, `WIDTH #`, `FILEATTR`, MBF numbers, `ENVIRON`, `SLEEP`, `TRON`/`TROFF`, `CLEAR`, `FRE`
@@ -1269,8 +1269,8 @@ Released: 0.1.0 (V1 and most of V2), 0.2.0 (PHP guard header, section 4.1), 0.3.
 - `OPTION TYPES QB`: QuickBASIC's 16-bit `INTEGER`, 32-bit `LONG`, and `SINGLE` precision (section 5.3); QuickBASIC's full error-number table (docs/qbasic/errors.md)
 - Compile errors naming the reason for QuickBASIC built-ins that PASIC leaves out (section 14.8)
 - Further PHP integration:
-  - `NEW`, `METHOD`, and `FOREACH` (docs/METHOD.md, docs/FOREACH.md), `FOREACH` on native `FE_*` opcodes
-  - PHP array access: `ITEM`, `HASITEM%`, `APPEND`, `REMOVE`, `ARRAY@`, `MAP@`, `TOARRAY@`, `FROMARRAY` (docs/PHPARRAYS.md)
+  - `NEW`, `METHOD`, and `FOREACH` (designs/METHOD.md, designs/FOREACH.md), `FOREACH` on native `FE_*` opcodes
+  - PHP array access: `ITEM`, `HASITEM%`, `APPEND`, `REMOVE`, `ARRAY@`, `MAP@`, `TOARRAY@`, `FROMARRAY` (designs/PHPARRAYS.md)
   - `@` values in `PRINT`, `WRITE`, and `PRINT USING`
   - The PHP guard header (section 4.1)
 
@@ -1284,7 +1284,7 @@ Classic programs that drive the text screen run through the console capability (
 
 ### Graphics
 
-QuickBASIC's graphics into PHP's GD images, in every SAPI (section 14.10, docs/GRAPHICS.md):
+QuickBASIC's graphics into PHP's GD images, in every SAPI (section 14.10, designs/GRAPHICS.md):
 
 - `SCREEN` 1, 2, 7–9, 11–13 with pages; all drawing statements, `POINT`, `PMAP`, `VIEW`, `WINDOW`, `PALETTE`, graphics `GET`/`PUT`, `PCOPY`
 - `IMAGE@`, `SCREEN IMAGE`, `IPRINT` with PASIC's own CP437 font in 8×8, 8×14, and 8×16
@@ -1320,7 +1320,7 @@ The following areas require explicit specification before implementation:
 5. The exact source of `ENVIRON$` values (`getenv()` vs. `$_ENV`). *Decided:* the SAPI environment, then `getenv()` (section 11).
 6. The PHP-visible naming and registration strategy for V2 PASIC functions. *Decided:* section 18.2: `pasic\<name>` without the suffix, registered by the compile hook, a clash is a compile error.
 7. Whether PHP calls to PASIC functions share state with an already loaded PASIC program or create an independent execution context.
-8. The exact conversion and error rules for PHP-to-PASIC calls, including by-reference parameters. *Decided:* section 18.2: "prefer reference" parameters, conversion on entry by the PHP-result rules (error 13), errors as `PasicError`. Record parameters take record objects of their class (docs/RECORDCLASSES.md). *Open:* array parameters.
+8. The exact conversion and error rules for PHP-to-PASIC calls, including by-reference parameters. *Decided:* section 18.2: "prefer reference" parameters, conversion on entry by the PHP-result rules (error 13), errors as `PasicError`. Record parameters take record objects of their class (designs/RECORDCLASSES.md). *Open:* array parameters.
 9. The runtime representation and ownership rules for PASIC arrays and opaque zvals. *Decided:* sections 9 (current state) and 12.1.
 10. The IR's exact form (instruction set, control-flow graph, typing) and the capability model shared by backends. *Current state:* linear, typed three-address code with labels (`src/ir/ir.cppm`). All QuickBASIC type decisions are made during lowering, temporaries are single-use, and runtime operations are named abstractly (`RuntimeFn`); PHP calls are an operation of their own (`CallPhp`). A basic-block view can be derived from it when optimizations need one. The capability model is the backend's `LowerOptions`: `console` (rejected at compile time when absent) and a PHP constant resolver; PHP interop is always compiled, and a host without PHP raises error 73 at run time.
 11. How by-reference argument passing to `SUB`/`FUNCTION` lowers to Zend (`SEND_REF` vs. runtime-managed slots). *Decided:* `SEND_REF` of the variable, or of a hidden copy for expressions (section 3.4); the parameters are declared `ZEND_SEND_PREFER_REF` for PHP callers (section 18.2).

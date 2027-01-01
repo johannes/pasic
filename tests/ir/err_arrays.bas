@@ -1,4 +1,4 @@
-' PHP arrays (docs/PHPARRAYS.md): compile errors
+' PHP arrays (designs/PHPARRAYS.md): compile errors
 x# = 1.5
 a@ = ARRAY@(1)
 PRINT ITEM(a@, 1)

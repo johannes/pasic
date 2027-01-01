@@ -32,7 +32,7 @@ struct LowerOptions {
     // Console capability: screen, cursor, colors, keyboard, printer, and
     // the emulated DOS memory model. Provided by the PHP CLI host.
     bool console = false;
-    // Graphics capability (docs/GRAPHICS.md): SCREEN modes, drawing,
+    // Graphics capability (designs/GRAPHICS.md): SCREEN modes, drawing,
     // IPRINT. The Zend host offers it when the gd extension is loaded.
     bool graphics = false;
     // PHP constants whose value is fixed for the PHP build (`CONST X =
@@ -64,7 +64,7 @@ struct RecordField {
     TypeInfo type;
 };
 
-// A TYPE. Zend makes it a PHP class (docs/RECORDCLASSES.md).
+// A TYPE. Zend makes it a PHP class (designs/RECORDCLASSES.md).
 struct RecordType {
     std::string name;    // as written
     std::string php;     // PHP class: "pasic\\" + name, '.' as '_'
@@ -159,14 +159,14 @@ public:
     Result<Value> php_object_call(bool is_new, const ast::ExprList& list, lexer::Suffix suffix, bool want_result,
                                   SourceLocation loc);
     Result<void> foreach(const ast::ForEachStmt& s);
-    // PHP arrays (docs/PHPARRAYS.md, lower_arrays.cpp). ITEM<suffix>(...),
+    // PHP arrays (designs/PHPARRAYS.md, lower_arrays.cpp). ITEM<suffix>(...),
     // HASITEM%(...), ARRAY@(...), MAP@(...), TOARRAY@(a()) are functions
     // only with parentheses, and only where no array of that name exists.
     bool is_php_array_function(const ast::NameExpr& n) const;
     std::optional<Result<Value>> php_array_function(const ast::NameExpr& n);
     Result<void> item_assign(const ast::NameExpr& item, const ast::Expression& value, SourceLocation loc);
     Result<void> php_array_statement(const ast::CommandStmt& s);  // APPEND, REMOVE, FROMARRAY
-    // Graphics (docs/GRAPHICS.md, lower_graphics.cpp).
+    // Graphics (designs/GRAPHICS.md, lower_graphics.cpp).
     Result<void> graphics_statement(const ast::GraphicsStmt& s);
     Result<void> graphics_point(const ast::GraphicsPoint& pt, std::vector<Value>& args);
     std::optional<Result<Value>> graphics_function(const ast::NameExpr& n);  // POINT, PMAP, IMAGE@

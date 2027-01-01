@@ -1,5 +1,5 @@
 <?php
-// TYPEs are PHP classes (docs/RECORDCLASSES.md): pasic\<Name>, final,
+// TYPEs are PHP classes (designs/RECORDCLASSES.md): pasic\<Name>, final,
 // extending PasicRecord, with typed properties; PHP creates, changes, and
 // passes records.
 include __DIR__ . "/record_types_a.inc.bas";

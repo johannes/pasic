@@ -43,7 +43,7 @@ Examples (run with `./pasic-run examples/<name>.bas`):
 - `examples/call_basic.php`: PHP code calling the `SUB`s and `FUNCTION`s of a PASIC library (`examples/geometry.inc.bas`): values and variables by reference, callbacks, named arguments, and reflection.
 - `examples/reflection.bas`: PASIC `SUB`s and `FUNCTION`s are PHP functions (`pasic\<name>`, such as `pasic\twice` for `Twice%`); the program finds and describes its own procedures with PHP's Reflection API.
 
-With PHP's gd extension, the graphics capability adds QuickBASIC's `SCREEN` modes 1, 2, 7–9, 11–13 and drawing statements (`PSET`, `LINE`, `CIRCLE`, `PAINT`, `DRAW`, `VIEW`, `WINDOW`, `PALETTE`, graphics `GET`/`PUT`, …), in every SAPI. They draw into GD images: `IMAGE@` returns the screen as a `GdImage` for PHP's image functions, `SCREEN IMAGE img@` draws into an image PHP made, and `IPRINT` draws text in PASIC's own CP437 font ([docs/GRAPHICS.md](docs/GRAPHICS.md)):
+With PHP's gd extension, the graphics capability adds QuickBASIC's `SCREEN` modes 1, 2, 7–9, 11–13 and drawing statements (`PSET`, `LINE`, `CIRCLE`, `PAINT`, `DRAW`, `VIEW`, `WINDOW`, `PALETTE`, graphics `GET`/`PUT`, …), in every SAPI. They draw into GD images: `IMAGE@` returns the screen as a `GdImage` for PHP's image functions, `SCREEN IMAGE img@` draws into an image PHP made, and `IPRINT` draws text in PASIC's own CP437 font ([designs/GRAPHICS.md](designs/GRAPHICS.md)):
 
 ```basic
 SCREEN 12

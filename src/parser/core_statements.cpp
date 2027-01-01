@@ -970,7 +970,7 @@ Result<StmtPtr> parse_select(Parser& p, const Token& kw) {
     return stmt;
 }
 
-// FOREACH [key, ...,] value IN source (docs/FOREACH.md).
+// FOREACH [key, ...,] value IN source (designs/FOREACH.md).
 Result<StmtPtr> parse_foreach(Parser& p, const Token& kw) {
     auto stmt = make_node<ForEachStmt>(kw.loc);
     do {
@@ -1118,7 +1118,7 @@ void register_core_statements(StatementRegistry& r) {
     r.add({"FOR", parse_for, {"TO", "STEP"}});
     r.add({"FOREACH", parse_foreach, {}});
     r.add({"METHOD", parse_command, {}});
-    // PHP arrays (docs/PHPARRAYS.md); APPEND is also OPEN's mode.
+    // PHP arrays (designs/PHPARRAYS.md); APPEND is also OPEN's mode.
     for (std::string kw : {"APPEND", "REMOVE", "FROMARRAY"}) r.add({kw, parse_command, {}});
     r.add({"WHILE", parse_while, {}});
     r.add({"DO", parse_do, {"UNTIL"}});
@@ -1199,7 +1199,7 @@ void register_core_statements(StatementRegistry& r) {
     r.add({"ERASE", parse_command, {}});
     r.add({"SEEK", parse_seek, {}});
 
-    // Graphics (docs/GRAPHICS.md): extends LINE, VIEW, GET, PUT, SCREEN.
+    // Graphics (designs/GRAPHICS.md): extends LINE, VIEW, GET, PUT, SCREEN.
     register_graphics_statements(r);
 }
 

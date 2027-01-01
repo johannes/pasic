@@ -1,4 +1,4 @@
-// Graphics statements and functions (docs/GRAPHICS.md): PSET, PRESET,
+// Graphics statements and functions (designs/GRAPHICS.md): PSET, PRESET,
 // LINE, CIRCLE, PAINT, DRAW, VIEW, WINDOW, PALETTE, PCOPY, graphics GET
 // and PUT, SCREEN IMAGE; POINT, PMAP, IMAGE@. All need the graphics
 // capability.

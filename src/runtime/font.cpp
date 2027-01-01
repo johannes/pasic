@@ -1,4 +1,4 @@
-// The PASIC font (docs/GRAPHICS.md): CP437 in 8x8 and 8x16, drawn for
+// The PASIC font (designs/GRAPHICS.md): CP437 in 8x8 and 8x16, drawn for
 // PASIC and under PASIC's licence. The 8x14 font is the 8x16 one without
 // its first and last row, so 8x16 glyphs keep those rows empty except
 // where they join the next cell (box drawing, blocks, integral halves).

@@ -223,7 +223,7 @@ void set_element(INTERNAL_FUNCTION_PARAMETERS, zval* value, const zval* subs, st
     if (key < 0) RETURN_THROWS();
     if (o->kind == kRecord) {
         // Each element is a record object of its own: the fields are copied
-        // into it (docs/RECORDCLASSES.md).
+        // into it (designs/RECORDCLASSES.md).
         zval* elem = zend_hash_index_find(Z_ARRVAL_P(arr), key);
         if (!elem || !assign_record(elem, value)) RETURN_THROWS();
         return;

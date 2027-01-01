@@ -1,4 +1,4 @@
-' Records are objects of their TYPE's PHP class (docs/RECORDCLASSES.md):
+' Records are objects of their TYPE's PHP class (designs/RECORDCLASSES.md):
 ' passed to PHP as themselves, copied into and out of @ variables.
 LOAD "record_objects_lib.inc.php"
 TYPE Pt

@@ -1,4 +1,4 @@
-' PHP arrays (docs/PHPARRAYS.md): ITEM, HASITEM%, APPEND, REMOVE, ARRAY@,
+' PHP arrays (designs/PHPARRAYS.md): ITEM, HASITEM%, APPEND, REMOVE, ARRAY@,
 ' MAP@, TOARRAY@, FROMARRAY
 LOAD "php_arrays_lib.inc.php"
 TYPE Point

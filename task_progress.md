@@ -28,15 +28,15 @@ See the roadmap in DESIGN.md (§23) and the open decisions (§24).
 - [x] Class constants in CONST (`\Cls::NAME`, `\Ns\Cls::NAME`, `::class`)
 - [x] SWAP of two plain variables lost the first value (fixed; tests/zend/swap.bas)
 - [x] Procedures report their END line to PHP (Reflection getEndLine, stack traces)
-- [x] FOREACH (BASIC arrays and PHP arrays/Traversables), METHOD, NEW (docs/FOREACH.md, docs/METHOD.md); example examples/addressbook.bas (PDO + SQLite)
+- [x] FOREACH (BASIC arrays and PHP arrays/Traversables), METHOD, NEW (designs/FOREACH.md, designs/METHOD.md); example examples/addressbook.bas (PDO + SQLite)
 - [x] FOREACH on native Zend FE_* opcodes (FE_RESET_R/FE_FETCH_R/FE_FREE; runtime iterator under ON ERROR or GOSUB in the loop)
 - [x] Predictable PHP names `pasic\<name>` (no hash, no suffix); a clash is a compile error
 - [x] PHP calls PASIC procedures (DESIGN.md §18.2): prefer-ref parameters, conversion on entry, return types, reflection; examples/call_basic.php
 - [x] Dev container: common PHP extensions and opcache enabled (also through ./pasic-run), valgrind, gdb
 - [x] examples/jit.bas: arithmetic benchmark, JIT vs. interpreter
-- [x] Design of PHP array access (docs/PHPARRAYS.md)
+- [x] Design of PHP array access (designs/PHPARRAYS.md)
 - [x] User documentation (docs/, MkDocs): QuickBASIC compatibility and PASIC extensions
-- [x] PHP array access: ITEM, HASITEM%, APPEND, REMOVE, ARRAY@, MAP@, TOARRAY@, FROMARRAY (docs/PHPARRAYS.md, docs/extensions/arrays.md)
+- [x] PHP array access: ITEM, HASITEM%, APPEND, REMOVE, ARRAY@, MAP@, TOARRAY@, FROMARRAY (designs/PHPARRAYS.md, docs/extensions/arrays.md)
 - [x] Inline integer division on Zend (`(a - a MOD b) / b`, no intdiv() call; IR op `intdiv`)
 - [ ] State of PASIC procedures called from PHP: shared or own context (DESIGN.md §24 item 7)
 - [x] Record parameters for PHP callers (record objects of their class)
@@ -46,11 +46,11 @@ See the roadmap in DESIGN.md (§23) and the open decisions (§24).
 - [x] PIE packaging and tag-driven releases with Linux binaries (0.1.0, 0.2.0, 0.3.0)
 - [x] Example website (examples/website), user documentation incl. How it works and NIBBLES
 - [x] PHP guard header `<?php … __halt_compiler(); ?>` (DESIGN.md §4.1)
-- [x] Graphics capability (docs/GRAPHICS.md): SCREEN 1, 2, 7–9, 11–13 into GD images, drawing statements, GET/PUT, pages, IMAGE@, SCREEN IMAGE, IPRINT with PASIC's own CP437 font; the website's logo
+- [x] Graphics capability (designs/GRAPHICS.md): SCREEN 1, 2, 7–9, 11–13 into GD images, drawing statements, GET/PUT, pages, IMAGE@, SCREEN IMAGE, IPRINT with PASIC's own CP437 font; the website's logo
 - [x] DOS statements mapped onto PHP (DESIGN.md §14.11): NAME, MKDIR/CHDIR/RMDIR, FILES, RESET, OPEN ACCESS/LOCK, LOCK/UNLOCK, WIDTH #, FILEATTR, MBF conversions, ENVIRON, SLEEP, TRON/TROFF, CLEAR, FRE
 - [x] Compile errors for QuickBASIC built-ins PASIC leaves out (INP, ERDEV$, SETMEM, TIMER ON, DATE$ =, …) instead of implicit arrays; SCREEN(row, col) on the console
 - [x] WIDTH LPRINT and LPOS for the printer
 - [x] OPTION TYPES QB: 16-bit INTEGER, 32-bit LONG, SINGLE precision; literal overflow; full error-number table
-- [ ] Graphics: terminal display of the graphics screen, PNG snapshots (docs/GRAPHICS.md phase 3); pixel comparison with QuickBASIC 4.5
+- [ ] Graphics: terminal display of the graphics screen, PNG snapshots (designs/GRAPHICS.md phase 3); pixel comparison with QuickBASIC 4.5
 - [ ] PHP versions other than 8.4; ZTS builds; macOS/Windows release binaries
 - [ ] Error-number table (DESIGN.md §24 item 13); input streams on web SAPIs (§24 item 12)
