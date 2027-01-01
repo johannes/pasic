@@ -189,6 +189,11 @@
     X(ViewPrint, "view_print")        /* (top, bottom) 0, 0: whole screen */               \
     X(Beep, "beep")                   /* () */                                             \
     X(Inkey, "inkey")                 /* () -> s */                                        \
+    X(PrintSingle, "print_single")    /* (chan, d) PRINT of a SINGLE (OPTION TYPES QB) */   \
+    X(StrSingle, "str_single")        /* (d) -> s  STR$ of a SINGLE */                      \
+    X(WriteSingle, "write_single")    /* (chan, d) WRITE of a SINGLE */                     \
+    X(NarrowInt, "narrow_int")        /* (i, bits) -> i  error 6 outside 16/32 bits */      \
+    X(NarrowFloat, "narrow_float")    /* (d, single) -> d  SINGLE rounding; error 6 */      \
     X(PrinterWidth, "printer_width")  /* (width) WIDTH LPRINT; 255: unlimited */         \
     X(Lpos, "lpos")                   /* (n) -> i  printer column, 1-based */             \
     X(ScreenAt, "screen_at")          /* (row, col, attribute) -> i  SCREEN(row, col[, 1]) */ \

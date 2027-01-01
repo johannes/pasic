@@ -389,6 +389,13 @@ struct OptionBaseStmt : Statement {
     void print(Printer& p) const override;
 };
 
+// OPTION TYPES QB | PHP: QuickBASIC's INTEGER, LONG, and SINGLE sizes in
+// this file, or PASIC's 64-bit integers and doubles (the default).
+struct OptionTypesStmt : Statement {
+    bool qb = false;
+    void print(Printer& p) const override;
+};
+
 struct DefTypeStmt : Statement {
     std::string_view keyword;  // DEFINT, DEFDBL, ...
     std::vector<std::pair<char, char>> ranges;

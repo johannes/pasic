@@ -253,9 +253,9 @@ There is no Boolean type or Boolean suffix. As in QuickBASIC, comparisons yield 
 
 `-1` (all bits set) is required because `NOT`, `AND`, `OR`, `XOR`, `EQV`, and `IMP` are bitwise operators, as in QuickBASIC. With `1` as true, `NOT (A = B)` would be `-2` — non-zero, and therefore true — whatever the comparison's result.
 
-Single-precision `!` and `AS SINGLE` are accepted as aliases for `#` and `AS DOUBLE`, so existing programs compile; values are stored as doubles. `MKS$`/`CVS` still use the 4-byte IEEE format for file compatibility.
+Single-precision `!` and `AS SINGLE` are accepted as aliases for `#` and `AS DOUBLE`, so existing programs compile; values are stored as doubles (unless `OPTION TYPES QB`, section 5.3). `MKS$`/`CVS` still use the 4-byte IEEE format for file compatibility.
 
-PASIC integer values use the native PHP integer size, not QuickBASIC's historical 16-bit integer representation. QuickBASIC's `LONG` suffix `&` is accepted as an alias for `%`, so existing QuickBASIC code keeps working.
+PASIC integer values use the native PHP integer size, not QuickBASIC's historical 16-bit integer representation. QuickBASIC's `LONG` suffix `&` is accepted as an alias for `%`, so existing QuickBASIC code keeps working. `OPTION TYPES QB` (section 5.3) restores QuickBASIC's sizes.
 
 `LET` is optional.
 
@@ -293,7 +293,17 @@ PRICE# = 19.95
 
 Integer `+`, `-`, `*`, and negation raise error 6 (`Overflow`) when the result does not fit the native 64-bit integer, as QuickBASIC does for its 16- and 32-bit types. `INTEGER` and `LONG` share that native range; their QuickBASIC widths only matter in files (section 14.2). On Zend the check is a `TYPE_CHECK` on the result (PHP turns an overflowing integer operation into a float) followed by a call to raise error 6.
 
+A floating-point literal that does not fit a double (`1E+400`) is a compile error.
+
 Integer division `\` truncates toward zero; `MIN \ -1` raises error 6 too, and a zero divisor error 11. On Zend it compiles inline: PHP's `DIV` of two integers gives an integer only when the division is exact, so `a \ b` compiles to `(a - a MOD b) / b`. A variable divisor is first tested for zero; the zero branch runs a `DIV` that throws PHP's `DivisionByZeroError` (the message `intdiv()` gives, where `MOD`'s would be "Modulo by zero"), and the result gets the overflow check above. A constant divisor needs neither check (`-1` compiles as negation). Operands that are temporaries go through hidden CVs (`.diva`, `.divb`), since a TMP is consumed by its first use.
+
+### 5.3 QuickBASIC sizes: OPTION TYPES QB
+
+`OPTION TYPES QB`, anywhere in a file, gives that file QuickBASIC's sizes: `INTEGER` 16 bits, `LONG` 32, `SINGLE` a 32-bit float; `OPTION TYPES PHP` is the default. It is per file because a `LOAD`ed library and its user may differ, and the values stay native integers and doubles at run time, so files in the two modes share variables, records, and procedures freely.
+
+Only the lowering changes. An `ir::Value` carries a `width` (16/32 for integers, 32 for a SINGLE, 0 for a 64-bit integer, a DOUBLE, or unknown) that `load` sets from the variable's `TypeInfo::bytes`, literals get from QuickBASIC's literal rules (integers INTEGER or LONG by size, `&H`/`&O` 16- or 32-bit patterns so `&HFFFF` is −1, floating-point literals SINGLE up to 7 digits without `D` or `#`), and operators derive: two known integers give the wider width, anything with no DOUBLE or unknown operand gives a SINGLE. Where the result's width is known, `narrow()` checks it: constants at compile time ("overflow"), other values with a call (`narrow_int` raises error 6 outside the width; `narrow_float` rounds through `float` and raises error 6 beyond its range). `store` does the same for the target's type unless the value is known to fit. `PRINT`, `STR$`, and `WRITE` of a SINGLE format 7 digits with `E` (`print_single`, `str_single`, `write_single`).
+
+Values of unknown width (results of built-in functions other than `CINT`, `CLNG`, `CSNG`, and `RND`, PHP calls, `@` values) are not checked until they are stored. A `FOR` counter is stepped without a check, so `FOR i% = 1 TO 32767` does not overflow on its last step as in QuickBASIC.
 
 ## 6. Variables and constants
 
@@ -1217,7 +1227,7 @@ The original source should be treated as a reference for behavior and historical
 
 ## 23. Version roadmap
 
-Released: 0.1.0 (V1 and most of V2), 0.2.0 (PHP guard header, section 4.1), 0.3.0 (graphics, section 14.10). Items without a mark are done; **open** marks the remaining work.
+Released: 0.1.0 (V1 and most of V2), 0.2.0 (PHP guard header, section 4.1), 0.3.0 (graphics, section 14.10), 0.4.0 (DOS statements, `DEF FN`, local error handlers, `OPTION TYPES QB`). Items without a mark are done; **open** marks the remaining work.
 
 ### V1 — Core language and PHP interoperability (complete)
 
@@ -1255,7 +1265,9 @@ Released: 0.1.0 (V1 and most of V2), 0.2.0 (PHP guard header, section 4.1), 0.3.
 - `REDIM`, `REDIM PRESERVE`, `ERASE`
 - File I/O on PHP streams: sequential, `RANDOM` with `FIELD`, and `BINARY` files
 - DOS statements mapped onto PHP (section 14.11): directories, `NAME`, `FILES`, locks, `ACCESS`, `WIDTH #`, `FILEATTR`, MBF numbers, `ENVIRON`, `SLEEP`, `TRON`/`TROFF`, `CLEAR`, `FRE`
-- `ON ERROR RESUME NEXT`, `ON LOCAL ERROR GOTO` (section 15), `RETURN label`, `CONST` expressions, `VARPTR$` for `DRAW`/`PLAY`
+- `ON ERROR RESUME NEXT`, `ON LOCAL ERROR GOTO` (section 15), `DEF FN`, `RETURN label`, `CONST` expressions, `VARPTR$` for `DRAW`/`PLAY`
+- `OPTION TYPES QB`: QuickBASIC's 16-bit `INTEGER`, 32-bit `LONG`, and `SINGLE` precision (section 5.3); QuickBASIC's full error-number table (docs/qbasic/errors.md)
+- Compile errors naming the reason for QuickBASIC built-ins that PASIC leaves out (section 14.8)
 - Further PHP integration:
   - `NEW`, `METHOD`, and `FOREACH` (docs/METHOD.md, docs/FOREACH.md), `FOREACH` on native `FE_*` opcodes
   - PHP array access: `ITEM`, `HASITEM%`, `APPEND`, `REMOVE`, `ARRAY@`, `MAP@`, `TOARRAY@`, `FROMARRAY` (docs/PHPARRAYS.md)
@@ -1266,7 +1278,7 @@ Released: 0.1.0 (V1 and most of V2), 0.2.0 (PHP guard header, section 4.1), 0.3.
 
 Classic programs that drive the text screen run through the console capability (section 14.9), which exists only where the host provides it:
 
-- Text screen, keyboard, `PLAY`/`SOUND`/`BEEP` with audio output (miniaudio), `LPRINT` to a file, DOS memory and a `CALL ABSOLUTE` subset
+- Text screen, keyboard, `PLAY`/`SOUND`/`BEEP` with audio output (miniaudio), `LPRINT` to a file with `WIDTH LPRINT` and `LPOS`, `SCREEN(row, col)`, DOS memory and a `CALL ABSOLUTE` subset
 - QBasic's `MONEY.BAS` and `NIBBLES.BAS` run unchanged
 - **Open:** the Zend host on Windows: `src/zend/php_pasic.cpp` uses POSIX calls (`read`, `usleep`); the Windows terminal code is compiled with mingw-w64 but has not run
 
@@ -1290,7 +1302,7 @@ QuickBASIC's graphics into PHP's GD images, in every SAPI (section 14.10, docs/G
 
 ### Open design decisions
 
-Section 24 items 7 (state of PHP calls to PASIC procedures), 12 (input streams on web SAPIs), and 13 (the full error-number table, including PASIC-specific numbers).
+Section 24 items 7 (state of PHP calls to PASIC procedures) and 12 (input streams on web SAPIs).
 
 ### Later / optional
 
@@ -1313,6 +1325,6 @@ The following areas require explicit specification before implementation:
 10. The IR's exact form (instruction set, control-flow graph, typing) and the capability model shared by backends. *Current state:* linear, typed three-address code with labels (`src/ir/ir.cppm`). All QuickBASIC type decisions are made during lowering, temporaries are single-use, and runtime operations are named abstractly (`RuntimeFn`); PHP calls are an operation of their own (`CallPhp`). A basic-block view can be derived from it when optimizations need one. The capability model is the backend's `LowerOptions`: `console` (rejected at compile time when absent) and a PHP constant resolver; PHP interop is always compiled, and a host without PHP raises error 73 at run time.
 11. How by-reference argument passing to `SUB`/`FUNCTION` lowers to Zend (`SEND_REF` vs. runtime-managed slots). *Decided:* `SEND_REF` of the variable, or of a hidden copy for expressions (section 3.4); the parameters are declared `ZEND_SEND_PREFER_REF` for PHP callers (section 18.2).
 12. The host API through which an embedder supplies input streams on web SAPIs.
-13. The full error-number table, including PASIC-specific numbers.
+13. The full error-number table, including PASIC-specific numbers. *Decided:* QuickBASIC's numbers and messages (`rt::error_message`), all of them, so that `ERROR n` in QuickBASIC programs gives the same messages; PASIC adds only 255 (`PHP exception`, section 15.1). The table is in docs/qbasic/errors.md.
 
 These decisions should be documented before their respective features are finalized.

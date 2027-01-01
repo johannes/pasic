@@ -1,0 +1,7 @@
+err_types.bas:3:6: error: overflow
+err_types.bas:4:6: error: overflow
+err_types.bas:5:6: error: overflow
+err_types.bas:6:9: error: overflow
+err_types.bas:7:7: error: overflow
+err_types.bas:8:12: error: overflow
+exit: 1

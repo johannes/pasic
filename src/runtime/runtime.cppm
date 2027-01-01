@@ -27,6 +27,13 @@ std::string_view error_message(int code);
 // the decimal point (.5), up to 16 significant digits, 'D' exponents.
 std::string format_integer(std::int64_t v);
 std::string format_double(double v);
+// A SINGLE as QuickBASIC prints it: up to 7 digits, exponent letter E.
+std::string format_single(double v);
+// OPTION TYPES QB: the value in `bits` (16 or 32) bits, else error 6.
+std::int64_t narrow_int(std::int64_t v, int bits);
+// OPTION TYPES QB: rounded to a SINGLE (32-bit float) when `single`;
+// error 6 when it does not fit (or is not finite).
+double narrow_float(double v, bool single);
 
 // CINT: round half to even; nullopt on overflow (QuickBASIC error 6).
 std::optional<std::int64_t> cint(double v);
@@ -120,7 +127,7 @@ namespace print {
 constexpr std::size_t kZoneWidth = 14;
 void string(TextOutput& out, std::string_view s);
 void integer(TextOutput& out, std::int64_t v);  // followed by a space
-void number(TextOutput& out, double v);
+void number(TextOutput& out, double v, bool single = false);
 void zone(TextOutput& out);
 void tab(TextOutput& out, std::int64_t column);  // 1-based
 void spc(TextOutput& out, std::int64_t n);
@@ -149,7 +156,7 @@ private:
 
 // WRITE # formatting.
 std::string write_string(std::string_view s);
-std::string write_number(double v);
+std::string write_number(double v, bool single = false);
 
 // DATA items and READ.
 class DataReader {

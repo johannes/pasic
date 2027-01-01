@@ -211,6 +211,17 @@ public:
     Result<Value> encode_bytes(const LValue& lv, SourceLocation loc);
     Result<void> decode_bytes(const LValue& lv, Value data, std::int64_t offset, SourceLocation loc);
     Result<void> erase(const ast::Expression& e);
+
+    // OPTION TYPES QB (DESIGN.md section 5.3): is the current file using
+    // QuickBASIC's sizes; the width (ir::Value::width) of a declared type;
+    // a value checked into a width (error 6 / a compile error for
+    // constants), SINGLEs rounded.
+    Result<Value> qb_literal(const ast::NumberLiteral& n);
+    Result<Value> qb_arithmetic(ast::BinaryOp op, Value a, Value b, SourceLocation loc);
+    Result<Value> arithmetic(ast::BinaryOp op, Value a, Value b, SourceLocation loc);
+    bool qb_types() const { return qb_files_.contains(current_loc_.file); }
+    static std::uint8_t width_of(const TypeInfo& t);
+    Result<Value> narrow(Value v, std::uint8_t width, SourceLocation loc);
     // CLEAR: module level only. Calls a block at the end of the function
     // that resets every variable of the module code (emit_clear_block).
     Result<void> clear(SourceLocation loc);
@@ -333,6 +344,7 @@ private:
     std::int64_t data_count_ = 0;
     bool uses_on_error_ = false;
     bool uses_tron_ = false;
+    std::set<std::uint32_t> qb_files_;  // files with OPTION TYPES QB
     bool def_fn_ = false;  // lowering a DEF FN: its variables are the module's
     // ON LOCAL ERROR / ON ERROR RESUME NEXT inside procedures (by UPPER name).
     std::set<std::string, std::less<>> local_error_procs_;

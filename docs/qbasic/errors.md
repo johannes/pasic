@@ -19,7 +19,7 @@ Handler:
 - The handler of `ON ERROR GOTO` is in module-level code (for handlers in procedures, see [ON LOCAL ERROR](#on-local-error-goto)). An error inside a `SUB` or `FUNCTION` runs the module's handler, and `RESUME` / `RESUME NEXT` continue inside the procedure.
 - An error raised while the handler runs is not trapped; it ends the program.
 - Leaving the handler without `RESUME` is error 19 (`No RESUME`); `RESUME` with no error is error 20.
-- QuickBASIC's error numbers and messages: 5 (illegal function call), 6 (overflow), 9 (subscript out of range), 11 (division by zero), 13 (type mismatch), 52, 53, 55, 62, 75 (files), and so on. Numbers without a message give `Unprintable error`.
+- The error numbers and messages are QuickBASIC's (see [the table](#error-numbers)). `ERROR n` with a number that has no message gives `Unprintable error`.
 
 ## Differences
 
@@ -91,3 +91,40 @@ END FUNCTION
 ### Compile errors
 
 Errors that QuickBASIC reports when it loads or runs a program (syntax errors, type mismatches, undefined labels, `NEXT without FOR`) are found before the program starts, all at once. On the command line they look like `file.bas:3:5: error: message`; in PHP they are a `ParseError`.
+
+## Error numbers
+
+`ERR$` gives the message, sometimes with details such as a file name. The numbers that PASIC itself raises are in bold; the others exist so that `ERROR n` and handlers written for QuickBASIC give the same messages.
+
+| `ERR` | Message | `ERR` | Message |
+|---|---|---|---|
+| 1 | NEXT without FOR | 38 | Array not defined |
+| 2 | Syntax error | 40 | Variable required |
+| 3 | **RETURN without GOSUB** | 50 | FIELD overflow |
+| 4 | **Out of DATA** | 51 | **Internal error** |
+| 5 | **Illegal function call** | 52 | **Bad file name or number** |
+| 6 | **Overflow** | 53 | **File not found** |
+| 7 | **Out of memory** | 54 | **Bad file mode** |
+| 8 | Label not defined | 55 | **File already open** |
+| 9 | **Subscript out of range** | 56 | FIELD statement active |
+| 10 | **Duplicate definition** | 57 | **Device I/O error** |
+| 11 | **Division by zero** | 58 | **File already exists** |
+| 12 | Illegal in direct mode | 59 | **Bad record length** |
+| 13 | **Type mismatch** | 61 | Disk full |
+| 14 | Out of string space | 62 | **Input past end of file** |
+| 16 | String formula too complex | 63 | **Bad record number** |
+| 17 | Cannot continue | 64 | **Bad file name** |
+| 18 | Function not defined | 67 | **Too many files** |
+| 19 | **No RESUME** | 68 | Device unavailable |
+| 20 | **RESUME without error** | 69 | Communication-buffer overflow |
+| 24 | Device timeout | 70 | **Permission denied** |
+| 25 | **Device fault** | 71 | Disk not ready |
+| 26 | FOR without NEXT | 72 | Disk-media error |
+| 27 | Out of paper | 73 | **Advanced feature unavailable** |
+| 29 | WHILE without WEND | 74 | Rename across disks |
+| 30 | WEND without WHILE | 75 | **Path/File access error** |
+| 33 | Duplicate label | 76 | **Path not found** |
+| 35 | Subprogram not defined | 255 | **PHP exception** (PASIC; see [above](#php-exceptions)) |
+| 37 | Argument-count mismatch | | |
+
+Errors that QuickBASIC reports while running, such as `NEXT without FOR` or `Label not defined`, are compile errors in PASIC.

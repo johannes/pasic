@@ -167,6 +167,7 @@ Result<void> lower_print(Lowerer& l, const PrintStmt& s) {
                     if (v.type == Type::Opaque) v = l.emit_op(Op::PhpToString, Type::String, std::move(v), {}, item.expr->loc);
                     RuntimeFn fn = v.type == Type::String    ? RuntimeFn::PrintString
                                    : v.type == Type::Integer ? RuntimeFn::PrintInteger
+                                   : v.width == 32           ? RuntimeFn::PrintSingle
                                                              : RuntimeFn::PrintDouble;
                     l.emit_call_void(fn, {chan, std::move(v)}, item.expr->loc);
                     break;
@@ -190,8 +191,9 @@ Result<void> lower_write(Lowerer& l, const WriteStmt& s) {
         } else if (v.type == Type::Opaque) {
             l.emit_call_void(RuntimeFn::WriteValue, {chan, std::move(v)}, s.loc);
         } else {
+            bool single = v.type == Type::Double && v.width == 32;
             PASIC_TRY(v, l.convert(std::move(v), Type::Double, s.values[i]->loc));
-            l.emit_call_void(RuntimeFn::WriteNumber, {chan, std::move(v)}, s.loc);
+            l.emit_call_void(single ? RuntimeFn::WriteSingle : RuntimeFn::WriteNumber, {chan, std::move(v)}, s.loc);
         }
     }
     l.emit_call_void(RuntimeFn::PrintNewline, {chan}, s.loc);
@@ -908,6 +910,7 @@ void register_core_lowerings(Lowerer& l) {
     add_nothing<DeclareStmt>(l);
     add_nothing<DefTypeStmt>(l);
     add_nothing<OptionBaseStmt>(l);
+    add_nothing<OptionTypesStmt>(l);
     add_nothing<TypeStmt>(l);
     add<LabelStmt>(l, lower_label);
     l.register_statement(typeid(GraphicsStmt), [](Lowerer& low, const Statement& s) {

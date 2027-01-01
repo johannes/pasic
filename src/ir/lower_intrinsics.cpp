@@ -183,7 +183,10 @@ std::optional<Result<Value>> Lowerer::intrinsic(const NameExpr& n) {
     if (key == "STR$") {
         PASIC_CHECK(one("one number"));
         PASIC_TRY(Value v, num(0));
-        return emit_call(v.type == Type::Integer ? RuntimeFn::StrInteger : RuntimeFn::StrDouble, Type::String, {v}, loc);
+        RuntimeFn fn = v.type == Type::Integer ? RuntimeFn::StrInteger
+                       : v.width == 32          ? RuntimeFn::StrSingle
+                                                : RuntimeFn::StrDouble;
+        return emit_call(fn, Type::String, {v}, loc);
     }
     if (key == "VAL") { PASIC_CHECK(one("one string")); return call1(RuntimeFn::Val, Type::Double, str(0)); }
     if (key == "LEFT$" || key == "RIGHT$") {
@@ -263,10 +266,22 @@ std::optional<Result<Value>> Lowerer::intrinsic(const NameExpr& n) {
         if (argc == 1) {
             PASIC_TRY(seed, dbl(0));
         }
-        return emit_call(RuntimeFn::Rnd, Type::Double, {seed}, loc);
+        Value r = emit_call(RuntimeFn::Rnd, Type::Double, {seed}, loc);
+        if (qb_types()) r.width = 32;  // RND is a SINGLE
+        return r;
     }
-    if (key == "CINT" || key == "CLNG") { PASIC_CHECK(one("one number")); return integer(0); }
-    if (key == "CDBL" || key == "CSNG") { PASIC_CHECK(one("one number")); return dbl(0); }
+    if (key == "CINT" || key == "CLNG") {
+        PASIC_CHECK(one("one number"));
+        PASIC_TRY(Value v, integer(0));
+        if (!qb_types()) return v;
+        return narrow(std::move(v), key == "CINT" ? 16 : 32, loc);
+    }
+    if (key == "CDBL" || key == "CSNG") {
+        PASIC_CHECK(one("one number"));
+        PASIC_TRY(Value v, dbl(0));
+        if (!qb_types()) return v;
+        return narrow(std::move(v), key == "CSNG" ? 32 : 0, loc);
+    }
 
     // ---- errors and files
     if (key == "ERR") { PASIC_CHECK(none()); return emit_call(RuntimeFn::Err, Type::Integer, {}, loc); }

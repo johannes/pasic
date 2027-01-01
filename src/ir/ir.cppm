@@ -48,6 +48,11 @@ struct Value {
     std::int64_t int_value = 0;
     double double_value = 0.0;
     std::string string_value;
+    // OPTION TYPES QB: the QuickBASIC size of a number, where the lowering
+    // knows it: 16 (INTEGER) or 32 (LONG) bits for integers, 32 for a SINGLE.
+    // 0: a 64-bit integer or a DOUBLE, or unknown. Not part of the IR's
+    // meaning; backends ignore it.
+    std::uint8_t width = 0;
 
     static Value none() { return {}; }
     static Value var(std::uint32_t index, Type type) { return {Kind::Var, type, index, 0, 0.0, {}}; }

@@ -438,6 +438,15 @@ Result<StmtPtr> parse_shared(Parser& p, const Token& kw) { return parse_scope(p,
 Result<StmtPtr> parse_static(Parser& p, const Token& kw) { return parse_scope(p, kw, ScopeStmt::Kind::Static); }
 
 Result<StmtPtr> parse_option(Parser& p, const Token& kw) {
+    if (p.accept_keyword("TYPES")) {
+        auto stmt = make_node<OptionTypesStmt>(kw.loc);
+        if (p.accept_keyword("QB")) {
+            stmt->qb = true;
+        } else if (!p.accept_keyword("PHP")) {
+            return p.error_at(p.peek(), std::format("expected QB or PHP after OPTION TYPES, found {}", p.describe(p.peek())));
+        }
+        return stmt;
+    }
     PASIC_CHECK(p.expect_keyword("BASE"));
     PASIC_TRY(Token t, p.expect(TokenKind::Integer, "0 or 1 after OPTION BASE"));
     if (t.int_value != 0 && t.int_value != 1) p.report(t, "OPTION BASE must be 0 or 1");

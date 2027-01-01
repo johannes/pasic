@@ -11,4 +11,5 @@ err_misc.bas:21:6: error: DO and LOOP cannot both have a condition
 err_misc.bas:22:10: error: expected end of statement, found '+'
 err_misc.bas:23:5: error: expected label or line number, found end of line
 err_misc.bas:24:1: error: CASE without SELECT CASE
+err_misc.bas:26:13: error: expected QB or PHP after OPTION TYPES, found end of line
 exit: 1

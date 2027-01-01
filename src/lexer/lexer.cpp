@@ -413,7 +413,8 @@ Result<Token> Lexer::lex_number() {
         // Too large for an integer: becomes a double, as in QuickBASIC.
     }
     tok.kind = TokenKind::Float;
-    tok.float_value = std::stod(digits);
+    tok.float_value = std::strtod(digits.c_str(), nullptr);
+    if (!std::isfinite(tok.float_value)) return make_error(tok.loc, "overflow: the number is too large");
     return tok;
 }
 

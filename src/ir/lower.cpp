@@ -55,7 +55,8 @@ bool is_declarative(const Statement& s) {
            dynamic_cast<const DataStmt*>(&s) || dynamic_cast<const DeclareStmt*>(&s) ||
            dynamic_cast<const DefTypeStmt*>(&s) || dynamic_cast<const ConstStmt*>(&s) ||
            dynamic_cast<const TypeStmt*>(&s) || dynamic_cast<const ProcedureStmt*>(&s) ||
-           dynamic_cast<const OptionBaseStmt*>(&s) || dynamic_cast<const ScopeStmt*>(&s);
+           dynamic_cast<const OptionBaseStmt*>(&s) || dynamic_cast<const ScopeStmt*>(&s) ||
+           dynamic_cast<const OptionTypesStmt*>(&s);
 }
 
 // Calls `fn` for every statement list nested in `s`.
@@ -617,6 +618,13 @@ Result<void> Lowerer::collect(const StmtList& body, bool module_level) {
                         deftypes(d->loc.file).bytes[static_cast<std::size_t>(c - 'A')] = bytes;
                     }
                 }
+            } else if (auto* ot = dynamic_cast<const OptionTypesStmt*>(s.get())) {
+                // For the whole file, wherever it is.
+                if (ot->qb) {
+                    qb_files_.insert(ot->loc.file);
+                } else {
+                    qb_files_.erase(ot->loc.file);
+                }
             } else if (auto* o = dynamic_cast<const OptionBaseStmt*>(s.get())) {
                 option_base_ = o->base;
             } else if (auto* t = dynamic_cast<const TypeStmt*>(s.get())) {
@@ -912,15 +920,57 @@ Result<LValue> Lowerer::lvalue(const Expression& e) {
     return make_error(e.loc, "expected a variable");
 }
 
+std::uint8_t Lowerer::width_of(const TypeInfo& t) {
+    if (t.type == Type::Integer) return t.bytes == 4 ? 32 : 16;
+    if (t.type == Type::Double) return t.bytes == 4 ? 32 : 0;
+    return 0;
+}
+
+Result<Value> Lowerer::narrow(Value v, std::uint8_t width, SourceLocation loc) {
+    if (v.type == Type::Integer) {
+        if (width == 0) {
+            v.width = 0;
+            return v;
+        }
+        if (v.kind == Value::Kind::Int) {
+            std::int64_t limit = width == 16 ? 32767 : 2147483647;
+            if (v.int_value > limit || v.int_value < -limit - 1) return make_error(loc, "overflow");
+        } else {
+            v = emit_call(RuntimeFn::NarrowInt, Type::Integer, {std::move(v), Value::of_int(width)}, loc);
+        }
+        v.width = width;
+        return v;
+    }
+    if (v.type == Type::Double) {
+        bool single = width == 32;
+        if (v.kind == Value::Kind::Double) {
+            double d = v.double_value;
+            if (!std::isfinite(d) || (single && std::fabs(d) > static_cast<double>(std::numeric_limits<float>::max()))) {
+                return make_error(loc, "overflow");
+            }
+            if (single) v.double_value = static_cast<double>(static_cast<float>(d));
+        } else {
+            v = emit_call(RuntimeFn::NarrowFloat, Type::Double, {std::move(v), Value::of_int(single ? 1 : 0)}, loc);
+        }
+        v.width = single ? 32 : 0;
+        return v;
+    }
+    return v;
+}
+
 Value Lowerer::load(const LValue& lv, SourceLocation loc) {
-    if (lv.place.path.empty()) return lv.place.base.kind == Value::Kind::Var
-                                          ? Value::var(lv.place.base.index, lv.type.type)
-                                          : lv.place.base;
+    std::uint8_t width = qb_types() ? width_of(lv.type) : 0;
+    if (lv.place.path.empty()) {
+        Value v = lv.place.base.kind == Value::Kind::Var ? Value::var(lv.place.base.index, lv.type.type) : lv.place.base;
+        v.width = width;
+        return v;
+    }
     Value result = new_temp(lv.type.type);
     Instr in(Op::Load, loc);
     in.result = result;
     in.place = lv.place;
     emit(std::move(in));
+    result.width = width;
     return result;
 }
 
@@ -941,7 +991,19 @@ Result<void> Lowerer::store(const LValue& lv, Value v, SourceLocation loc) {
         }
         return type_mismatch(loc);
     }
+    bool was_integer = v.type == Type::Integer;
+    std::uint8_t from = v.width;
     PASIC_TRY(v, convert(std::move(v), lv.type.type, loc));
+    if (qb_types() && (lv.type.type == Type::Integer || lv.type.type == Type::Double)) {
+        // QuickBASIC's sizes: error 6 when the value does not fit, SINGLEs
+        // rounded; not needed for a value known to fit.
+        std::uint8_t to = width_of(lv.type);
+        bool fits = lv.type.type == Type::Integer ? (was_integer && from != 0 && from <= to)
+                                                  : (to == 0 || (was_integer ? from == 16 : from == 32));
+        if (!fits) {
+            PASIC_TRY(v, narrow(std::move(v), to, loc));
+        }
+    }
     if (lv.type.type == Type::String && lv.type.length > 0) {
         if (v.kind == Value::Kind::String) {
             v.string_value.resize(static_cast<std::size_t>(lv.type.length), ' ');
@@ -1018,6 +1080,7 @@ Result<Value> Lowerer::expression_as(const Expression& e, Type t) {
 
 Result<Value> Lowerer::expression(const Expression& e) {
     if (auto* n = dynamic_cast<const NumberLiteral*>(&e)) {
+        if (qb_types()) return qb_literal(*n);
         if (n->is_float) return Value::of_double(n->float_value);
         if (n->suffix == Suffix::Double || n->suffix == Suffix::Single) {
             return Value::of_double(static_cast<double>(n->int_value));
@@ -1035,6 +1098,45 @@ Result<Value> Lowerer::expression(const Expression& e) {
     if (auto* b = dynamic_cast<const BinaryExpr*>(&e)) return binary(*b);
     if (auto* p = dynamic_cast<const PhpNameExpr*>(&e)) return php_call(*p, true);
     return make_error(e.loc, "expression not supported by the compiler yet");
+}
+
+// A literal with QuickBASIC's types: integers are INTEGER or LONG by size
+// (hexadecimal and octal ones as 16- or 32-bit patterns, &HFFFF = -1),
+// floating-point literals SINGLE unless they have more than 7 digits, a D
+// exponent, or #.
+Result<Value> Lowerer::qb_literal(const NumberLiteral& n) {
+    auto single_literal = [&]() {
+        if (n.suffix == Suffix::Double) return false;
+        if (n.suffix == Suffix::Single) return true;
+        int digits = 0;
+        bool leading = true;
+        for (char c : n.text) {
+            if (c == 'e' || c == 'E') break;
+            if (c == 'd' || c == 'D') return false;
+            if (c >= '0' && c <= '9') {
+                if (c != '0') leading = false;
+                if (!leading) ++digits;
+            }
+        }
+        return digits <= 7;
+    };
+    if (n.is_float || n.suffix == Suffix::Double || n.suffix == Suffix::Single) {
+        double d = n.is_float ? n.float_value : static_cast<double>(n.int_value);
+        return narrow(Value::of_double(d), single_literal() ? 32 : 0, n.loc);
+    }
+    std::int64_t v = n.int_value;
+    bool pattern = !n.text.empty() && n.text[0] == '&';
+    if (pattern && n.suffix != Suffix::Long && v >= 0 && v <= 0xFFFF) {
+        return narrow(Value::of_int(static_cast<std::int16_t>(static_cast<std::uint16_t>(v))), 16, n.loc);
+    }
+    if (pattern && v >= 0 && v <= 0xFFFFFFFFLL) {
+        return narrow(Value::of_int(static_cast<std::int32_t>(static_cast<std::uint32_t>(v))), 32, n.loc);
+    }
+    if (n.suffix == Suffix::Integer) return narrow(Value::of_int(v), 16, n.loc);
+    if (n.suffix == Suffix::Long) return narrow(Value::of_int(v), 32, n.loc);
+    Value out = Value::of_int(v);
+    out.width = v >= -32768 && v <= 32767 ? 16 : v >= -2147483648LL && v <= 2147483647LL ? 32 : 0;
+    return out;
 }
 
 // \NAME%(args): a PHP function call (DESIGN.md section 8).
@@ -1368,19 +1470,34 @@ Result<Value> Lowerer::unary(const UnaryExpr& e) {
     switch (e.op) {
         case UnaryOp::Plus:
             return v;
-        case UnaryOp::Negate:
+        case UnaryOp::Negate: {
             if (v.type == Type::Bool) {
                 PASIC_TRY(v, to_integer(std::move(v), e.loc));
             }
+            std::uint8_t width = v.width;
             if (v.kind == Value::Kind::Int && v.int_value != std::numeric_limits<std::int64_t>::min()) {
-                return Value::of_int(-v.int_value);
+                Value r = Value::of_int(-v.int_value);
+                // QuickBASIC: -32768 is an INTEGER, -2147483648 a LONG.
+                if (width) r.width = r.int_value >= -32768 && r.int_value <= 32767 ? 16 : 32;
+                return r;
             }
-            if (v.kind == Value::Kind::Double) return Value::of_double(-v.double_value);
-            return emit_op(Op::Neg, v.type, std::move(v), {}, e.loc);
+            if (v.kind == Value::Kind::Double) {
+                Value r = Value::of_double(-v.double_value);
+                r.width = width;
+                return r;
+            }
+            Value r = emit_op(Op::Neg, v.type, std::move(v), {}, e.loc);
+            if (width && r.type == Type::Integer) return narrow(std::move(r), width, e.loc);
+            r.width = width;
+            return r;
+        }
         case UnaryOp::Not: {
+            std::uint8_t width = v.type == Type::Integer ? v.width : 0;
             PASIC_TRY(Value i, to_integer(std::move(v), e.loc));
-            if (i.kind == Value::Kind::Int) return Value::of_int(~i.int_value);
-            return emit_op(Op::BitNot, Type::Integer, std::move(i), {}, e.loc);
+            Value r = i.kind == Value::Kind::Int ? Value::of_int(~i.int_value)
+                                                 : emit_op(Op::BitNot, Type::Integer, std::move(i), {}, e.loc);
+            r.width = width;
+            return r;
         }
     }
     return type_mismatch(e.loc);
@@ -1450,6 +1567,39 @@ Result<Value> Lowerer::binary(const BinaryExpr& e) {
         PASIC_TRY(b, to_integer(std::move(b), loc));
     }
 
+    if (qb_types()) return qb_arithmetic(e.op, std::move(a), std::move(b), loc);
+    return arithmetic(e.op, std::move(a), std::move(b), loc);
+}
+
+// OPTION TYPES QB: the operation, then its result checked into the
+// QuickBASIC type: the wider of two INTEGER/LONG operands, SINGLE when no
+// operand is a DOUBLE (or a number of unknown size).
+Result<Value> Lowerer::qb_arithmetic(BinaryOp op, Value a, Value b, SourceLocation loc) {
+    auto known = [](const Value& v) { return v.width != 0; };
+    bool both_known = known(a) && known(b);
+    std::uint8_t int_width = std::max(a.width, b.width);
+    bool bits = op == BinaryOp::And || op == BinaryOp::Or || op == BinaryOp::Xor || op == BinaryOp::Eqv ||
+                op == BinaryOp::Imp;
+    bool integer_operands = a.type == Type::Integer && b.type == Type::Integer;
+    PASIC_TRY(Value r, arithmetic(op, std::move(a), std::move(b), loc));
+    if (!both_known) return r;
+    if (r.type == Type::Integer) {
+        if (bits || op == BinaryOp::IntDiv || op == BinaryOp::Mod) {
+            // Operands were rounded into integers; no overflow here beyond
+            // that of the operands, which QuickBASIC makes LONG at most.
+            r.width = integer_operands ? int_width : 32;
+            return r;
+        }
+        return narrow(std::move(r), int_width, loc);
+    }
+    if (r.type == Type::Double) return narrow(std::move(r), 32, loc);
+    return r;
+}
+
+Result<Value> Lowerer::arithmetic(BinaryOp op, Value a, Value b, SourceLocation loc) {
+    struct {
+        BinaryOp op;
+    } e{op};
     switch (e.op) {
         case BinaryOp::Add:
         case BinaryOp::Sub:

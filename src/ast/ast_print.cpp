@@ -376,6 +376,7 @@ void ScopeStmt::print(Printer& p) const {
 }
 
 void OptionBaseStmt::print(Printer& p) const { p.line(std::format("OPTION BASE {}", base)); }
+void OptionTypesStmt::print(Printer& p) const { p.line(qb ? "OPTION TYPES QB" : "OPTION TYPES PHP"); }
 
 void DefTypeStmt::print(Printer& p) const {
     std::string line = to_upper(keyword);

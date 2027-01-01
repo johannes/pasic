@@ -24,8 +24,8 @@ These pages assume that you know QuickBASIC or QBasic. They do not explain BASIC
 | | QuickBASIC 4.5 | PASIC |
 |---|---|---|
 | Runs on | DOS | PHP 8.4 (CLI and web servers), as Zend opcodes; opcache and the JIT apply |
-| `INTEGER` / `LONG` | 16 / 32 bits | Both are 64-bit native integers |
-| `SINGLE` / `DOUBLE` | 32 / 64-bit floating point | Both are 64-bit doubles |
+| `INTEGER` / `LONG` | 16 / 32 bits | Both are 64-bit native integers, or 16 / 32 bits with [`OPTION TYPES QB`](qbasic/types.md#option-types-qb) |
+| `SINGLE` / `DOUBLE` | 32 / 64-bit floating point | Both are 64-bit doubles, or 32 / 64 bits with `OPTION TYPES QB` |
 | Line numbers | Optional | Optional; they are labels |
 | Text screen, keyboard, sound | Always | Only in the PHP command line ([console](qbasic/console.md)) |
 | Graphics | On the screen | Into PHP's GD images, with the gd extension ([graphics](qbasic/graphics.md)) |

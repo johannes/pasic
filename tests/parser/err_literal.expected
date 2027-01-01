@@ -1,0 +1,2 @@
+err_literal.bas:2:7: error: overflow: the number is too large
+exit: 1

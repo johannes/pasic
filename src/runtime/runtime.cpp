@@ -19,21 +19,36 @@ std::string_view error_message(int code) {
         case 5: return "Illegal function call";
         case 6: return "Overflow";
         case 7: return "Out of memory";
+        case 8: return "Label not defined";
         case 9: return "Subscript out of range";
         case 10: return "Duplicate definition";
         case 11: return "Division by zero";
+        case 12: return "Illegal in direct mode";
         case 13: return "Type mismatch";
         case 14: return "Out of string space";
+        case 16: return "String formula too complex";
+        case 17: return "Cannot continue";
+        case 18: return "Function not defined";
         case 19: return "No RESUME";
         case 20: return "RESUME without error";
         case 24: return "Device timeout";
         case 25: return "Device fault";
+        case 26: return "FOR without NEXT";
         case 27: return "Out of paper";
+        case 29: return "WHILE without WEND";
+        case 30: return "WEND without WHILE";
+        case 33: return "Duplicate label";
+        case 35: return "Subprogram not defined";
+        case 37: return "Argument-count mismatch";
+        case 38: return "Array not defined";
+        case 40: return "Variable required";
+        case 50: return "FIELD overflow";
         case 51: return "Internal error";
         case 52: return "Bad file name or number";
         case 53: return "File not found";
         case 54: return "Bad file mode";
         case 55: return "File already open";
+        case 56: return "FIELD statement active";
         case 57: return "Device I/O error";
         case 58: return "File already exists";
         case 59: return "Bad record length";
@@ -43,8 +58,12 @@ std::string_view error_message(int code) {
         case 64: return "Bad file name";
         case 67: return "Too many files";
         case 68: return "Device unavailable";
+        case 69: return "Communication-buffer overflow";
         case 70: return "Permission denied";
         case 71: return "Disk not ready";
+        case 72: return "Disk-media error";
+        case 73: return "Advanced feature unavailable";
+        case 74: return "Rename across disks";
         case 75: return "Path/File access error";
         case 76: return "Path not found";
         case 255: return "PHP exception";
@@ -78,6 +97,36 @@ std::string format_double(double v) {
     // 1e+20 -> 1D+20 (double-precision exponent letter)
     if (auto e = s.find('e'); e != std::string::npos) s[e] = 'D';
     return sign + s;
+}
+
+std::string format_single(double v) {
+    if (std::isnan(v)) return "NaN";
+    if (std::isinf(v)) return v < 0 ? "-Inf" : " Inf";
+    if (v == 0) return " 0";
+    char buf[40];
+    std::snprintf(buf, sizeof buf, "%.7g", static_cast<double>(static_cast<float>(v)));
+    std::string s = buf;
+    std::string sign = " ";
+    if (s[0] == '-') {
+        sign = "-";
+        s.erase(0, 1);
+    }
+    if (s.size() > 1 && s[0] == '0' && s[1] == '.') s.erase(0, 1);
+    if (auto e = s.find('e'); e != std::string::npos) s[e] = 'E';
+    return sign + s;
+}
+
+std::int64_t narrow_int(std::int64_t v, int bits) {
+    std::int64_t limit = bits == 16 ? 32767 : 2147483647;
+    if (v > limit || v < -limit - 1) raise(6);
+    return v;
+}
+
+double narrow_float(double v, bool single) {
+    if (!std::isfinite(v)) raise(6);
+    if (!single) return v;
+    if (std::fabs(v) > static_cast<double>(std::numeric_limits<float>::max())) raise(6);
+    return static_cast<double>(static_cast<float>(v));
 }
 
 std::optional<std::int64_t> cint(double v) {
@@ -423,8 +472,8 @@ void integer(TextOutput& out, std::int64_t v) {
     out.write(s);
 }
 
-void number(TextOutput& out, double v) {
-    std::string s = format_double(v) + " ";
+void number(TextOutput& out, double v, bool single) {
+    std::string s = (single ? format_single(v) : format_double(v)) + " ";
     fit(out, s.size());
     out.write(s);
 }
@@ -696,8 +745,8 @@ std::string UsingFormatter::end() {
 
 std::string write_string(std::string_view s) { return "\"" + std::string(s) + "\""; }
 
-std::string write_number(double v) {
-    std::string s = format_double(v);
+std::string write_number(double v, bool single) {
+    std::string s = single ? format_single(v) : format_double(v);
     if (!s.empty() && s[0] == ' ') s.erase(0, 1);
     return s;
 }

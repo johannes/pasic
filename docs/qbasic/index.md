@@ -20,8 +20,8 @@ PASIC implements the general-purpose language of QuickBASIC 4.5 and QBasic 1.1. 
 
 These are the differences that most often matter when porting a program:
 
-1. **Integers are 64 bits wide.** `INTEGER` and `LONG` are the same type. Programs that rely on overflow at 32767, or on 16-bit wrap-around, behave differently. [More](types.md#integers)
-2. **`SINGLE` is `DOUBLE`.** Calculations are more precise, and `PRINT` shows up to 16 digits instead of 7. [More](types.md#floating-point-numbers)
+1. **Integers are 64 bits wide.** `INTEGER` and `LONG` are the same type. Programs that rely on overflow at 32767, or on 16-bit wrap-around, behave differently, unless they start with `OPTION TYPES QB`. [More](types.md#integers)
+2. **`SINGLE` is `DOUBLE`.** Calculations are more precise, and `PRINT` shows up to 16 digits instead of 7, again unless `OPTION TYPES QB`. [More](types.md#floating-point-numbers)
 3. **Graphics draw into PHP images.** `SCREEN 12`, `LINE`, `CIRCLE`, `PAINT` and the rest set the pixels of a GD image, which PHP can send or save; nothing is shown on a screen. They need PHP's gd extension. [More](graphics.md)
 4. **The text screen and keyboard exist only in the PHP command line.** On a web server, `CLS`, `LOCATE`, `INKEY$`, and the other console statements are compile errors. `PRINT` and `INPUT` work everywhere. [More](console.md)
 5. **No `COMMON`, `CHAIN`, or `SHELL`.** Use [`LOAD`](../extensions/load.md) and PHP functions. [More](unsupported.md)

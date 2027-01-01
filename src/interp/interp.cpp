@@ -830,6 +830,11 @@ private:
             case RuntimeFn::PrintString: rt::print::string(output(I(0)), S(1)); return {};
             case RuntimeFn::PrintInteger: rt::print::integer(output(I(0)), I(1)); return {};
             case RuntimeFn::PrintDouble: rt::print::number(output(I(0)), D(1)); return {};
+            case RuntimeFn::PrintSingle: rt::print::number(output(I(0)), D(1), true); return {};
+            case RuntimeFn::WriteSingle: output(I(0)).write(rt::write_number(D(1), true)); return {};
+            case RuntimeFn::StrSingle: return str(rt::format_single(D(0)));
+            case RuntimeFn::NarrowInt: return num(rt::narrow_int(I(0), static_cast<int>(I(1))));
+            case RuntimeFn::NarrowFloat: return dbl(rt::narrow_float(D(0), I(1) != 0));
             case RuntimeFn::PrintZone: rt::print::zone(output(I(0))); return {};
             case RuntimeFn::PrintNewline: rt::print::newline(output(I(0))); return {};
             case RuntimeFn::PrintTab: rt::print::tab(output(I(0)), I(1)); return {};

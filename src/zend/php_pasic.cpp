@@ -552,6 +552,30 @@ RT_FUNCTION(print_double) {
     ARGS("ld", &chan, &v);
     GUARD_BEGIN rt::print::number(output(chan), v); GUARD_END
 }
+RT_FUNCTION(print_single) {
+    zend_long chan;
+    double v;
+    ARGS("ld", &chan, &v);
+    GUARD_BEGIN rt::print::number(output(chan), v, true); GUARD_END
+}
+RT_FUNCTION(write_single) {
+    zend_long chan;
+    double v;
+    ARGS("ld", &chan, &v);
+    GUARD_BEGIN output(chan).write(rt::write_number(v, true)); GUARD_END
+}
+RT_FUNCTION(str_single) { double v; ARGS("d", &v); RETURN_STD_STRING(rt::format_single(v)); }
+RT_FUNCTION(narrow_int) {
+    zend_long v, bits;
+    ARGS("ll", &v, &bits);
+    GUARD_BEGIN RETURN_LONG(rt::narrow_int(v, static_cast<int>(bits))); GUARD_END
+}
+RT_FUNCTION(narrow_float) {
+    double v;
+    zend_long single;
+    ARGS("dl", &v, &single);
+    GUARD_BEGIN RETURN_DOUBLE(rt::narrow_float(v, single != 0)); GUARD_END
+}
 RT_FUNCTION(print_zone) {
     zend_long chan;
     ARGS("l", &chan);
@@ -1722,6 +1746,7 @@ PHP_FUNCTION(pasic_version) {
 
 static const zend_function_entry pasic_functions[] = {
     RT_ENTRY(print_string) RT_ENTRY(print_integer) RT_ENTRY(print_double) RT_ENTRY(print_zone)
+    RT_ENTRY(print_single) RT_ENTRY(write_single) RT_ENTRY(str_single) RT_ENTRY(narrow_int) RT_ENTRY(narrow_float)
     RT_ENTRY(print_newline) RT_ENTRY(print_tab) RT_ENTRY(print_spc) RT_ENTRY(using_begin)
     RT_ENTRY(using_number) RT_ENTRY(using_string) RT_ENTRY(using_end) RT_ENTRY(write_string)
     RT_ENTRY(write_number) RT_ENTRY(write_value) RT_ENTRY(using_value) RT_ENTRY(write_separator)
