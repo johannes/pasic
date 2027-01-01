@@ -8,7 +8,7 @@
       "type": "library",
       "bom-ref": "pasic",
       "name": "pasic",
-      "version": "0.3.0",
+      "version": "0.4.0",
       "description": "QuickBASIC-style BASIC compiler to Zend opcodes, as a PHP extension",
       "author": "Johannes Schlüter",
       "licenses": [
