@@ -1193,7 +1193,7 @@ The front end, IR, and runtime library build as the static library `pasic_fronte
 - `make image` builds the container; `make build` (or `make test`) builds and runs all tests in it, as the calling user.
 - A standalone CLI tool (`src/main.cpp`): `pasic --tokens file.bas` dumps tokens, `pasic --ast file.bas` the AST, `pasic --ir file.bas` the IR, and `pasic --run file.bas` runs the program on the IR interpreter against the test host. This tests the front end and runtime library without PHP.
 - Golden tests: each `tests/<suite>/<name>.bas` has a `<name>.expected` file holding the tool's output and exit code. After an intended change, run `make update-golden` and review the diff before committing.
-- CI (GitHub Actions): `build` builds and tests every push to `master` and every pull request in the dev container; `docs` publishes the user documentation (`docs/`, MkDocs) to GitHub Pages.
+- CI (GitHub Actions): `build` builds and tests every push to `main` and every pull request in the dev container; `docs` publishes the user documentation (`docs/`, MkDocs) to GitHub Pages.
 - Releases: pushing a version tag (`0.2.0`, no `v`) runs `release`, which creates the GitHub release and attaches Linux binaries (x86_64, arm64) in the form PIE downloads (`composer.json`, `php-ext/`). The version is `PHP_PASIC_VERSION` in `src/zend/php_pasic.cpp`; `tests/zend/include_from_php.expected` and `sbom.cdx.json` carry it too.
 
 ## 22. Original implementation and migration

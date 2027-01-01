@@ -286,4 +286,4 @@ Opcache does not cache files changed in the last two seconds, and then prints no
 
 ## From here to PASIC
 
-Today's PASIC uses the same hook and builds op arrays the same way, in [`src/zend/zend_backend.cpp`](https://github.com/johannes/pasic/blob/master/src/zend/zend_backend.cpp). In between, it has a parser for QuickBASIC and an intermediate representation. Its op arrays also use variables, function calls and functions of their own. The [NIBBLES page](examples/nibbles.md) shows the opcodes it generates for a larger program.
+Today's PASIC uses the same hook and builds op arrays the same way, in [`src/zend/zend_backend.cpp`](https://github.com/johannes/pasic/blob/main/src/zend/zend_backend.cpp). In between, it has a parser for QuickBASIC and an intermediate representation. Its op arrays also use variables, function calls and functions of their own. The [NIBBLES page](examples/nibbles.md) shows the opcodes it generates for a larger program.

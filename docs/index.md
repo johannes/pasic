@@ -37,4 +37,4 @@ QBasic's sample programs `MONEY.BAS` and `NIBBLES.BAS` run without changes.
 
 ## Source and author
 
-PASIC is written by Johannes Schlüter. The source code, issues, and these pages are on GitHub: [github.com/johannes/pasic](https://github.com/johannes/pasic). PASIC is licensed under the [BSD 3-Clause License](https://github.com/johannes/pasic/blob/master/LICENSE), like PHP itself.
+PASIC is written by Johannes Schlüter. The source code, issues, and these pages are on GitHub: [github.com/johannes/pasic](https://github.com/johannes/pasic). PASIC is licensed under the [BSD 3-Clause License](https://github.com/johannes/pasic/blob/main/LICENSE), like PHP itself.
