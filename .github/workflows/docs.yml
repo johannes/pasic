@@ -1,5 +1,7 @@
 # Builds the documentation with MkDocs and publishes it on GitHub Pages.
 # Enable it under Settings > Pages > Source: GitHub Actions.
+# Deploys are accepted only from the branches allowed under
+# Settings > Environments > github-pages > Deployment branches (main).
 name: docs
 on:
   push:
