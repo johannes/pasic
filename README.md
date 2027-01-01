@@ -11,7 +11,7 @@ The user documentation is at **https://johannes.github.io/pasic/**: what PASIC s
 - **Zend backend and PHP extension (PHP 8.4):** `.bas` files run directly in PHP and work with opcache and the JIT.
 - **IR interpreter:** `pasic --run` runs programs without PHP, as a reference for testing the front end and the runtime library.
 
-The compiler handles most of QuickBASIC 4.5's general-purpose language: typed scalars and arrays, `CONST`, `SUB`/`FUNCTION` with by-reference arguments, `SHARED`, `GOSUB`, `ON GOTO`/`GOSUB`, `SELECT CASE`, `DATA`/`READ`, `ON ERROR`/`RESUME`, `TYPE` records, fixed-length strings, `PRINT USING`, `INPUT`, sequential, random-access, and binary files on PHP streams, and the common intrinsic functions (see task_progress.md for what is left).
+The compiler handles most of QuickBASIC 4.5's general-purpose language: typed scalars and arrays, `CONST`, `SUB`/`FUNCTION` with by-reference arguments, `DEF FN`, `SHARED`, `GOSUB`, `ON GOTO`/`GOSUB`, `SELECT CASE`, `DATA`/`READ`, `ON ERROR`/`ON LOCAL ERROR`/`RESUME`, `TYPE` records, fixed-length strings, `PRINT USING`, `INPUT`, sequential, random-access, and binary files on PHP streams, DOS statements such as `MKDIR`, `NAME`, `FILES`, and `LOCK` mapped onto PHP, and the common intrinsic functions (see task_progress.md for what is left). Integers are 64 bits and `SINGLE` is a double by default; `OPTION TYPES QB` gives a file QuickBASIC's 16-bit `INTEGER`, 32-bit `LONG`, and single precision. Hardware and DOS features PASIC leaves out are compile errors that say so.
 
 PHP interop (DESIGN.md §6.2, 8–12, 16):
 

@@ -25,6 +25,7 @@ Same as QuickBASIC:
 
 - `DIM a(10)`, `DIM a(1 TO 10)`, `DIM grid(5, 5)`, `DIM grid(1 TO 3, 0 TO 4)`, with any number of dimensions.
 - `OPTION BASE 0` (the default) or `OPTION BASE 1`, before the first array declaration.
+- `OPTION TYPES QB` gives the file QuickBASIC's 16-bit `INTEGER`, 32-bit `LONG`, and single-precision `SINGLE` (see [Data types](types.md#option-types-qb)).
 - An array used without `DIM` has the bounds 0 to 10 in each dimension.
 - `LBOUND(a[, dim])` and `UBOUND(a[, dim])`.
 - An array whose `DIM` has constant bounds is static; with variable bounds, or created with `REDIM`, it is dynamic.
