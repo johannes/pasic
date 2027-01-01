@@ -261,6 +261,56 @@ double cvd(std::string_view s) { return from_bytes<double>(s); }
 std::string mks(double v) { return to_bytes(static_cast<float>(v)); }
 double cvs(std::string_view s) { return from_bytes<float>(s); }
 
+std::string varptr_string(std::string_view s) {
+    std::string out("\0$", 2);
+    auto n = static_cast<std::uint32_t>(s.size());
+    for (int i = 0; i < 4; ++i) out += static_cast<char>((n >> (8 * i)) & 0xFF);
+    out += s;
+    return out;
+}
+
+std::string varptr_number(double v) {
+    std::string out("\0#", 2);
+    auto bits = std::bit_cast<std::uint64_t>(v);
+    for (int i = 0; i < 8; ++i) out += static_cast<char>((bits >> (8 * i)) & 0xFF);
+    return out;
+}
+
+std::string expand_varptr(std::string_view commands, bool integers) {
+    if (commands.find('\0') == std::string_view::npos) return std::string(commands);
+    std::string out;
+    std::size_t i = 0;
+    auto byte = [&](std::size_t k) { return static_cast<std::uint64_t>(static_cast<unsigned char>(commands[k])); };
+    while (i < commands.size()) {
+        char c = commands[i];
+        std::size_t j = i + 1;
+        while (j < commands.size() && (commands[j] == ' ' || commands[j] == '\t')) ++j;
+        bool marked = j + 1 < commands.size() && commands[j] == '\0';
+        if ((c == 'X' || c == 'x') && marked && commands[j + 1] == '$' && j + 6 <= commands.size()) {
+            std::uint64_t n = byte(j + 2) | byte(j + 3) << 8 | byte(j + 4) << 16 | byte(j + 5) << 24;
+            if (j + 6 + n > commands.size()) raise(5);
+            out += expand_varptr(commands.substr(j + 6, n), integers);
+            out += ';';
+            i = j + 6 + n;
+            continue;
+        }
+        if (c == '=' && marked && commands[j + 1] == '#' && j + 10 <= commands.size()) {
+            std::uint64_t bits = 0;
+            for (std::size_t k = 0; k < 8; ++k) bits |= byte(j + 2 + k) << (8 * k);
+            double v = std::bit_cast<double>(bits);
+            if (!std::isfinite(v)) raise(5);
+            out += integers || v == std::floor(v) ? std::to_string(static_cast<long long>(std::llround(v)))
+                                                  : std::format("{}", v);
+            i = j + 10;
+            continue;
+        }
+        if (c == '\0') raise(5);  // VARPTR$ without X or =, or the wrong kind
+        out += c;
+        ++i;
+    }
+    return out;
+}
+
 // MBF: an exponent byte (bias 129 for 1.mantissa, 0 for zero), then the
 // sign bit above the mantissa, which has an implied leading 1 as IEEE's.
 std::string mksmbf(double v) {

@@ -41,7 +41,7 @@ See the roadmap in DESIGN.md (§23) and the open decisions (§24).
 - [ ] State of PASIC procedures called from PHP: shared or own context (DESIGN.md §24 item 7)
 - [x] Record parameters for PHP callers (record objects of their class)
 - [ ] Array parameters for PHP callers
-- [ ] ON ERROR RESUME NEXT, ON LOCAL ERROR GOTO
+- [x] ON ERROR RESUME NEXT, ON LOCAL ERROR GOTO, RETURN label, CONST expressions (constant folding), VARPTR$ for DRAW/PLAY
 - [x] CI on GitHub Actions (build and test, docs on GitHub Pages)
 - [x] PIE packaging and tag-driven releases with Linux binaries (0.1.0, 0.2.0, 0.3.0)
 - [x] Example website (examples/website), user documentation incl. How it works and NIBBLES

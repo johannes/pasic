@@ -252,6 +252,9 @@ struct Frame {
     std::vector<Val> temps;
     std::vector<std::int64_t> gosubs;
     std::int64_t stmt = -1;
+    // ON LOCAL ERROR: the caught error, and whether it is on its way out.
+    std::optional<rt::BasicError> caught;
+    bool rethrowing = false;
 };
 
 class Interpreter {
@@ -367,7 +370,31 @@ private:
                             pc = labels[fn.gosub_returns[static_cast<std::size_t>(site)]];
                             break;
                         }
+                        case Op::GosubDrop:
+                            if (f.gosubs.empty()) rt::raise(3);
+                            f.gosubs.pop_back();
+                            break;
                         case Op::StmtMark: f.stmt = in.a.int_value; break;
+                        case Op::GlobalTrap: {
+                            f.rethrowing = true;  // errors from here leave the function
+                            std::size_t target = trap(f, *f.caught);
+                            f.rethrowing = false;
+                            pc = target;
+                            break;
+                        }
+                        case Op::Rethrow:
+                            f.rethrowing = true;
+                            throw *f.caught;
+                        case Op::ResumeAt: {
+                            std::int64_t s = as_int(value(f, in.a));
+                            if (s < 0 || static_cast<std::size_t>(s) >= fn.resume_points.size()) {
+                                f.rethrowing = true;
+                                throw *f.caught;
+                            }
+                            const auto& point = fn.resume_points[static_cast<std::size_t>(s)];
+                            pc = labels[in.b.int_value ? point.next : point.start];
+                            break;
+                        }
                         case Op::Return: return in.a.is_none() ? Val{} : value(f, in.a);
                         case Op::End: return {};
                         default: step(f, in); break;
@@ -375,6 +402,17 @@ private:
                 }
                 return {};
             } catch (const rt::BasicError& e) {
+                if (std::exchange(f.rethrowing, false)) throw;
+                if (fn.local_trap) {
+                    // ON LOCAL ERROR: the function's own code decides.
+                    f.caught = e;
+                    err_ = e.code;
+                    erl_ = line_;
+                    err_description_ = describe(e);
+                    *f.vars[fn.trap_stmt_var] = Val::of_int(f.stmt);
+                    pc = labels[*fn.local_trap];
+                    continue;
+                }
                 pc = trap(f, e);
             }
         }
@@ -384,10 +422,16 @@ private:
     // returns where to resume, or rethrows.
     std::size_t trap(Frame& f, const rt::BasicError& e) {
         const Function& fn = *f.fn;
-        if (!fn.traps_errors || !module_.handler || handler_entry_ == 0 || in_handler_ || f.stmt < 0) throw e;
+        if (!fn.traps_errors || handler_entry_ == 0 || in_handler_ || f.stmt < 0) throw e;
         err_ = e.code;
         erl_ = line_;
         err_description_ = describe(e);
+        if (handler_entry_ == -1) {  // ON ERROR RESUME NEXT: ERR stays set
+            auto stmt = static_cast<std::size_t>(f.stmt);
+            if (stmt >= fn.resume_points.size()) throw e;
+            return labels_[&fn][fn.resume_points[stmt].next];
+        }
+        if (!module_.handler) throw e;
         in_handler_ = true;
         Val mode;
         try {
@@ -911,6 +955,8 @@ private:
             case RuntimeFn::Cvd: return dbl(rt::cvd(S(0)));
             case RuntimeFn::Mks: return str(rt::mks(D(0)));
             case RuntimeFn::Cvs: return dbl(rt::cvs(S(0)));
+            case RuntimeFn::VarptrString: return str(rt::varptr_string(S(0)));
+            case RuntimeFn::VarptrNumber: return str(rt::varptr_number(D(0)));
             case RuntimeFn::Mksmbf: return str(rt::mksmbf(D(0)));
             case RuntimeFn::Cvsmbf: return dbl(rt::cvsmbf(S(0)));
             case RuntimeFn::Mkdmbf: return str(rt::mkdmbf(D(0)));
@@ -1113,6 +1159,8 @@ private:
                 rt::raise(code < 1 || code > 255 ? 5 : static_cast<int>(code));
             }
             case RuntimeFn::Err: return num(err_);
+            case RuntimeFn::ErrorClear: err_ = 0; return {};
+            case RuntimeFn::ErrorCatch: return {};  // the interpreter records errors when it catches them
             case RuntimeFn::Erl: return num(erl_);
             case RuntimeFn::ErrDescription: return str(err_description_);
             case RuntimeFn::EndProgram: throw ProgramEnd{};

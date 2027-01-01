@@ -80,6 +80,8 @@
     X(Cvi, "cvi")                     /* (s) -> i */                                       \
     X(Mkl, "mkl")                     /* (i) -> s 4-byte */                                \
     X(Cvl, "cvl")                     /* (s) -> i */                                       \
+    X(VarptrString, "varptr_string")  /* (s) -> s  VARPTR$ of a string, for DRAW/PLAY X */  \
+    X(VarptrNumber, "varptr_number")  /* (d) -> s  VARPTR$ of a number, for DRAW/PLAY = */  \
     X(Mksmbf, "mksmbf")               /* (d) -> s 4-byte Microsoft Binary Format */        \
     X(Cvsmbf, "cvsmbf")               /* (s) -> d */                                       \
     X(Mkdmbf, "mkdmbf")               /* (d) -> s 8-byte Microsoft Binary Format */        \
@@ -153,6 +155,9 @@
     X(Environ, "environ")             /* (assignment) ENVIRON "NAME=value" */              \
     X(Sleep, "sleep")                 /* (seconds) SLEEP n, n > 0 */                       \
     X(Fre, "fre")                     /* (n) -> i  bytes PHP may still allocate */         \
+    X(ErrorCatch, "error_catch")      /* (exception) records ERR, ERL, ERR$ (local handlers; \
+                                         called by the backends) */                         \
+    X(ErrorClear, "error_clear")      /* () ERR = 0 (RESUME in a local handler) */          \
     X(Trace, "trace")                 /* (on) TRON 1, TROFF 0 */                           \
     X(TraceLine, "trace_line")        /* (line) "[line]" on the screen while TRON is on;   \
                                          emitted only in programs that use TRON */           \

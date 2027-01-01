@@ -332,7 +332,19 @@ private:
     std::string data_;
     std::int64_t data_count_ = 0;
     bool uses_on_error_ = false;
-    bool uses_tron_ = false;  // TRON anywhere: every statement reports its line
+    bool uses_tron_ = false;
+    bool def_fn_ = false;  // lowering a DEF FN: its variables are the module's
+    // ON LOCAL ERROR / ON ERROR RESUME NEXT inside procedures (by UPPER name).
+    std::set<std::string, std::less<>> local_error_procs_;
+    // The current procedure's local error handler (fn_.local_trap).
+    struct LocalTrap {
+        std::uint32_t entry_var;     // .local_entry: 0 off, -1 RESUME NEXT, k handler label k
+        std::uint32_t trapping_var;  // .trapping: -1 inside the handler
+        std::uint32_t stmt_var;      // .resume_stmt: the failing statement
+        std::map<std::string, std::pair<std::int64_t, ast::LabelRef>, std::less<>> handlers;  // UPPER label
+    };
+    std::optional<LocalTrap> local_;
+    void emit_local_trap();  // TRON anywhere: every statement reports its line
     std::optional<std::uint32_t> clear_label_;  // this function's CLEAR block
     void emit_clear_block();
     std::vector<Diagnostic> diagnostics_;

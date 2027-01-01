@@ -42,7 +42,7 @@ const std::set<std::string, std::less<>>& intrinsic_names() {
         "CINT",   "CLNG",  "CDBL",  "CSNG",   "ERR",     "ERL",    "ERR$",   "EOF",     "LOF",     "FREEFILE",
         "LBOUND", "UBOUND", "INKEY$", "CSRLIN", "POS", "PLAY", "INPUT$", "SEEK", "LOC",    "PEEK",   "VARPTR", "VARSEG",
         "COMMAND$", "NEW", "NEW@", "METHOD", "POINT", "PMAP", "IMAGE@",
-        "MKSMBF$", "CVSMBF", "MKDMBF$", "CVDMBF", "FILEATTR", "FRE",
+        "VARPTR$", "MKSMBF$", "CVSMBF", "MKDMBF$", "CVDMBF", "FILEATTR", "FRE",
         };
         for (const char* suffix : {"$", "%", "&", "!", "#", "@"}) out.insert(std::string("METHOD") + suffix);
         for (const auto& [name, source] : superglobal_sources()) {
@@ -350,6 +350,20 @@ std::optional<Result<Value>> Lowerer::intrinsic(const NameExpr& n) {
     }
     if (auto r = graphics_function(n)) return std::move(*r);
     if (key == "VARPTR") return varptr(n, false);
+    if (key == "VARPTR$") {
+        // For DRAW and PLAY: the variable's value, marked (rt::varptr_string).
+        PASIC_CHECK(one("a variable"));
+        PASIC_TRY(Value v, arg(0));
+        if (v.type == Type::String) return emit_call(RuntimeFn::VarptrString, Type::String, {std::move(v)}, loc);
+        if (v.type != Type::Integer && v.type != Type::Double && v.type != Type::Bool) {
+            return make_error(n.args[0]->loc, "type mismatch");
+        }
+        if (v.type == Type::Bool) {
+            PASIC_TRY(v, to_integer(std::move(v), loc));
+        }
+        PASIC_TRY(v, convert(std::move(v), Type::Double, loc));
+        return emit_call(RuntimeFn::VarptrNumber, Type::String, {std::move(v)}, loc);
+    }
     if (key == "VARSEG") return varptr(n, true);
     return make_error(loc, std::format("internal error: intrinsic {}", key));
 }

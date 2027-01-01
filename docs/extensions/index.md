@@ -32,7 +32,6 @@ These are described with the QuickBASIC feature they extend:
 
 ## Planned
 
-- `ON ERROR RESUME NEXT` and `ON LOCAL ERROR GOTO`.
 - Array parameters for procedures called from PHP.
 
 ## Where the extensions work

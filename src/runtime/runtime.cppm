@@ -59,6 +59,15 @@ double cvs(std::string_view s);
 // Microsoft Binary Format (BASIC before QuickBASIC 4): MKSMBF$, CVSMBF,
 // MKDMBF$, CVDMBF. Error 6 if the value does not fit, error 5 if the
 // string is too short.
+// VARPTR$ for DRAW and PLAY: QuickBASIC passes a variable's address; PASIC
+// passes its value, marked ("\0$" + 4-byte length + bytes, "\0#" + an
+// 8-byte double). expand_varptr replaces "X" + marked string with the
+// string's commands and "=" + marked number with its digits (rounded for
+// PLAY, `integers`), before DRAW or PLAY parse them. Error 5 for a marker
+// in any other place.
+std::string varptr_string(std::string_view s);
+std::string varptr_number(double v);
+std::string expand_varptr(std::string_view commands, bool integers);
 std::string mksmbf(double v);
 double cvsmbf(std::string_view s);
 std::string mkdmbf(double v);

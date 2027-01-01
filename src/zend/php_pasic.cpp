@@ -879,6 +879,8 @@ RT_FUNCTION(mki) { zend_long v; ARGS("l", &v); GUARD_BEGIN RETURN_STD_STRING(rt:
 RT_FUNCTION(mkl) { zend_long v; ARGS("l", &v); GUARD_BEGIN RETURN_STD_STRING(rt::mkl(v)); GUARD_END }
 RT_FUNCTION(cvd) { zend_string* s; ARGS("S", &s); GUARD_BEGIN RETURN_DOUBLE(rt::cvd(sv(s))); GUARD_END }
 RT_FUNCTION(cvs) { zend_string* s; ARGS("S", &s); GUARD_BEGIN RETURN_DOUBLE(rt::cvs(sv(s))); GUARD_END }
+RT_FUNCTION(varptr_string) { zend_string* s; ARGS("S", &s); RETURN_STD_STRING(rt::varptr_string(sv(s))); }
+RT_FUNCTION(varptr_number) { double v; ARGS("d", &v); RETURN_STD_STRING(rt::varptr_number(v)); }
 RT_FUNCTION(mksmbf) { double v; ARGS("d", &v); GUARD_BEGIN RETURN_STD_STRING(rt::mksmbf(v)); GUARD_END }
 RT_FUNCTION(cvsmbf) { zend_string* s; ARGS("S", &s); GUARD_BEGIN RETURN_DOUBLE(rt::cvsmbf(sv(s))); GUARD_END }
 RT_FUNCTION(mkdmbf) { double v; ARGS("d", &v); GUARD_BEGIN RETURN_STD_STRING(rt::mkdmbf(v)); GUARD_END }
@@ -1485,12 +1487,10 @@ RT_FUNCTION(end_program) {
 // Called from the catch block of a function that traps errors. Runs the
 // active ON ERROR handler and returns its resume mode (0 RESUME, 1 RESUME
 // NEXT, 2+k RESUME label k), or -1 to rethrow the exception.
-RT_FUNCTION(error_trap) {
-    zval* exc;
-    ARGS("z", &exc);
+namespace {
+// ERR, ERL, and ERR$ for a caught exception.
+void record_error(zend_object* obj) {
     HostState& s = state();
-    if (s.handler.empty() || s.handler_entry == 0 || s.in_handler || Z_TYPE_P(exc) != IS_OBJECT) RETURN_LONG(-1);
-    zend_object* obj = Z_OBJ_P(exc);
     zend_long code = 255;
     zend_class_entry* base = instanceof_function(obj->ce, zend_ce_exception) ? zend_ce_exception : zend_ce_error;
     if (instanceof_function(obj->ce, pasic_error_ce)) {
@@ -1511,6 +1511,26 @@ RT_FUNCTION(error_trap) {
     s.err = code;
     s.erl = zval_get_long(line);
     s.err_description = Z_TYPE_P(message) == IS_STRING ? std::string(Z_STRVAL_P(message), Z_STRLEN_P(message)) : "";
+}
+}  // namespace
+
+RT_FUNCTION(error_catch) {
+    zval* exc;
+    ARGS("z", &exc);
+    if (Z_TYPE_P(exc) == IS_OBJECT) record_error(Z_OBJ_P(exc));
+}
+RT_FUNCTION(error_clear) {
+    ZEND_PARSE_PARAMETERS_NONE();
+    state().err = 0;
+}
+RT_FUNCTION(error_trap) {
+    zval* exc;
+    ARGS("z", &exc);
+    HostState& s = state();
+    if (s.handler_entry == 0 || s.in_handler || Z_TYPE_P(exc) != IS_OBJECT) RETURN_LONG(-1);
+    record_error(Z_OBJ_P(exc));
+    if (s.handler_entry == -1) RETURN_LONG(1);  // ON ERROR RESUME NEXT: ERR stays set
+    if (s.handler.empty()) RETURN_LONG(-1);
 
     auto* fn = static_cast<zend_function*>(zend_hash_str_find_ptr(EG(function_table), s.handler.data(), s.handler.size()));
     if (!fn) RETURN_LONG(-1);
@@ -1708,10 +1728,10 @@ static const zend_function_entry pasic_functions[] = {
     RT_ENTRY(eof) RT_ENTRY(lof) RT_ENTRY(freefile) RT_ENTRY(kill)
     RT_ENTRY(name) RT_ENTRY(mkdir) RT_ENTRY(rmdir) RT_ENTRY(chdir) RT_ENTRY(files) RT_ENTRY(lock)
     RT_ENTRY(file_width) RT_ENTRY(fileattr)
-    RT_ENTRY(mksmbf) RT_ENTRY(cvsmbf) RT_ENTRY(mkdmbf) RT_ENTRY(cvdmbf)
+    RT_ENTRY(varptr_string) RT_ENTRY(varptr_number) RT_ENTRY(mksmbf) RT_ENTRY(cvsmbf) RT_ENTRY(mkdmbf) RT_ENTRY(cvdmbf)
     RT_ENTRY(environ) RT_ENTRY(sleep) RT_ENTRY(fre) RT_ENTRY(trace) RT_ENTRY(trace_line)
     RT_ENTRY(program_init) RT_ENTRY(on_error_goto) RT_ENTRY(raise) RT_ENTRY(err) RT_ENTRY(erl)
-    RT_ENTRY(err_description) RT_ENTRY(end_program) RT_ENTRY(error_trap)
+    RT_ENTRY(err_description) RT_ENTRY(end_program) RT_ENTRY(error_trap) RT_ENTRY(error_catch) RT_ENTRY(error_clear)
     RT_ENTRY(cls) RT_ENTRY(color) RT_ENTRY(screen)
     PHP_FE(pasic_version, arginfo_pasic_version)
     PHP_FE_END

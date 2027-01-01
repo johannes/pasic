@@ -60,7 +60,7 @@ Differences from QuickBASIC:
 
 - **The image is not shown.** PASIC has no graphics display; the program decides what happens with the image (send it, save it, process it). In the PHP command line, the [console](console.md) keeps showing text only.
 - **`PRINT` does not draw.** `PRINT`, `LOCATE` and `INPUT` keep writing to the console or to the output stream, which on a web server is the page. Text in the image is drawn with `IPRINT` (below). In a graphics mode, `COLOR` and `CLS` act on the image and leave the console alone.
-- `DRAW`'s `X` command and `=` with `VARPTR$` raise error 5, as `VARPTR$` does not exist.
+- `DRAW`'s `X` command and `=` work with `VARPTR$`: `DRAW "X" + VARPTR$(shape$)` draws another string, and `DRAW "R=" + VARPTR$(n%)` takes a number from a variable. `VARPTR$` passes the variable's current value instead of its address, which gives the same result. Its result is only meant for `DRAW` and `PLAY`; anywhere else in a `DRAW` or `PLAY` string it is error 5.
 - `PAINT`'s third argument, `background$`, is accepted and ignored: the fill always stops at the border colour.
 
 ## IMAGE@

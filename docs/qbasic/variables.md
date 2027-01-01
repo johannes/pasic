@@ -15,7 +15,7 @@
 
 ## CONST
 
-`CONST name = value[, name = value …]` works as in QuickBASIC, with one current limitation: the value must be a literal, another constant, a negation (`-A`, `NOT 0`), or strings joined with `+`. Arithmetic between numbers, such as `CONST SIZE = 2 * 40`, is not yet accepted and gives the compile error "CONST value must be a constant expression". Write the result as a literal for now.
+`CONST name = value[, name = value …]` works as in QuickBASIC. The value is a constant expression: literals, other constants, arithmetic (`+ - * / \ MOD ^`), comparisons, logical operators, and strings joined with `+`, as in `CONST COLS = 80, CELLS = COLS * 25`. It is computed when the program is compiled; one that would fail at run time (division by zero, overflow) is the compile error "CONST value must be a constant expression". Functions, such as `LEN` or `CHR$`, are not allowed in `CONST`, as in QuickBASIC.
 
 A constant can also take its value from a PHP constant, for example `CONST EOL$ = \PHP_EOL` (see [PHP functions and constants](../extensions/php-functions.md#php-constants)).
 

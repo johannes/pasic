@@ -1,0 +1,21 @@
+REM "ON ERROR forms, RETURN label, VARPTR$, DEF FN"
+ON ERROR RESUME NEXT
+ON LOCAL ERROR GOTO Handler
+ON LOCAL ERROR GOTO 0
+ON LOCAL ERROR RESUME NEXT
+GOSUB Sub1
+LABEL Handler
+LABEL Sub1
+RETURN Handler
+DRAW (+ "X" (VARPTR$ a$))
+DEF FNsq(x)
+  LET FNsq (* x x)
+END DEF
+DEF FNmax%(a%, b%)
+  IF (> a% b%) [single-line]
+    LET FNmax% a%
+    EXIT FUNCTION
+  END IF
+  LET FNmax% b%
+END DEF
+exit: 0

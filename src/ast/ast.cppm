@@ -288,6 +288,7 @@ struct GotoStmt : Statement {
 };
 
 struct ReturnStmt : Statement {
+    std::optional<LabelRef> target;  // RETURN label
     void print(Printer& p) const override;
 };
 
@@ -415,8 +416,9 @@ struct ProcedureStmt : Statement {
     Suffix suffix = Suffix::None;
     std::vector<Param> params;
     bool is_static = false;
+    bool def_fn = false;     // DEF FNname: variables other than the parameters are the module's
     StmtList body;
-    SourceLocation end_loc;  // END SUB / END FUNCTION
+    SourceLocation end_loc;  // END SUB / END FUNCTION / END DEF
     void print(Printer& p) const override;
 };
 
@@ -427,7 +429,9 @@ struct SwapStmt : Statement {
 };
 
 struct OnErrorStmt : Statement {
-    std::optional<LabelRef> handler;  // nullopt for ON ERROR GOTO 0
+    std::optional<LabelRef> handler;  // nullopt for ON ERROR GOTO 0 and RESUME NEXT
+    bool local = false;               // ON LOCAL ERROR
+    bool resume_next = false;         // ON ERROR RESUME NEXT
     void print(Printer& p) const override;
 };
 

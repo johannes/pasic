@@ -10,13 +10,13 @@
 | `WHILE` | `WHILE cond` … `WEND` |
 | `DO` | `DO [WHILE|UNTIL cond]` … `LOOP [WHILE|UNTIL cond]` |
 | Leaving | `EXIT FOR`, `EXIT DO`, `EXIT SUB`, `EXIT FUNCTION` |
-| Jumps | `GOTO`, `GOSUB` / `RETURN`, `ON n GOTO l1, l2, …`, `ON n GOSUB …` |
+| Jumps | `GOTO`, `GOSUB` / `RETURN [label]`, `ON n GOTO l1, l2, …`, `ON n GOSUB …` |
 | Ending | `END`, `STOP`, `SYSTEM` |
 | Waiting | `SLEEP seconds` |
 | Tracing | `TRON`, `TROFF` |
 | Random numbers | `RANDOMIZE [seed]` |
 
-`GOTO` and `GOSUB` targets can be labels or line numbers.
+`GOTO` and `GOSUB` targets can be labels or line numbers. `RETURN label` leaves the subroutine and continues at the label instead of after the `GOSUB`.
 
 ## Differences
 

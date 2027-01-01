@@ -315,7 +315,7 @@ void GotoStmt::print(Printer& p) const {
     p.line(std::format("{} {}", gosub ? "GOSUB" : "GOTO", target.name));
 }
 
-void ReturnStmt::print(Printer& p) const { p.line("RETURN"); }
+void ReturnStmt::print(Printer& p) const { p.line(target ? "RETURN " + std::string(target->name) : std::string("RETURN")); }
 
 void OnGotoStmt::print(Printer& p) const {
     std::string line = std::format("ON {} {}", expr_str(selector.get()), gosub ? "GOSUB" : "GOTO");
@@ -396,7 +396,7 @@ void DeclareStmt::print(Printer& p) const {
 }
 
 void ProcedureStmt::print(Printer& p) const {
-    std::string_view kind = is_function ? "FUNCTION" : "SUB";
+    std::string_view kind = def_fn ? "DEF" : is_function ? "FUNCTION" : "SUB";
     p.line(std::format("{} {}{}{}", kind, name_str(name, suffix), params_str(params),
                        is_static ? " STATIC" : ""));
     p.block(body);
@@ -408,7 +408,12 @@ void SwapStmt::print(Printer& p) const {
 }
 
 void OnErrorStmt::print(Printer& p) const {
-    p.line(handler ? std::format("ON ERROR GOTO {}", handler->name) : std::string("ON ERROR GOTO 0"));
+    std::string on = local ? "ON LOCAL ERROR " : "ON ERROR ";
+    if (resume_next) {
+        p.line(on + "RESUME NEXT");
+    } else {
+        p.line(on + (handler ? std::format("GOTO {}", handler->name) : std::string("GOTO 0")));
+    }
 }
 
 void ResumeStmt::print(Printer& p) const {

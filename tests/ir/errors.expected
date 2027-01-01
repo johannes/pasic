@@ -20,7 +20,7 @@ errors.bas:26:1: error: SUB NoSuch is not defined
 errors.bas:27:1: error: EXIT SUB not within SUB
 errors.bas:28:9: error: label not defined: NoData
 errors.bas:29:10: error: type not defined: NoType
-errors.bas:32:5: error: EXIT FUNCTION not within FUNCTION
+errors.bas:32:5: error: EXIT FUNCTION or EXIT DEF not within FUNCTION or DEF FN
 errors.bas:36:5: error: STATIC x after its first use
 errors.bas:38:5: error: y is already SHARED
 errors.bas:40:1: error: REDIM PRESERVE of undefined array nothere()

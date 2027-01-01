@@ -1,0 +1,21 @@
+ 40  20  800  .5 PASIC 1024  240  0 -1 -1 
+ 9  3.14159  0  10  7  3  99 
+item 2 20
+back at label
+after normal return
+resumed, ERR = 11 
+same line 5 
+in SUB
+SUB continues
+after SUB, ERR = 7 
+ 25 local handler: 11 -1 
+retry 11 
+retried: 2.5 ERR = 0 
+skipped to 2  9 
+RESUME label 0 
+handler 11 
+module handler got 11 
+module handler got 13 
+after the module handler
+end
+exit: 0

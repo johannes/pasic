@@ -181,7 +181,59 @@ void Lowerer::jump(std::uint32_t label) {
     emit(std::move(in));
 }
 
+namespace {
+// Folds an operation on constants, as the backends would compute it. No
+// value when it must run (it raises an error: overflow, division by zero)
+// or is not a numeric operation.
+std::optional<Value> fold(Op op, Type type, const Value& a, const Value& b) {
+    auto numeric = [](const Value& v) { return v.kind == Value::Kind::Int || v.kind == Value::Kind::Double; };
+    if (!numeric(a) || (!b.is_none() && !numeric(b))) return std::nullopt;
+    auto d = [](const Value& v) { return v.kind == Value::Kind::Int ? static_cast<double>(v.int_value) : v.double_value; };
+    auto finite = [](double x) -> std::optional<Value> {
+        if (!std::isfinite(x)) return std::nullopt;
+        return Value::of_double(x);
+    };
+    auto truth = [](bool t) { return Value::of_int(t ? -1 : 0); };
+    bool ints = a.kind == Value::Kind::Int && (b.is_none() || b.kind == Value::Kind::Int);
+    std::int64_t x = a.int_value, y = b.int_value, r = 0;
+    switch (op) {
+        case Op::Add:
+        case Op::Sub:
+        case Op::Mul:
+            if (type == Type::Integer) {
+                if (!ints) return std::nullopt;
+                bool overflow = op == Op::Add ? __builtin_add_overflow(x, y, &r)
+                              : op == Op::Sub ? __builtin_sub_overflow(x, y, &r)
+                                              : __builtin_mul_overflow(x, y, &r);
+                if (overflow) return std::nullopt;
+                return Value::of_int(r);
+            }
+            return finite(op == Op::Add ? d(a) + d(b) : op == Op::Sub ? d(a) - d(b) : d(a) * d(b));
+        case Op::Div:
+            if (d(b) == 0.0) return std::nullopt;
+            return finite(d(a) / d(b));
+        case Op::Pow: return finite(std::pow(d(a), d(b)));
+        case Op::IntDiv:
+        case Op::Mod:
+            if (!ints || y == 0 || (x == std::numeric_limits<std::int64_t>::min() && y == -1)) return std::nullopt;
+            return Value::of_int(op == Op::IntDiv ? x / y : x % y);
+        case Op::BitAnd: return ints ? std::optional(Value::of_int(x & y)) : std::nullopt;
+        case Op::BitOr: return ints ? std::optional(Value::of_int(x | y)) : std::nullopt;
+        case Op::BitXor: return ints ? std::optional(Value::of_int(x ^ y)) : std::nullopt;
+        case Op::BitNot: return ints ? std::optional(Value::of_int(~x)) : std::nullopt;
+        case Op::CmpEq: return truth(ints ? x == y : d(a) == d(b));
+        case Op::CmpNe: return truth(ints ? x != y : d(a) != d(b));
+        case Op::CmpLt: return truth(ints ? x < y : d(a) < d(b));
+        case Op::CmpLe: return truth(ints ? x <= y : d(a) <= d(b));
+        case Op::CmpGt: return truth(ints ? x > y : d(a) > d(b));
+        case Op::CmpGe: return truth(ints ? x >= y : d(a) >= d(b));
+        default: return std::nullopt;
+    }
+}
+}  // namespace
+
 Value Lowerer::emit_op(Op op, Type type, Value a, Value b, SourceLocation loc) {
+    if (auto folded = fold(op, type, a, b)) return std::move(*folded);
     Value result = new_temp(type);
     Instr in(op, loc);
     in.result = result;
@@ -515,6 +567,7 @@ Result<TypeInfo> Lowerer::type_of(std::string_view name, Suffix suffix, SourceLo
 
 Result<void> Lowerer::collect(const StmtList& body, bool module_level) {
     std::vector<std::string> pending_labels;
+    std::string proc_name;  // the procedure being walked
     std::function<void(const StmtList&, bool)> walk = [&](const StmtList& list, bool top) {
         for (const auto& s : list) {
             if (auto* d = dynamic_cast<const DefTypeStmt*>(s.get())) {
@@ -575,12 +628,20 @@ Result<void> Lowerer::collect(const StmtList& body, bool module_level) {
                     data_ += '\0';
                     ++data_count_;
                 }
-            } else if (dynamic_cast<const OnErrorStmt*>(s.get())) {
-                uses_on_error_ = true;
+            } else if (auto* oe = dynamic_cast<const OnErrorStmt*>(s.get())) {
+                // Inside a procedure, ON LOCAL ERROR and ON ERROR RESUME NEXT
+                // are the procedure's own; everything else is the module's.
+                if (!proc_name.empty() && (oe->local || oe->resume_next)) {
+                    local_error_procs_.insert(proc_name);
+                } else {
+                    uses_on_error_ = true;
+                }
             } else if (auto* c = dynamic_cast<const CommandStmt*>(s.get()); c && c->keyword == "TRON") {
                 uses_tron_ = true;
             } else if (auto* p = dynamic_cast<const ProcedureStmt*>(s.get())) {
+                proc_name = to_upper(p->name);
                 walk(p->body, false);
+                proc_name.clear();
             }
             for_each_body(*s, [&](const StmtList& b) { walk(b, top); });
         }
@@ -606,6 +667,8 @@ Value Lowerer::variable_by_key(const std::string& key, Type type, Type element) 
     bool global = mode_ != Mode::Procedure;
     if (mode_ == Mode::Procedure) {
         global = shared_arrays_.contains(key) || shared_scalars_.contains(key) || local_shared_.contains(key);
+        // DEF FN: everything but the parameters (found above) is the module's.
+        if (def_fn_ && !local_static_.contains(key)) global = true;
     }
     bool is_static = mode_ == Mode::Procedure && !global && (static_procedure_ || local_static_.contains(key));
     auto index = static_cast<std::uint32_t>(fn_.vars.size());
@@ -668,7 +731,7 @@ Result<LValue> Lowerer::scalar_variable(std::string_view name, Suffix suffix, So
 std::optional<Lowerer::ArrayInfo> Lowerer::find_array(const std::string& key) const {
     if (auto it = arrays_.find(key); it != arrays_.end()) return it->second;
     if (auto it = shared_arrays_.find(key); it != shared_arrays_.end()) return it->second;
-    if (mode_ == Mode::Procedure && local_shared_.contains(key)) {
+    if (mode_ == Mode::Procedure && (local_shared_.contains(key) || def_fn_)) {
         if (auto it = module_arrays_.find(key); it != module_arrays_.end()) return it->second;
     }
     return std::nullopt;
@@ -1275,7 +1338,11 @@ Result<Value> Lowerer::comparison(BinaryOp op, Value a, Value b, SourceLocation 
     if ((a.type == Type::String) != (b.type == Type::String)) return type_mismatch(loc);
     if (!is_numeric(a.type) && a.type != Type::String) return type_mismatch(loc);
     if (!is_numeric(b.type) && b.type != Type::String) return type_mismatch(loc);
-    if (a.type == Type::String) {
+    if (a.type == Type::String && a.kind == Value::Kind::String && b.kind == Value::Kind::String) {
+        int c = a.string_value.compare(b.string_value);
+        a = Value::of_int(c < 0 ? -1 : c > 0 ? 1 : 0);
+        b = Value::of_int(0);
+    } else if (a.type == Type::String) {
         // Byte-wise comparison; PHP's == would compare numeric strings numerically.
         a = emit_call(RuntimeFn::StrCmp, Type::Integer, {std::move(a), std::move(b)}, loc);
         b = Value::of_int(0);
@@ -1509,7 +1576,7 @@ Result<void> Lowerer::call_procedure(std::string_view name, const ExprList& args
 
 Result<void> Lowerer::exit_procedure(bool function, SourceLocation loc) {
     if (mode_ != Mode::Procedure || !proc_ || proc_->is_function != function) {
-        return make_error(loc, function ? "EXIT FUNCTION not within FUNCTION" : "EXIT SUB not within SUB");
+        return make_error(loc, function ? "EXIT FUNCTION or EXIT DEF not within FUNCTION or DEF FN" : "EXIT SUB not within SUB");
     }
     release_iterators(0);
     jump(end_label_);
@@ -1591,8 +1658,80 @@ void Lowerer::emit_clear_block() {
     gosub_return(loc);
 }
 
+// Where a caught error goes in a procedure with ON LOCAL ERROR: the
+// procedure's handler, the next statement (RESUME NEXT), the module's
+// handler when the local one is off, or on to the caller when the error
+// happened inside the handler.
+void Lowerer::emit_local_trap() {
+    if (!local_ || !fn_.local_trap) return;
+    SourceLocation loc = fn_.end_loc.line ? fn_.end_loc : fn_.loc;
+    const LocalTrap& t = *local_;
+    place(*fn_.local_trap);
+    std::uint32_t rethrow = new_label(), global = new_label(), next = new_label();
+    Instr busy(Op::JumpIfTrue, loc);
+    busy.a = Value::var(t.trapping_var, Type::Integer);
+    busy.label = rethrow;
+    emit(std::move(busy));
+    Instr sw(Op::Switch, loc);
+    sw.a = Value::var(t.entry_var, Type::Integer);
+    sw.label = global;
+    sw.cases.emplace_back(-1, next);
+    std::vector<std::pair<std::uint32_t, const LabelRef*>> entries;
+    for (const auto& [key, h] : t.handlers) {
+        std::uint32_t l = new_label();
+        sw.cases.emplace_back(h.first, l);
+        entries.emplace_back(l, &h.second);
+    }
+    emit(std::move(sw));
+    place(global);
+    emit(Instr(Op::GlobalTrap, loc));
+    place(next);
+    Instr resume(Op::ResumeAt, loc);
+    resume.a = Value::var(t.stmt_var, Type::Integer);
+    resume.b = Value::of_int(1);
+    emit(std::move(resume));
+    for (const auto& [l, target] : entries) {
+        place(l);
+        Instr on(Op::Assign, loc);
+        on.result = Value::var(t.trapping_var, Type::Integer);
+        on.a = Value::of_int(-1);
+        emit(std::move(on));
+        goto_label(*target, target->loc);
+    }
+    place(rethrow);
+    emit(Instr(Op::Rethrow, loc));
+}
+
 Result<void> Lowerer::on_error(const OnErrorStmt& s) {
-    std::int64_t entry = 0;
+    if (mode_ == Mode::Procedure && local_ && (s.local || s.resume_next)) {
+        std::int64_t entry = s.resume_next ? -1 : 0;
+        if (s.handler) {
+            std::string key = to_upper(s.handler->name);
+            auto it = local_->handlers.find(key);
+            if (it == local_->handlers.end()) {
+                auto id = static_cast<std::int64_t>(local_->handlers.size() + 1);
+                it = local_->handlers.emplace(key, std::pair{id, *s.handler}).first;
+            }
+            entry = it->second.first;
+        }
+        Instr set(Op::Assign, s.loc);
+        set.result = Value::var(local_->entry_var, Type::Integer);
+        set.a = Value::of_int(entry);
+        emit(std::move(set));
+        if (entry == 0) {
+            // Inside the handler, ON LOCAL ERROR GOTO 0 passes the error on.
+            std::uint32_t skip = new_label();
+            Instr test(Op::JumpIfFalse, s.loc);
+            test.a = Value::var(local_->trapping_var, Type::Integer);
+            test.label = skip;
+            emit(std::move(test));
+            Value err = emit_call(RuntimeFn::Err, Type::Integer, {}, s.loc);
+            emit_call_void(RuntimeFn::Raise, {std::move(err)}, s.loc);
+            place(skip);
+        }
+        return {};
+    }
+    std::int64_t entry = s.resume_next ? -1 : 0;
     if (s.handler) {
         if (mode_ == Mode::Procedure) {
             // The handler is module-level code; the label is checked when
@@ -1611,6 +1750,30 @@ Result<void> Lowerer::on_error(const OnErrorStmt& s) {
 }
 
 Result<void> Lowerer::resume(const ResumeStmt& s) {
+    if (mode_ == Mode::Procedure && local_) {
+        // In the procedure's own handler.
+        std::uint32_t ok = new_label();
+        Instr test(Op::JumpIfTrue, s.loc);
+        test.a = Value::var(local_->trapping_var, Type::Integer);
+        test.label = ok;
+        emit(std::move(test));
+        emit_call_void(RuntimeFn::Raise, {Value::of_int(20)}, s.loc);
+        place(ok);
+        Instr off(Op::Assign, s.loc);
+        off.result = Value::var(local_->trapping_var, Type::Integer);
+        off.a = Value::of_int(0);
+        emit(std::move(off));
+        emit_call_void(RuntimeFn::ErrorClear, {}, s.loc);
+        if (s.kind == ResumeStmt::Kind::Label) {
+            goto_label(*s.target, s.loc);
+            return {};
+        }
+        Instr in(Op::ResumeAt, s.loc);
+        in.a = Value::var(local_->stmt_var, Type::Integer);
+        in.b = Value::of_int(s.kind == ResumeStmt::Kind::Next ? 1 : 0);
+        emit(std::move(in));
+        return {};
+    }
     if (mode_ != Mode::Handler) {
         // Reached by normal control flow: no error is active.
         emit_call_void(RuntimeFn::Raise, {Value::of_int(20)}, s.loc);
@@ -2053,8 +2216,29 @@ Result<void> Lowerer::lower_procedure(const ProcInfo& proc) {
         fn_.result_var = index;
         fn_.result_type = proc.result.type;
     }
+    // After the parameters, which come first.
+    local_.reset();
+    if (local_error_procs_.contains(to_upper(def.name))) {
+        fn_.traps_errors = true;
+        fn_.local_trap = new_label();
+        LocalTrap trap{};
+        trap.entry_var = hidden_variable(Type::Integer, "local_entry").index;
+        trap.trapping_var = hidden_variable(Type::Integer, "trapping").index;
+        trap.stmt_var = hidden_variable(Type::Integer, "resume_stmt").index;
+        fn_.trap_stmt_var = trap.stmt_var;
+        in_prologue_ = true;
+        for (std::uint32_t v : {trap.entry_var, trap.trapping_var, trap.stmt_var}) {
+            Instr in(Op::Assign, def.loc);
+            in.result = Value::var(v, Type::Integer);
+            in.a = Value::of_int(0);
+            emit(std::move(in));
+        }
+        in_prologue_ = false;
+        local_ = std::move(trap);
+    }
     // SUB/FUNCTION ... STATIC: every local variable is static.
     static_procedure_ = def.is_static;
+    def_fn_ = def.def_fn;
 
     (void)statements(def.body);
     place(end_label_);
@@ -2062,6 +2246,9 @@ Result<void> Lowerer::lower_procedure(const ProcInfo& proc) {
     ret.loc = def.loc;
     if (fn_.result_var) ret.a = Value::var(*fn_.result_var, proc.result.type);
     emit(std::move(ret));
+    emit_local_trap();
+    local_.reset();
+    def_fn_ = false;
     proc_ = nullptr;
     return {};
 }

@@ -14,7 +14,6 @@ SHELL is not supported in PASIC (DOS process model; use LOAD or PHP functions)
 | `KEY`, `ON KEY`, `ON TIMER`, `ON PLAY`, `ON PEN`, `ON STRIG`, `ON COM` | Hardware event trapping | Poll `INKEY$` or `TIMER` in a loop |
 | `BLOAD`, `BSAVE`, `INP`, `OUT`, `WAIT`, `CALL INTERRUPT`, `SADD` | Memory and hardware access | Files; the [console's](console.md) small `PEEK`/`POKE` emulation |
 | `SHELL`, `CHAIN`, `COMMON`, `RUN` | The DOS process model | [`LOAD`](../extensions/load.md) to combine files; PHP's `\EXEC`, `\PROC_OPEN@`, … to run programs |
-| `DEF FN` | Legacy | `FUNCTION` |
 | `LPOS` | Printer position | — |
 | `SETMEM` | Memory management in the DOS runtime | — |
 | `DATE$ =`, `TIME$ =` | Setting the system clock | — |
@@ -26,10 +25,6 @@ SHELL is not supported in PASIC (DOS process model; use LOAD or PHP functions)
 
 These may come in a later version:
 
-- `ON ERROR RESUME NEXT` and `ON LOCAL ERROR GOTO` (QuickBASIC 7 / Visual Basic for DOS)
-- Arithmetic in `CONST` values (`CONST SIZE = 2 * 40`); see [Variables](variables.md#const)
-- `RETURN label`
-- `PLAY` with `X` and `VARPTR$`
 
 ## Pitfall: unknown names with parentheses
 

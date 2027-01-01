@@ -26,7 +26,9 @@ void MusicParser::note(int n, double length, int dots, std::vector<Tone>& out) c
     out.push_back(Tone{note_frequency(n), seconds * articulation_, seconds * (1 - articulation_)});
 }
 
-void MusicParser::parse(std::string_view music, std::vector<Tone>& out) {
+void MusicParser::parse(std::string_view raw, std::vector<Tone>& out) {
+    std::string expanded = expand_varptr(raw, true);
+    std::string_view music = expanded;
     std::size_t i = 0;
     auto skip_blanks = [&] {
         while (i < music.size() && (music[i] == ' ' || music[i] == '\t' || music[i] == ';')) ++i;
@@ -34,7 +36,7 @@ void MusicParser::parse(std::string_view music, std::vector<Tone>& out) {
     // Optional decimal number; -1 if absent.
     auto number = [&]() -> long {
         skip_blanks();
-        if (i < music.size() && music[i] == '=') raise(5);  // "=" + VARPTR$(): not supported
+        if (i < music.size() && music[i] == '=') raise(5);  // "=" without VARPTR$ of a number
         if (i >= music.size() || !std::isdigit(static_cast<unsigned char>(music[i]))) return -1;
         long n = 0;
         while (i < music.size() && std::isdigit(static_cast<unsigned char>(music[i]))) {

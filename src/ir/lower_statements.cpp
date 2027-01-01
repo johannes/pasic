@@ -245,6 +245,12 @@ Result<void> lower_goto(Lowerer& l, const GotoStmt& s) {
 }
 
 Result<void> lower_return(Lowerer& l, const ReturnStmt& s) {
+    if (s.target) {
+        // RETURN label: leaves the subroutine and continues at the label.
+        l.emit(Instr(Op::GosubDrop, s.loc));
+        l.goto_label(*s.target, s.loc);
+        return {};
+    }
     l.gosub_return(s.loc);
     return {};
 }

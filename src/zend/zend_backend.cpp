@@ -187,6 +187,11 @@ public:
         if (fn_.traps_errors) {
             stmt_var_ = add_cv(".stmt");
             assign_cv(stmt_var_, Value::of_int(-1), fn_.loc);
+            if (fn_.local_trap) {
+                exc_var_ = add_cv(".exc");
+                rethrow_label_ = new_label();
+                global_label_ = new_label();
+            }
             try_op = op_->last;
         }
 
@@ -1062,7 +1067,8 @@ private:
 
     void emit_catch(std::uint32_t try_op) {
         SourceLocation loc = fn_.end_loc.line ? fn_.end_loc : fn_.loc;
-        std::uint32_t exc = add_cv(".exc");
+        bool local = fn_.local_trap.has_value();
+        std::uint32_t exc = local ? exc_var_ : add_cv(".exc");
         std::uint32_t mode = add_cv(".mode");
         std::uint32_t catch_op = op_->last;
 
@@ -1074,11 +1080,20 @@ private:
         c->result_type = IS_CV;
         c->result.var = EX_NUM_TO_VAR(exc);
 
+        if (local) {
+            // ON LOCAL ERROR: the IR code at local_trap decides (GlobalTrap
+            // continues below, Rethrow at the THROW).
+            call_named(runtime_function_name(ir::RuntimeFn::ErrorCatch), {Value::var(exc, ir::Type::Integer)},
+                       Value::none(), loc);
+            assign_cv(fn_.trap_stmt_var, Value::var(stmt_var_, ir::Type::Integer), loc);
+            jump(*fn_.local_trap, loc);
+            place(global_label_);
+        }
         Value trap = fresh_temp(IS_VAR);
         call_named("pasic\\runtime\\error_trap", {Value::var(exc, ir::Type::Integer)}, trap, loc);
         assign_cv(mode, trap, loc);
 
-        std::uint32_t rethrow = new_label();
+        std::uint32_t rethrow = local ? rethrow_label_ : new_label();
         std::uint32_t retry = new_label();
         std::uint32_t next = new_label();
         std::vector<std::pair<std::int64_t, std::uint32_t>> modes{{0, retry}, {1, next}};
@@ -1239,7 +1254,8 @@ private:
                 jump(in.label, in.loc);
                 return {};
             }
-            case Op::GosubReturn: {
+            case Op::GosubReturn:
+            case Op::GosubDrop: {
                 if (fn_.gosub_returns.empty()) {
                     call_named(runtime_function_name(ir::RuntimeFn::Raise), {Value::of_int(3)}, Value::none(), in.loc);
                     return error_;
@@ -1250,19 +1266,41 @@ private:
                 std::string err = call_known("array_pop", args, popped, in.loc);
                 if (!err.empty()) return err;
                 assign_cv(site_var_, popped, in.loc);
+                // RETURN label: any popped site continues here; an empty stack
+                // (array_pop gives null) raises error 3.
+                bool drop = in.op == Op::GosubDrop;
+                std::uint32_t cont = drop ? new_label() : 0;
                 std::vector<std::pair<std::int64_t, std::uint32_t>> cases;
                 for (std::size_t i = 0; i < fn_.gosub_returns.size(); ++i) {
-                    cases.emplace_back(static_cast<std::int64_t>(i), fn_.gosub_returns[i]);
+                    cases.emplace_back(static_cast<std::int64_t>(i), drop ? cont : fn_.gosub_returns[i]);
                 }
                 std::uint32_t bad = new_label();
                 switch_long(Value::var(site_var_, ir::Type::Integer), cases, bad, in.loc);
                 place(bad);
                 call_named(runtime_function_name(ir::RuntimeFn::Raise), {Value::of_int(3)}, Value::none(), in.loc);
+                if (drop) place(cont);
                 return error_;
             }
             case Op::StmtMark:
                 assign_cv(stmt_var_, in.a, in.loc);
                 return {};
+            case Op::GlobalTrap:
+                jump(global_label_, in.loc);
+                return {};
+            case Op::Rethrow:
+                jump(rethrow_label_, in.loc);
+                return {};
+            case Op::ResumeAt: {
+                bool next = in.b.int_value != 0;
+                std::vector<std::pair<std::int64_t, std::uint32_t>> targets;
+                for (std::size_t i = 0; i < fn_.resume_points.size(); ++i) {
+                    targets.emplace_back(static_cast<std::int64_t>(i),
+                                         next ? fn_.resume_points[i].next : fn_.resume_points[i].start);
+                }
+                switch_long(in.a, targets, rethrow_label_, in.loc);
+                jump(rethrow_label_, in.loc);
+                return {};
+            }
             case Op::End: {
                 zend_op* o = new_op(ZEND_RETURN, in.loc);
                 set_operand(o->op1, o->op1_type, Value::of_int(1));
@@ -1290,6 +1328,9 @@ private:
     std::uint32_t gosub_var_ = UINT32_MAX;
     std::uint32_t site_var_ = UINT32_MAX;
     std::uint32_t stmt_var_ = UINT32_MAX;
+    std::uint32_t exc_var_ = UINT32_MAX;  // ON LOCAL ERROR: the caught exception
+    std::uint32_t rethrow_label_ = 0;     // ... THROW it on
+    std::uint32_t global_label_ = 0;      // ... handled as ON ERROR GOTO
     std::uint32_t overflow_var_ = UINT32_MAX;  // .ovf, see checked()
     std::uint32_t div_a_var_ = UINT32_MAX;     // .diva, .divb, see int_div()
     std::uint32_t div_b_var_ = UINT32_MAX;

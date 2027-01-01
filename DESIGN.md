@@ -367,7 +367,7 @@ Rules:
 
 **Argument passing:** As in QuickBASIC, arguments are passed by reference when the argument is a variable, array element, or whole array. Any other expression is passed by value as a temporary, so a variable wrapped in parentheses, `(X%)`, is passed by value. `BYVAL` is not supported (in QuickBASIC it only applies to non-BASIC procedures).
 
-`DEF FN` single-line functions are a legacy feature and are not supported. `FUNCTION` replaces them.
+`DEF FN` functions (single-line `DEF FNname(params) = expr` and blocks ending in `END DEF`, left with `EXIT DEF`) are parsed into a `FUNCTION` (`ProcedureStmt::def_fn`) whose variables other than the parameters and `STATIC` ones bind to the module's globals, as in QuickBASIC.
 
 ## 8. Calling PHP functions from PASIC
 
@@ -737,9 +737,8 @@ Implemented:
   File access is pluggable: the runtime library sees files only through a stream interface and an opener supplied by the host (section 20.1). The Zend host opens PHP streams, so `php://memory`, stream wrappers, and `open_basedir` apply.
 - DOS statements and functions that map onto PHP (section 14.11): `NAME`, `MKDIR`, `RMDIR`, `CHDIR`, `FILES`, `RESET`, `OPEN … ACCESS … LOCK|SHARED`, `LOCK`/`UNLOCK`, `WIDTH #n`, `FILEATTR`, `MKSMBF$`/`MKDMBF$`/`CVSMBF`/`CVDMBF`, the `ENVIRON` statement, `SLEEP`, `TRON`/`TROFF`, `CLEAR`, `FRE`
 
-Still planned:
-
-- `ON ERROR RESUME NEXT` and `ON LOCAL ERROR GOTO` (QuickBASIC 7 PDS / VB-DOS extensions)
+- QuickBASIC 7 PDS / VB-DOS error handling: `ON ERROR RESUME NEXT` and `ON LOCAL ERROR GOTO` (section 15)
+- `CONST` values are constant expressions, folded during lowering (`emit_op` folds operations on constants everywhere); `RETURN label` (IR `GosubDrop`, then a jump); `VARPTR$` for `DRAW`/`PLAY` by value
 
 ### 14.3 PRINT and WRITE
 
@@ -780,7 +779,7 @@ The compiler resolves label destinations during compilation. `GOTO` cannot jump 
 
 ### 14.7 GOSUB and RETURN
 
-`GOSUB` calls a BASIC-style subroutine within the same procedure or module level, and `RETURN` returns to the statement after the call. `RETURN label` is not supported.
+`GOSUB` calls a BASIC-style subroutine within the same procedure or module level, and `RETURN` returns to the statement after the call. `RETURN label` drops the return address (IR `GosubDrop`, error 3 without one) and jumps to the label.
 
 This requires a PASIC return-address stack or equivalent execution state. On Zend it can be lowered to a jump plus a computed return through a per-frame return stack. The PHP function call stack does not itself implement GOSUB semantics.
 
@@ -793,13 +792,10 @@ These are tied to PC hardware, hardware events, or the DOS process model. On a w
 | Feature | Reason / replacement |
 |---|---|
 | `SCREEN` 3, 4, and 10 | Hercules, Olivetti, and monochrome EGA modes; the other modes draw into images (section 14.10) |
-| `DRAW` with `X` or `=` + `VARPTR$` | Substrings by address; raises error 5 |
 | `KEY`, `ON KEY`, `ON TIMER`, `ON PLAY`, `ON PEN`, `ON STRIG`, `ON COM` | Keyboard and hardware event trapping |
-| `PLAY` with `X` or `=` + `VARPTR$` | Substrings by address; raises error 5 |
 | `LPOS` | Printer position |
 | `SADD`, `BLOAD`, `BSAVE`, `INP`, `OUT`, `WAIT`, `CALL INTERRUPT` | Memory and hardware access |
 | `SHELL`, `CHAIN`, `COMMON`, `RUN` | DOS process model — use `LOAD`, or PHP functions such as `\PROC_OPEN` |
-| `DEF FN` | Legacy; use `FUNCTION` |
 | `SETMEM`, `IOCTL`, `IOCTL$`, `OPEN COM`, `DATE$ =`, `TIME$ =` | DOS memory, devices, and the system clock |
 
 The text screen, keyboard, speaker, printer, and the most common memory tricks are available in the PHP CLI as the console capability (section 14.9). Graphics draw into PHP images as the graphics capability (section 14.10).
@@ -939,6 +935,10 @@ Implementation on Zend (section 3.4):
 - The handler is compiled once more as a separate function: a copy of the module-level code entered at the handler label, with module-level variables bound to the same globals. `RESUME` returns 0, `RESUME NEXT` 1, and `RESUME label` 2 + the label's index from that function.
 - The `catch` block calls the runtime's `error_trap()`, which maps the exception to an error number (`PasicError` → its code, `DivisionByZeroError` → 11, other `ArithmeticError` → 6, anything else → 255), sets `ERR`/`ERL`/`ERR$`, and calls the handler function. With its result the faulting frame jumps back to the failing statement or the next one through `SWITCH_LONG` on the marker. Without an active handler, or when the error escapes the handler, the exception is rethrown.
 - Leaving the handler without `RESUME` raises error 19.
+
+`ON ERROR RESUME NEXT` at module level is handler entry -1: `error_trap()` records the error and returns 1 (next statement) without calling a handler, and `ERR` stays set.
+
+`ON LOCAL ERROR GOTO label`, `ON LOCAL ERROR RESUME NEXT`, and `ON ERROR RESUME NEXT` inside a procedure give that procedure its own handler (`Function::local_trap`). Hidden variables hold the active entry (`.local_entry`: 0 off, -1 resume next, k the k-th handler label), whether the handler runs (`.trapping`), and the failing statement (`.resume_stmt`). The backend's catch records `ERR` (`error_catch`), stores the statement marker in `.resume_stmt`, and jumps to IR code at `local_trap` that dispatches: inside the handler → `Rethrow` (on to the caller); entry -1 → `ResumeAt` the next statement; entry k → `.trapping = -1` and a jump to the handler label; entry 0 → `GlobalTrap`, the module handler path above. `RESUME` in the procedure clears `.trapping` and `ERR` and uses `ResumeAt` (or a jump for `RESUME label`). On Zend, `Rethrow` and `GlobalTrap` jump to code after the `CATCH`, outside the try range, so a rethrown exception is not caught by the same function again; the interpreter marks the frame instead.
 
 Zend exception handling must be coordinated with generated PASIC control flow and runtime state. Native Zend exception handling alone does not provide `ON ERROR` semantics.
 
@@ -1253,7 +1253,7 @@ Released: 0.1.0 (V1 and most of V2), 0.2.0 (PHP guard header, section 4.1), 0.3.
 - `REDIM`, `REDIM PRESERVE`, `ERASE`
 - File I/O on PHP streams: sequential, `RANDOM` with `FIELD`, and `BINARY` files
 - DOS statements mapped onto PHP (section 14.11): directories, `NAME`, `FILES`, locks, `ACCESS`, `WIDTH #`, `FILEATTR`, MBF numbers, `ENVIRON`, `SLEEP`, `TRON`/`TROFF`, `CLEAR`, `FRE`
-- **Open:** `ON ERROR RESUME NEXT`, `ON LOCAL ERROR GOTO` (section 14.2)
+- `ON ERROR RESUME NEXT`, `ON LOCAL ERROR GOTO` (section 15), `RETURN label`, `CONST` expressions, `VARPTR$` for `DRAW`/`PLAY`
 - Further PHP integration:
   - `NEW`, `METHOD`, and `FOREACH` (docs/METHOD.md, docs/FOREACH.md), `FOREACH` on native `FE_*` opcodes
   - PHP array access: `ITEM`, `HASITEM%`, `APPEND`, `REMOVE`, `ARRAY@`, `MAP@`, `TOARRAY@`, `FROMARRAY` (docs/PHPARRAYS.md)

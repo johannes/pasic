@@ -129,6 +129,11 @@ enum class Op : std::uint8_t {
     Switch,       // integer a: goto cases[a], else goto label
     Gosub,        // push return site a (int), goto label
     GosubReturn,  // pop a return site and jump to fn.gosub_returns[site]
+    GosubDrop,    // pop a return site without returning (RETURN label); error 3 if there is none
+    // Local error handlers (fn.local_trap):
+    ResumeAt,     // continue at resume_points[a] (b: 0 its start, 1 the next statement); else Rethrow
+    GlobalTrap,   // handle the caught error as a function without a local handler does (ON ERROR GOTO)
+    Rethrow,      // throw the caught error on to the caller
     StmtMark,     // a (int): index into fn.resume_points of the statement starting here
     Label,        // label:
     End,          // end of module-level code (main only)
@@ -204,6 +209,12 @@ struct Function {
     std::vector<std::uint32_t> gosub_returns;  // label per Gosub site
     // Main only: targets of `RESUME label`, resume mode 2 + index.
     std::vector<std::uint32_t> resume_labels;
+    // ON LOCAL ERROR (procedures): a caught error records ERR (error_catch),
+    // stores the failing statement's resume-point index in trap_stmt_var,
+    // and jumps to the label local_trap, whose code decides with GlobalTrap,
+    // Rethrow, or ResumeAt.
+    std::optional<std::uint32_t> local_trap;
+    std::uint32_t trap_stmt_var = 0;
     SourceLocation loc;
     SourceLocation end_loc;
 };

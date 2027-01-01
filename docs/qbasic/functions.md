@@ -17,6 +17,7 @@ These work as in QuickBASIC, with the differences noted in the last column.
 | Date and time | `TIMER`, `DATE$`, `TIME$` | Read only: `DATE$ = …` and `TIME$ = …` do not set the system clock. |
 | Environment | `ENVIRON$`, `COMMAND$` | See below. |
 | `PRINT` only | `TAB`, `SPC` | — |
+| `DRAW` and `PLAY` | `VARPTR$` | Passes the variable's value, not its address ([Graphics](graphics.md)). |
 | Console only | `INKEY$`, `CSRLIN`, `POS`, `PLAY(n)`, `PEEK`, `VARPTR`, `VARSEG` | Only in the PHP command line ([Console programs](console.md)). |
 
 The `$` in a string function's name is required, as in QuickBASIC. `ERR%` and `ERL%` are accepted as spellings of `ERR` and `ERL`.
@@ -33,7 +34,7 @@ The `$` in a string function's name is required, as in QuickBASIC. `ERR%` and `E
 |---|---|
 | `SETMEM` | `\MEMORY_GET_USAGE%()` |
 | `LPOS` | — |
-| `SADD`, `VARPTR$` | — |
+| `SADD` | — |
 | `INP`, `STICK`, `STRIG`, `PEN`, `IOCTL$`, `ERDEV`, `ERDEV$` | — |
 | `ROUND` and other functions QuickBASIC never had | PHP: `\ROUND#(x#, 2)`, `\STR_PAD$(…)`, `\SPRINTF$(…)`, … |
 

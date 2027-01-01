@@ -75,7 +75,7 @@ All of them follow QuickBASIC 4.5's syntax and pixel results. The algorithms (Br
 | `LINE [[STEP](x1, y1)]-[STEP](x2, y2) [, [colour] [, [B \| BF] [, style%]]]` | 16-bit line style; `B`/`BF` box and filled box |
 | `CIRCLE [STEP](x, y), r [, [colour] [, [start] [, [end] [, aspect]]]]` | Arcs; negative angles draw radii; default aspect `4/3 × height/width` of the mode |
 | `PAINT [STEP](x, y) [, [paint] [, [border] [, background$]]]` | Solid colour or a tile pattern string (one byte per plane and row in modes 7–9, 12; packed pixels otherwise). `background$` is accepted and not needed: the fill stops at the border colour only |
-| `DRAW string$` | `U D L R E F G H M B N A TA C P S`; `X` and `=` with `VARPTR$` raise error 5, as in `PLAY` |
+| `DRAW string$` | `U D L R E F G H M B N A TA C P S`, and `X` and `=` with `VARPTR$` (by value: `rt::expand_varptr`) |
 | `POINT(x, y)`, `POINT(n)` | Attribute at a point (-1 outside the viewport); graphics cursor coordinates |
 | `PMAP(c, n)` | Physical ↔ logical coordinates |
 | `VIEW [[SCREEN] (x1, y1)-(x2, y2) [, [fill] [, border]]]` | Viewport and clipping |

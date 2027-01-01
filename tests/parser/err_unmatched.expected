@@ -5,5 +5,5 @@ err_unmatched.bas:4:1: error: END IF without IF
 err_unmatched.bas:5:1: error: END SELECT without SELECT CASE
 err_unmatched.bas:6:1: error: ELSE without IF
 err_unmatched.bas:7:1: error: CASE without SELECT CASE
-err_unmatched.bas:8:5: error: expected FOR, DO, SUB, or FUNCTION after EXIT, found end of line
+err_unmatched.bas:8:5: error: expected FOR, DO, SUB, FUNCTION, or DEF after EXIT, found end of line
 exit: 1

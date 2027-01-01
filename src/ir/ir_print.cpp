@@ -81,6 +81,10 @@ std::string_view op_name(Op op) {
         case Op::Switch: return "switch";
         case Op::Gosub: return "gosub";
         case Op::GosubReturn: return "gosub.return";
+        case Op::GosubDrop: return "gosub.drop";
+        case Op::ResumeAt: return "resume.at";
+        case Op::GlobalTrap: return "trap.global";
+        case Op::Rethrow: return "rethrow";
         case Op::StmtMark: return "stmt";
         case Op::Label: return "label";
         case Op::End: return "end";

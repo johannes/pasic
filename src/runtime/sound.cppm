@@ -29,8 +29,8 @@ struct Tone {
 class MusicParser {
 public:
     // Appends the notes of `music` to `out`; raises error 5 (Illegal
-    // function call) on invalid commands, and for X and "=" + VARPTR$, which
-    // are not supported.
+    // function call) on invalid commands. X and "=" take VARPTR$ values
+    // (expand_varptr).
     void parse(std::string_view music, std::vector<Tone>& out);
     // MB (true) or MF (false), as last set.
     bool background() const { return background_; }

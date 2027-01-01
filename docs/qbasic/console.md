@@ -50,7 +50,7 @@ The `pasic.audio` ini setting chooses where sound goes:
 
 In `snapshot` mode music takes no time, so runs are reproducible, and `PLAY(n)` is always 0.
 
-`PLAY` strings with `X` or with `=` + `VARPTR$` (substrings by address) are not supported (error 5).
+`PLAY` strings can use `X` + `VARPTR$(s$)` to play another string and `=` + `VARPTR$(n)` for a number, as in `PLAY "T=" + VARPTR$(tempo%) + "X" + VARPTR$(tune$)`. `VARPTR$` passes the variable's current value instead of its address, which gives the same result here.
 
 ### Printer
 

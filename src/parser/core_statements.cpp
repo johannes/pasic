@@ -221,26 +221,29 @@ Result<StmtPtr> parse_gosub(Parser& p, const Token& kw) {
 }
 
 Result<StmtPtr> parse_return(Parser& p, const Token& kw) {
+    auto stmt = make_node<ReturnStmt>(kw.loc);
     if (!p.at_statement_end()) {
-        return p.error_at(p.peek(), "RETURN with a label is not supported; use RETURN followed by GOTO");
+        PASIC_TRY(stmt->target, p.parse_label_ref());
     }
-    return make_node<ReturnStmt>(kw.loc);
+    return stmt;
 }
 
 // ON ERROR GOTO label | ON ERROR GOTO 0 | ON expr GOTO|GOSUB label, ...
 Result<StmtPtr> parse_on(Parser& p, const Token& kw) {
-    if (p.check_keyword("LOCAL")) {
-        return p.error_at(p.peek(), "ON LOCAL ERROR is not supported yet; planned for V2");
-    }
+    bool local = p.check_keyword("LOCAL") && p.check_keyword("ERROR", 1);
+    if (local) p.advance();
     if (p.accept_keyword("ERROR")) {
-        if (p.check_keyword("RESUME")) {
-            return p.error_at(p.peek(), "ON ERROR RESUME NEXT is not supported yet; planned for V2");
+        auto stmt = make_node<OnErrorStmt>(kw.loc);
+        stmt->local = local;
+        if (p.accept_keyword("RESUME")) {
+            PASIC_CHECK(p.expect_keyword("NEXT"));
+            stmt->resume_next = true;
+            return stmt;
         }
         if (p.check_keyword("GOSUB")) {
             return p.error_at(p.peek(), "ON ERROR GOSUB does not exist in QuickBASIC; use ON ERROR GOTO with RESUME");
         }
         PASIC_CHECK(p.expect_keyword("GOTO"));
-        auto stmt = make_node<OnErrorStmt>(kw.loc);
         if (p.check(TokenKind::Integer) && p.peek().int_value == 0) {
             p.advance();
             return stmt;
@@ -700,9 +703,48 @@ Result<StmtPtr> parse_view(Parser& p, const Token& kw) {
     return stmt;
 }
 
-// DEF SEG [= address]; DEF FN is excluded.
+// DEF FNname[(params)] = expression
+// DEF FNname[(params)] ... FNname = value ... [EXIT DEF] ... END DEF
+// A FUNCTION whose other variables are the module's (ProcedureStmt::def_fn).
+Result<StmtPtr> parse_def_fn(Parser& p, const Token& kw) {
+    if (p.procedure_depth() > 0) p.report(kw, "DEF FN is only allowed in module-level code");
+    const Token& name = p.peek();
+    if (name.kind != TokenKind::Identifier || name.text.size() < 3 || !iequals(name.text.substr(0, 2), "FN")) {
+        return p.error_at(name, std::format("expected a function name starting with FN, found {}", p.describe(name)));
+    }
+    p.advance();
+    auto stmt = make_node<ProcedureStmt>(kw.loc);
+    stmt->is_function = true;
+    stmt->def_fn = true;
+    stmt->name = name.text;
+    stmt->suffix = name.suffix;
+    PASIC_TRY(stmt->params, parse_params(p));
+    if (p.accept(TokenKind::Equal)) {
+        auto assign = make_node<AssignStmt>(kw.loc);
+        auto target = make_node<NameExpr>(name.loc);
+        target->name = name.text;
+        target->suffix = name.suffix;
+        assign->target = std::move(target);
+        PASIC_TRY(assign->value, p.parse_expression());
+        stmt->body.push_back(std::move(assign));
+        stmt->end_loc = kw.loc;
+        return stmt;
+    }
+    PASIC_CHECK(p.expect_statement_end());
+    const std::array<Terminator, 1> terms{{{"END", "DEF"}}};
+    p.enter_procedure();
+    auto block = p.parse_block(terms, "DEF FN", kw.loc);
+    p.leave_procedure();
+    if (!block) return std::unexpected(std::move(block.error()));
+    stmt->body = std::move(block->body);
+    stmt->end_loc = p.peek().loc;
+    PASIC_CHECK(consume_terminator(p, terms[0]));
+    return stmt;
+}
+
+// DEF SEG [= address] and DEF FN.
 Result<StmtPtr> parse_def(Parser& p, const Token& kw) {
-    if (!p.accept_keyword("SEG")) return p.error_at(kw, "DEF FN is not supported in PASIC (legacy; use FUNCTION)");
+    if (!p.accept_keyword("SEG")) return parse_def_fn(p, kw);
     auto stmt = make_node<CommandStmt>(kw.loc);
     stmt->keyword = "DEF SEG";
     if (p.accept(TokenKind::Equal)) {
@@ -753,10 +795,10 @@ Result<StmtPtr> parse_exit(Parser& p, const Token& kw) {
         stmt->kind = ExitStmt::Kind::Do;
     } else if (p.accept_keyword("SUB")) {
         stmt->kind = ExitStmt::Kind::Sub;
-    } else if (p.accept_keyword("FUNCTION")) {
+    } else if (p.accept_keyword("FUNCTION") || p.accept_keyword("DEF")) {
         stmt->kind = ExitStmt::Kind::Function;
     } else {
-        return p.error_at(p.peek(), std::format("expected FOR, DO, SUB, or FUNCTION after EXIT, found {}",
+        return p.error_at(p.peek(), std::format("expected FOR, DO, SUB, FUNCTION, or DEF after EXIT, found {}",
                                                 p.describe(p.peek())));
     }
     return stmt;

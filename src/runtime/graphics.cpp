@@ -587,7 +587,7 @@ struct DrawState {
         skip();
         if (pos >= cmds.size()) return false;
         char c = cmds[pos];
-        if (c == '=') raise(5, "DRAW with VARPTR$ is not supported");
+        if (c == '=') raise(5, "DRAW: = needs VARPTR$ of a number");
         return (c >= '0' && c <= '9') || c == '-' || c == '+' || c == '.';
     }
     double number() {
@@ -601,7 +601,9 @@ struct DrawState {
     }
 };
 
-void Graphics::draw(std::string_view commands) {
+void Graphics::draw(std::string_view raw) {
+    std::string expanded = expand_varptr(raw, false);
+    std::string_view commands = expanded;
     Surface& s = surface();
     DrawState st{*this, commands};
     double x = to_px(last_x_), y = to_py(last_y_);
@@ -635,7 +637,7 @@ void Graphics::draw(std::string_view commands) {
             back = true;
             continue;
         }
-        if (c == 'X') raise(5, "DRAW X (VARPTR$) is not supported");
+        if (c == 'X') raise(5, "DRAW: X needs VARPTR$ of a string");
         double nx = x, ny = y;
         if (move) {
             double n = st.at_number() ? st.number() : 1.0;

@@ -16,7 +16,7 @@ Handler:
 - `ON ERROR GOTO label` installs a handler; `ON ERROR GOTO 0` removes it. Inside a handler, `ON ERROR GOTO 0` ends the program with the current error.
 - `RESUME` retries the failing statement, `RESUME NEXT` continues after it, `RESUME label` continues at a label.
 - `ERROR n` raises error `n`. `ERR` is the error number.
-- The handler must be in module-level code. An error inside a `SUB` or `FUNCTION` runs the module's handler, and `RESUME` / `RESUME NEXT` continue inside the procedure.
+- The handler of `ON ERROR GOTO` is in module-level code (for handlers in procedures, see [ON LOCAL ERROR](#on-local-error-goto)). An error inside a `SUB` or `FUNCTION` runs the module's handler, and `RESUME` / `RESUME NEXT` continue inside the procedure.
 - An error raised while the handler runs is not trapped; it ends the program.
 - Leaving the handler without `RESUME` is error 19 (`No RESUME`); `RESUME` with no error is error 20.
 - QuickBASIC's error numbers and messages: 5 (illegal function call), 6 (overflow), 9 (subscript out of range), 11 (division by zero), 13 (type mismatch), 52, 53, 55, 62, 75 (files), and so on. Numbers without a message give `Unprintable error`.
@@ -54,9 +54,39 @@ An error that is not trapped ends the program with a PHP exception:
 
 PHP code that includes a `.bas` file or [calls a PASIC procedure](../extensions/calling-from-php.md) can catch them with `try` / `catch`.
 
-### Not yet supported
+### ON ERROR RESUME NEXT
 
-`ON ERROR RESUME NEXT` and `ON LOCAL ERROR GOTO` (from QuickBASIC 7 / Visual Basic for DOS) are compile errors. They are planned.
+From QuickBASIC 7 and Visual Basic for DOS: after `ON ERROR RESUME NEXT`, a failing statement is skipped and the program goes on with the next one. `ERR` keeps the error number until the next error or `RESUME`, so the program can check it:
+
+```basic
+ON ERROR RESUME NEXT
+KILL "old.tmp"
+IF ERR = 53 THEN PRINT "nothing to delete"
+ON ERROR GOTO 0
+```
+
+In module-level code it applies to the whole program, like `ON ERROR GOTO`: an error inside a procedure skips the failing statement in the procedure. Inside a `SUB` or `FUNCTION` it is local to the procedure (see below).
+
+### ON LOCAL ERROR GOTO
+
+From QuickBASIC 7: a `SUB` or `FUNCTION` can handle its own errors, with a handler label inside the procedure:
+
+```basic
+FUNCTION SafeDivide# (a#, b#)
+    ON LOCAL ERROR GOTO Failed
+    SafeDivide# = a# / b#
+    EXIT FUNCTION
+Failed:
+    SafeDivide# = 0
+    RESUME NEXT
+END FUNCTION
+```
+
+- The handler sees the procedure's local variables. `RESUME`, `RESUME NEXT`, and `RESUME label` (a label in the procedure) work as in a module-level handler.
+- `ON LOCAL ERROR GOTO 0` turns it off; inside the handler, it passes the error on to the caller. `ON LOCAL ERROR RESUME NEXT` and `ON ERROR RESUME NEXT` skip failing statements in this procedure only.
+- When the local handler is off, errors go to the module's handler as usual. An error inside the local handler goes to the caller, where the module's handler or the caller's own local handler can catch it.
+- Each call of the procedure starts with no local handler. `EXIT SUB` or `EXIT FUNCTION` in the handler leaves the procedure; `ERR` keeps its value.
+- In module-level code, `ON LOCAL ERROR` is the same as `ON ERROR`. `ON ERROR GOTO label` inside a procedure still installs a module-level handler, as in QuickBASIC 4.5.
 
 ### Compile errors
 
