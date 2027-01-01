@@ -15,7 +15,6 @@ SHELL is not supported in PASIC (DOS process model; use LOAD or PHP functions)
 | `STICK`, `STRIG`, `PEN` | Joystick and light pen | — |
 | `BLOAD`, `BSAVE`, `INP`, `OUT`, `WAIT`, `CALL INTERRUPT`, `CALL INTERRUPTX`, `SADD` | Memory and hardware access | Files; the [console's](console.md) small `PEEK`/`POKE` emulation |
 | `SHELL`, `CHAIN`, `COMMON`, `RUN` | The DOS process model | [`LOAD`](../extensions/load.md) to combine files; PHP's `\EXEC`, `\PROC_OPEN@`, … to run programs |
-| `LPOS` | Printer position | — |
 | `SETMEM` | Memory management in the DOS runtime | — |
 | `DATE$ =`, `TIME$ =` | Setting the system clock | — |
 | `IOCTL`, `IOCTL$`, `ERDEV`, `ERDEV$`, `OPEN COM` | DOS devices | — |

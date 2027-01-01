@@ -382,6 +382,24 @@ std::int64_t cvl(std::string_view s) { return from_bytes<std::int32_t>(s); }
 // --------------------------------------------------------------- PRINT
 
 void StreamOutput::write(std::string_view s) {
+    if (wrap_ && width_ > 0) {
+        std::string out;
+        for (char c : s) {
+            if (c == '\n' || c == '\r') {
+                out += c;
+                column_ = 0;
+                continue;
+            }
+            if (column_ >= width_) {
+                out += '\n';
+                column_ = 0;
+            }
+            out += c;
+            ++column_;
+        }
+        if (sink_) sink_->write(out);
+        return;
+    }
     if (sink_) sink_->write(s);
     std::size_t nl = s.find_last_of("\n\r");
     column_ = nl == std::string_view::npos ? column_ + s.size() : s.size() - nl - 1;

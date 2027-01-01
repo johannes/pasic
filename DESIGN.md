@@ -794,7 +794,6 @@ These are tied to PC hardware, hardware events, or the DOS process model. On a w
 | `SCREEN` 3, 4, and 10 | Hercules, Olivetti, and monochrome EGA modes; the other modes draw into images (section 14.10) |
 | `KEY`, `ON KEY`, `ON TIMER`, `ON PLAY`, `ON PEN`, `ON STRIG`, `ON COM`, `ON UEVENT`, `TIMER`/`PEN`/`STRIG`/`COM`/`UEVENT` `ON\|OFF\|STOP` | Keyboard and hardware event trapping |
 | `STICK`, `STRIG`, `PEN` functions | Joystick and light pen |
-| `LPOS` | Printer position |
 | `SADD`, `BLOAD`, `BSAVE`, `INP`, `OUT`, `WAIT`, `CALL INTERRUPT[X]`, `CALLS` | Memory and hardware access |
 | `SHELL`, `CHAIN`, `COMMON`, `RUN` | DOS process model — use `LOAD`, or PHP functions such as `\PROC_OPEN` |
 | `SETMEM`, `IOCTL`, `IOCTL$`, `ERDEV`, `ERDEV$`, `OPEN COM`, `DATE$ =`, `TIME$ =` | DOS memory, devices, and the system clock |
@@ -812,7 +811,7 @@ Classic QuickBASIC programs drive the text screen directly. PASIC supports them 
 | Screen | `CLS [0\|2]`, `LOCATE [row][, col][, cursor]`, `COLOR [fg][, bg]`, `VIEW PRINT [top TO bottom]`, `WIDTH 80, 25`, `SCREEN 0`, `CSRLIN`, `POS(0)`, `SCREEN(row, col[, attr])`, `BEEP` |
 | Keyboard | `INKEY$` (characters, or `CHR$(0)` + scan code for cursor keys, Home/End, PgUp/PgDn, Ins/Del, F1–F10, Shift+Tab) |
 | Sound | `PLAY` (the music macro language: notes, `N`, `O`, `<`, `>`, `L`, `P`, `T`, dots, `MN`/`ML`/`MS`, `MF`/`MB`), `PLAY(n)`, `SOUND`, `BEEP` |
-| Printer | `LPRINT`, `LPRINT USING` — appends to the file or stream named by `pasic.lpt1`; without one, error 25 (`Device fault`), which programs typically trap |
+| Printer | `LPRINT`, `LPRINT USING`, `WIDTH LPRINT n` (lines break at n; 255 no limit), `LPOS(n)` — appends to the file or stream named by `pasic.lpt1`; without one, error 25 (`Device fault`), which programs typically trap |
 | DOS memory | `DEF SEG`, `PEEK`, `POKE`, `VARSEG`, `VARPTR`, `CALL ABSOLUTE` |
 
 The screen is an 80×25 shadow buffer of CP437 characters with attributes. `PRINT` to the screen goes through it once the program uses the console; until then output stays a plain stream. Printing into column 80 leaves the cursor pending at the end of the line instead of scrolling, as on the PC. `VIEW PRINT` sets the scrolling region.

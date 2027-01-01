@@ -42,7 +42,7 @@ const std::set<std::string, std::less<>>& intrinsic_names() {
         "CINT",   "CLNG",  "CDBL",  "CSNG",   "ERR",     "ERL",    "ERR$",   "EOF",     "LOF",     "FREEFILE",
         "LBOUND", "UBOUND", "INKEY$", "CSRLIN", "POS", "PLAY", "INPUT$", "SEEK", "LOC",    "PEEK",   "VARPTR", "VARSEG",
         "COMMAND$", "NEW", "NEW@", "METHOD", "POINT", "PMAP", "IMAGE@",
-        "VARPTR$", "SCREEN", "MKSMBF$", "CVSMBF", "MKDMBF$", "CVDMBF", "FILEATTR", "FRE",
+        "VARPTR$", "SCREEN", "LPOS", "MKSMBF$", "CVSMBF", "MKDMBF$", "CVDMBF", "FILEATTR", "FRE",
         };
         for (const char* suffix : {"$", "%", "&", "!", "#", "@"}) out.insert(std::string("METHOD") + suffix);
         for (const auto& [name, source] : superglobal_sources()) {
@@ -343,6 +343,11 @@ std::optional<Result<Value>> Lowerer::intrinsic(const NameExpr& n) {
             PASIC_TRY(attribute, integer(2));
         }
         return emit_call(RuntimeFn::ScreenAt, Type::Integer, {std::move(row), std::move(col), std::move(attribute)}, loc);
+    }
+    if (key == "LPOS") {
+        PASIC_CHECK(one("a printer number"));
+        PASIC_CHECK(require_console(loc, "LPOS"));
+        return call1(RuntimeFn::Lpos, Type::Integer, integer(0));
     }
     if (key == "CSRLIN") {
         PASIC_CHECK(none());

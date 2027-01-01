@@ -1662,6 +1662,18 @@ RT_FUNCTION(inkey) {
     if (EG(exception)) RETURN_THROWS();
     RETURN_STD_STRING(k);
 }
+RT_FUNCTION(printer_width) {
+    zend_long width;
+    ARGS("l", &width);
+    if (width < 1 || width > 255) FAIL(5);
+    state().printer.set_width(width == 255 ? 0 : static_cast<std::size_t>(width));
+}
+RT_FUNCTION(lpos) {
+    zend_long n;
+    ARGS("l", &n);
+    (void)n;  // LPT1 only
+    RETURN_LONG(static_cast<zend_long>(state().printer.column() + 1));
+}
 RT_FUNCTION(screen_at) {
     zend_long row, col, attribute;
     ARGS("lll", &row, &col, &attribute);
@@ -1745,7 +1757,7 @@ static const zend_function_entry pasic_functions[] = {
 // Console capability: registered only when the SAPI is the CLI.
 static const zend_function_entry pasic_console_functions[] = {
     RT_ENTRY(locate) RT_ENTRY(width) RT_ENTRY(view_print)
-    RT_ENTRY(beep) RT_ENTRY(inkey) RT_ENTRY(screen_at) RT_ENTRY(csrlin) RT_ENTRY(pos) RT_ENTRY(peek) RT_ENTRY(poke)
+    RT_ENTRY(beep) RT_ENTRY(inkey) RT_ENTRY(screen_at) RT_ENTRY(printer_width) RT_ENTRY(lpos) RT_ENTRY(csrlin) RT_ENTRY(pos) RT_ENTRY(peek) RT_ENTRY(poke)
     RT_ENTRY(def_seg) RT_ENTRY(varseg) RT_ENTRY(varptr) RT_ENTRY(call_absolute)
     RT_ENTRY(play) RT_ENTRY(sound) RT_ENTRY(play_count)
     PHP_FE_END

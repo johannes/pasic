@@ -1,0 +1,11 @@
+LPOS: 7 
+LPOS: 4 
+error 5 
+--- printed:
+before
+abcdefghij
+klmnop
+ 1  2  3 
+ 4 
+==============================
+exit: 0

@@ -15,7 +15,7 @@ QBasic's `MONEY.BAS` and `NIBBLES.BAS` run unchanged ([NIBBLES on the Zend VM](.
 | Screen | `CLS [0 | 2]`, `LOCATE [row][, col][, cursor]`, `COLOR [fg][, bg]`, `VIEW PRINT [top TO bottom]`, `WIDTH 80, 25`, `SCREEN 0`, `CSRLIN`, `POS(0)`, `SCREEN(row, col[, 1])` (the character code, or with 1 its colour attribute) |
 | Keyboard | `INKEY$`: characters, and `CHR$(0)` + scan code for the cursor keys, Home, End, PgUp, PgDn, Ins, Del, F1–F10, and Shift+Tab |
 | Sound | `PLAY` with the whole music macro language (notes, `N`, `O`, `<`, `>`, `L`, `P`, `T`, dots, `MN`/`ML`/`MS`, `MF`/`MB`), `PLAY(n)`, `SOUND freq, duration`, `BEEP` |
-| Printer | `LPRINT`, `LPRINT USING` |
+| Printer | `LPRINT`, `LPRINT USING`, `WIDTH LPRINT n`, `LPOS(n)` |
 | Memory | `DEF SEG`, `PEEK`, `POKE`, `VARSEG`, `VARPTR`, `CALL ABSOLUTE` (a small subset, below) |
 
 The screen holds CP437 characters with colour attributes. `PRINT` goes to the screen once the program uses a console statement; before that, output is a plain text stream. Printing into column 80 of the last line does not scroll, as on the PC.
@@ -55,6 +55,8 @@ In `snapshot` mode music takes no time, so runs are reproducible, and `PLAY(n)` 
 ### Printer
 
 `LPRINT` appends to the file or stream named by the `pasic.lpt1` ini setting, for example `-d pasic.lpt1=printer.txt` or `-d pasic.lpt1=php://stderr`. Without that setting there is no printer, and `LPRINT` raises error 25 (`Device fault`), which programs usually trap.
+
+`LPOS(n)` is the printer's column, counted from 1; `n` is ignored, as there is only `LPT1:`. `WIDTH LPRINT n` breaks longer lines at `n` characters from then on, and `WIDTH LPRINT 255` turns that off. Until the first `WIDTH LPRINT`, lines are not broken, but a number that does not fit into 80 columns starts a new line.
 
 ### Memory and machine code
 

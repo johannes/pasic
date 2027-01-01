@@ -18,7 +18,7 @@ These work as in QuickBASIC, with the differences noted in the last column.
 | Environment | `ENVIRON$`, `COMMAND$` | See below. |
 | `PRINT` only | `TAB`, `SPC` | — |
 | `DRAW` and `PLAY` | `VARPTR$` | Passes the variable's value, not its address ([Graphics](graphics.md)). |
-| Console only | `INKEY$`, `CSRLIN`, `POS`, `SCREEN(row, col[, 1])`, `PLAY(n)`, `PEEK`, `VARPTR`, `VARSEG` | Only in the PHP command line ([Console programs](console.md)). |
+| Console only | `INKEY$`, `CSRLIN`, `POS`, `LPOS`, `SCREEN(row, col[, 1])`, `PLAY(n)`, `PEEK`, `VARPTR`, `VARSEG` | Only in the PHP command line ([Console programs](console.md)). |
 
 The `$` in a string function's name is required, as in QuickBASIC. `ERR%` and `ERL%` are accepted as spellings of `ERR` and `ERL`.
 
@@ -33,7 +33,6 @@ The `$` in a string function's name is required, as in QuickBASIC. `ERR%` and `E
 | Function | Instead |
 |---|---|
 | `SETMEM` | `\MEMORY_GET_USAGE%()` |
-| `LPOS` | — |
 | `SADD` | — |
 | `INP`, `STICK`, `STRIG`, `PEN`, `IOCTL$`, `ERDEV`, `ERDEV$` | — |
 | `ROUND` and other functions QuickBASIC never had | PHP: `\ROUND#(x#, 2)`, `\STR_PAD$(…)`, `\SPRINTF$(…)`, … |

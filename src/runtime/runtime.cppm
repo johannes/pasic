@@ -98,6 +98,12 @@ class StreamOutput final : public TextOutput {
 public:
     explicit StreamOutput(OutputSink* sink = nullptr, std::size_t width = 0) : sink_(sink), width_(width) {}
     void set_sink(OutputSink* sink) { sink_ = sink; }
+    // WIDTH LPRINT: from now on, lines longer than `width` are broken
+    // (0: unlimited). Before, the width only moves numbers that do not fit.
+    void set_width(std::size_t width) {
+        width_ = width;
+        wrap_ = true;
+    }
     void write(std::string_view bytes) override;
     std::size_t column() const override { return column_; }
     std::size_t width() const override { return width_; }
@@ -105,6 +111,7 @@ public:
 private:
     OutputSink* sink_;
     std::size_t width_;
+    bool wrap_ = false;
     std::size_t column_ = 0;
 };
 

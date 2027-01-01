@@ -49,6 +49,7 @@ See the roadmap in DESIGN.md (§23) and the open decisions (§24).
 - [x] Graphics capability (docs/GRAPHICS.md): SCREEN 1, 2, 7–9, 11–13 into GD images, drawing statements, GET/PUT, pages, IMAGE@, SCREEN IMAGE, IPRINT with PASIC's own CP437 font; the website's logo
 - [x] DOS statements mapped onto PHP (DESIGN.md §14.11): NAME, MKDIR/CHDIR/RMDIR, FILES, RESET, OPEN ACCESS/LOCK, LOCK/UNLOCK, WIDTH #, FILEATTR, MBF conversions, ENVIRON, SLEEP, TRON/TROFF, CLEAR, FRE
 - [x] Compile errors for QuickBASIC built-ins PASIC leaves out (INP, ERDEV$, SETMEM, TIMER ON, DATE$ =, …) instead of implicit arrays; SCREEN(row, col) on the console
+- [x] WIDTH LPRINT and LPOS for the printer
 - [ ] Graphics: terminal display of the graphics screen, PNG snapshots (docs/GRAPHICS.md phase 3); pixel comparison with QuickBASIC 4.5
 - [ ] PHP versions other than 8.4; ZTS builds; macOS/Windows release binaries
 - [ ] Error-number table (DESIGN.md §24 item 13); input streams on web SAPIs (§24 item 12)

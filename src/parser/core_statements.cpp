@@ -675,8 +675,15 @@ Result<StmtPtr> parse_lock(Parser& p, const Token& kw) {
     return stmt;
 }
 
-// WIDTH [cols][, rows] (console) / WIDTH #n, width (a file)
+// WIDTH [cols][, rows] (console) / WIDTH #n, width (a file) / WIDTH LPRINT width
 Result<StmtPtr> parse_width(Parser& p, const Token& kw) {
+    if (p.accept_keyword("LPRINT")) {
+        auto stmt = make_node<CommandStmt>(kw.loc);
+        stmt->keyword = "WIDTH LPRINT";
+        PASIC_TRY(ExprPtr width, p.parse_expression());
+        stmt->args.push_back(std::move(width));
+        return stmt;
+    }
     if (!p.check(TokenKind::Hash)) return parse_command(p, kw);
     auto stmt = make_node<CommandStmt>(kw.loc);
     stmt->keyword = "WIDTH #";

@@ -806,6 +806,12 @@ Result<void> lower_command(Lowerer& l, const CommandStmt& s) {
         l.emit_call_void(RuntimeFn::Lock, {std::move(number), Value::of_int(kw == "LOCK" ? 1 : 0)}, s.loc);
         return {};
     }
+    if (kw == "WIDTH LPRINT") {
+        PASIC_CHECK(l.require_console(s.loc, "WIDTH LPRINT"));
+        PASIC_TRY(Value width, l.expression_as(*s.args[0], Type::Integer));
+        l.emit_call_void(RuntimeFn::PrinterWidth, {std::move(width)}, s.loc);
+        return {};
+    }
     if (kw == "WIDTH #") {
         PASIC_TRY(Value number, l.channel(*s.args[0]));
         PASIC_TRY(Value width, l.expression_as(*s.args[1], Type::Integer));

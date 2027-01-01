@@ -189,6 +189,8 @@
     X(ViewPrint, "view_print")        /* (top, bottom) 0, 0: whole screen */               \
     X(Beep, "beep")                   /* () */                                             \
     X(Inkey, "inkey")                 /* () -> s */                                        \
+    X(PrinterWidth, "printer_width")  /* (width) WIDTH LPRINT; 255: unlimited */         \
+    X(Lpos, "lpos")                   /* (n) -> i  printer column, 1-based */             \
     X(ScreenAt, "screen_at")          /* (row, col, attribute) -> i  SCREEN(row, col[, 1]) */ \
     X(Csrlin, "csrlin")               /* () -> i */                                        \
     X(Pos, "pos")                     /* () -> i */                                        \
