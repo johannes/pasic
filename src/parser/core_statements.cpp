@@ -251,8 +251,8 @@ Result<StmtPtr> parse_on(Parser& p, const Token& kw) {
         PASIC_TRY(stmt->handler, p.parse_label_ref());
         return stmt;
     }
-    for (std::string_view event : {"TIMER", "KEY", "PLAY", "PEN", "STRIG", "COM"}) {
-        if (p.check_keyword(event) && p.check(TokenKind::LParen, 1)) {
+    for (std::string_view event : {"TIMER", "KEY", "PLAY", "PEN", "STRIG", "COM", "UEVENT"}) {
+        if (p.check_keyword(event) && (p.check(TokenKind::LParen, 1) || p.check_keyword("GOSUB", 1))) {
             return p.error_at(p.peek(), std::format("ON {} event trapping is not supported in PASIC", event));
         }
     }
@@ -1170,6 +1170,13 @@ void register_core_statements(StatementRegistry& r) {
 
     // Excluded QuickBASIC statements (DESIGN.md section 14.8).
     r.add(excluded("KEY", "keyboard event trapping"));
+    // TIMER ON, PEN OFF, ...: soft, so that pen = 3 and the TIMER function still work.
+    for (std::string kw : {"TIMER", "PEN", "STRIG", "COM", "UEVENT"}) {
+        StatementType t = excluded(kw, "event trapping");
+        t.soft = true;
+        r.add(std::move(t));
+    }
+    r.add(excluded("IOCTL", "DOS devices"));
     for (std::string kw : {"BLOAD", "BSAVE", "OUT", "WAIT"}) r.add(excluded(kw, "memory and hardware access"));
     for (std::string kw : {"SHELL", "CHAIN", "COMMON", "RUN"}) r.add(excluded(kw, "DOS process model; use LOAD or PHP functions"));
 

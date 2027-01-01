@@ -42,7 +42,7 @@ const std::set<std::string, std::less<>>& intrinsic_names() {
         "CINT",   "CLNG",  "CDBL",  "CSNG",   "ERR",     "ERL",    "ERR$",   "EOF",     "LOF",     "FREEFILE",
         "LBOUND", "UBOUND", "INKEY$", "CSRLIN", "POS", "PLAY", "INPUT$", "SEEK", "LOC",    "PEEK",   "VARPTR", "VARSEG",
         "COMMAND$", "NEW", "NEW@", "METHOD", "POINT", "PMAP", "IMAGE@",
-        "VARPTR$", "MKSMBF$", "CVSMBF", "MKDMBF$", "CVDMBF", "FILEATTR", "FRE",
+        "VARPTR$", "SCREEN", "MKSMBF$", "CVSMBF", "MKDMBF$", "CVDMBF", "FILEATTR", "FRE",
         };
         for (const char* suffix : {"$", "%", "&", "!", "#", "@"}) out.insert(std::string("METHOD") + suffix);
         for (const auto& [name, source] : superglobal_sources()) {
@@ -331,6 +331,18 @@ std::optional<Result<Value>> Lowerer::intrinsic(const NameExpr& n) {
         PASIC_CHECK(one("a dummy argument"));
         PASIC_CHECK(require_console(loc, "PLAY"));
         return call1(RuntimeFn::PlayCount, Type::Integer, integer(0));
+    }
+    if (key == "SCREEN") {
+        // The function SCREEN(row, col[, attribute]); the statement is elsewhere.
+        if (argc < 2 || argc > 3) return arity(n, "a row, a column, and an optional attribute flag");
+        PASIC_CHECK(require_console(loc, "SCREEN(row, col)"));
+        PASIC_TRY(Value row, integer(0));
+        PASIC_TRY(Value col, integer(1));
+        Value attribute = Value::of_int(0);
+        if (argc == 3) {
+            PASIC_TRY(attribute, integer(2));
+        }
+        return emit_call(RuntimeFn::ScreenAt, Type::Integer, {std::move(row), std::move(col), std::move(attribute)}, loc);
     }
     if (key == "CSRLIN") {
         PASIC_CHECK(none());

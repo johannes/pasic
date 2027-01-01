@@ -215,6 +215,12 @@ void Console::screen(std::int64_t mode) {
     if (mode != 0) raise(5, "only SCREEN 0 (text mode) is supported");
 }
 
+std::int64_t Console::screen_at(std::int64_t row, std::int64_t col, bool attribute) const {
+    if (row < 1 || row > kRows || col < 1 || col > kCols) raise(5);
+    const Cell& c = cells_[static_cast<std::size_t>(row - 1)][static_cast<std::size_t>(col - 1)];
+    return attribute ? c.attr : c.ch;
+}
+
 void Console::beep() {
     if (mode_ == Mode::Ansi) out_ += '\a';
 }

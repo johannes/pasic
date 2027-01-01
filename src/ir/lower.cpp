@@ -182,6 +182,41 @@ void Lowerer::jump(std::uint32_t label) {
 }
 
 namespace {
+// QuickBASIC built-ins that PASIC leaves out (DESIGN.md section 14.8), by
+// upper-case name with suffix, and why. Without this they would be taken
+// for implicit arrays or undefined SUBs.
+struct Unsupported {
+    std::string_view reason;
+    bool without_parens = false;  // also a function without arguments (ERDEV)
+};
+const Unsupported* unsupported_builtin(std::string_view key) {
+    static const std::map<std::string, Unsupported, std::less<>> table{
+        {"INP", {"hardware ports"}},
+        {"STICK", {"joystick"}},
+        {"STRIG", {"joystick and event trapping"}},
+        {"PEN", {"light pen and event trapping"}},
+        {"ERDEV", {"DOS device errors", true}},
+        {"ERDEV$", {"DOS device errors", true}},
+        {"IOCTL", {"DOS devices"}},
+        {"IOCTL$", {"DOS devices"}},
+        {"SETMEM", {"DOS memory; PHP's memory_limit applies"}},
+        {"SADD", {"memory addresses"}},
+        {"UEVENT", {"event trapping"}},
+        {"TIMER", {"event trapping; TIMER as a function works"}},
+        {"KEY", {"keyboard event trapping"}},
+        {"COM", {"serial ports and event trapping"}},
+        {"INTERRUPT", {"memory and hardware access"}},
+        {"INTERRUPTX", {"memory and hardware access"}},
+        {"CALLS", {"calls into other languages"}},
+    };
+    auto it = table.find(key);
+    return it == table.end() ? nullptr : &it->second;
+}
+
+std::string builtin_key(std::string_view name, Suffix suffix) {
+    return to_upper(name) + std::string(lexer::suffix_text(suffix));
+}
+
 // Folds an operation on constants, as the backends would compute it. No
 // value when it must run (it raises an error: overflow, division by zero)
 // or is not a numeric operation.
@@ -829,6 +864,10 @@ Result<LValue> Lowerer::lvalue(const Expression& e) {
     if (auto* n = dynamic_cast<const NameExpr*>(&e)) {
         if (!n->has_parens) {
             if (is_constant(n->name)) return make_error(n->loc, std::format("cannot assign to constant {}", n->name));
+            if (n->suffix == Suffix::String && (iequals(n->name, "DATE") || iequals(n->name, "TIME"))) {
+                return make_error(n->loc, std::format("{}$ = is not supported in PASIC (setting the system clock)",
+                                                      to_upper(n->name)));
+            }
             // Inside a FUNCTION, its name is the return value.
             if (mode_ == Mode::Procedure && proc_ && proc_->is_function && iequals(n->name, proc_->name) &&
                 fn_.result_var) {
@@ -1296,6 +1335,11 @@ Result<Value> Lowerer::name_expression(const NameExpr& n) {
                 return call_user(*p, {}, n.loc, true);
             }
             if (auto r = intrinsic(n)) return std::move(*r);
+            const Unsupported* u = unsupported_builtin(builtin_key(n.name, n.suffix));
+            if (u && u->without_parens) {
+                return make_error(n.loc, std::format("{}{} is not supported in PASIC ({})", to_upper(n.name),
+                                                     lexer::suffix_text(n.suffix), u->reason));
+            }
         }
         PASIC_TRY(LValue lv, lvalue(n));
         return load(lv, n.loc);
@@ -1306,6 +1350,14 @@ Result<Value> Lowerer::name_expression(const NameExpr& n) {
     }
     if (auto r = intrinsic(n)) return std::move(*r);
     if (n.args.empty()) return make_error(n.loc, std::format("array {}() cannot be used in an expression", n.name));
+    if (const Unsupported* u = unsupported_builtin(builtin_key(n.name, n.suffix))) {
+        // Unless the program declared an array of that name.
+        auto t = type_of(n.name, n.suffix, n.loc);
+        if (!t || !find_array(array_key(n.name, *t))) {
+            return make_error(n.loc, std::format("{}{} is not supported in PASIC ({})", to_upper(n.name),
+                                                 lexer::suffix_text(n.suffix), u->reason));
+        }
+    }
     PASIC_TRY(LValue lv, array_element(n));
     return load(lv, n.loc);
 }
@@ -1570,6 +1622,9 @@ Result<void> Lowerer::call_procedure(std::string_view name, const ExprList& args
         PASIC_TRY(off, to_integer(std::move(off), args.back()->loc));
         emit_call_void(RuntimeFn::CallAbsolute, {std::move(off)}, loc);
         return {};
+    }
+    if (const Unsupported* u = unsupported_builtin(to_upper(name))) {
+        return make_error(loc, std::format("{} is not supported in PASIC ({})", to_upper(name), u->reason));
     }
     return make_error(loc, std::format("SUB {} is not defined", name));
 }

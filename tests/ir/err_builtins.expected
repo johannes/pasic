@@ -1,0 +1,10 @@
+err_builtins.bas:2:5: error: INP is not supported in PASIC (hardware ports)
+err_builtins.bas:3:5: error: STICK is not supported in PASIC (joystick)
+err_builtins.bas:4:5: error: ERDEV is not supported in PASIC (DOS device errors)
+err_builtins.bas:4:17: error: ERDEV$ is not supported in PASIC (DOS device errors)
+err_builtins.bas:5:6: error: IOCTL$ is not supported in PASIC (DOS devices)
+err_builtins.bas:6:5: error: SETMEM is not supported in PASIC (DOS memory; PHP's memory_limit applies)
+err_builtins.bas:7:1: error: DATE$ = is not supported in PASIC (setting the system clock)
+err_builtins.bas:8:1: error: TIME$ = is not supported in PASIC (setting the system clock)
+err_builtins.bas:9:1: error: INTERRUPT is not supported in PASIC (memory and hardware access)
+exit: 1

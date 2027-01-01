@@ -1662,6 +1662,11 @@ RT_FUNCTION(inkey) {
     if (EG(exception)) RETURN_THROWS();
     RETURN_STD_STRING(k);
 }
+RT_FUNCTION(screen_at) {
+    zend_long row, col, attribute;
+    ARGS("lll", &row, &col, &attribute);
+    GUARD_BEGIN RETURN_LONG(console().screen_at(row, col, attribute != 0)); GUARD_END
+}
 RT_FUNCTION(csrlin) {
     ZEND_PARSE_PARAMETERS_NONE();
     RETURN_LONG(state().console ? state().console->csrlin() : 1);
@@ -1740,7 +1745,7 @@ static const zend_function_entry pasic_functions[] = {
 // Console capability: registered only when the SAPI is the CLI.
 static const zend_function_entry pasic_console_functions[] = {
     RT_ENTRY(locate) RT_ENTRY(width) RT_ENTRY(view_print)
-    RT_ENTRY(beep) RT_ENTRY(inkey) RT_ENTRY(csrlin) RT_ENTRY(pos) RT_ENTRY(peek) RT_ENTRY(poke)
+    RT_ENTRY(beep) RT_ENTRY(inkey) RT_ENTRY(screen_at) RT_ENTRY(csrlin) RT_ENTRY(pos) RT_ENTRY(peek) RT_ENTRY(poke)
     RT_ENTRY(def_seg) RT_ENTRY(varseg) RT_ENTRY(varptr) RT_ENTRY(call_absolute)
     RT_ENTRY(play) RT_ENTRY(sound) RT_ENTRY(play_count)
     PHP_FE_END

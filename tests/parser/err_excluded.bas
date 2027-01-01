@@ -2,3 +2,11 @@ SHELL "dir"
 ON ERROR GOSUB Handler
 ON TIMER(1) GOSUB Tick
 BLOAD "x", 0
+TIMER ON
+PEN OFF
+STRIG(0) ON
+UEVENT ON
+ON UEVENT GOSUB Handler
+ON PEN GOSUB Handler
+IOCTL #1, "x"
+pen = 3: timer2 = TIMER

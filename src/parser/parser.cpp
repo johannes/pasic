@@ -601,7 +601,7 @@ Result<ExprPtr> Parser::parse_primary() {
             return parse_php_name();
         case TokenKind::Identifier: {
             // PLAY(n), SEEK(n), METHOD(...) are functions as well as statements.
-            bool function_form = (t.is_keyword("PLAY") || t.is_keyword("SEEK") || t.is_keyword("METHOD")) &&
+            bool function_form = (t.is_keyword("PLAY") || t.is_keyword("SEEK") || t.is_keyword("METHOD") || t.is_keyword("SCREEN")) &&
                                  check(TokenKind::LParen, 1);
             if (is_reserved(t) && !function_form) {
                 return error_at(t, std::format("expected expression, found reserved word {}", describe(t)));

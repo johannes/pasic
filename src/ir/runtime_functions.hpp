@@ -189,6 +189,7 @@
     X(ViewPrint, "view_print")        /* (top, bottom) 0, 0: whole screen */               \
     X(Beep, "beep")                   /* () */                                             \
     X(Inkey, "inkey")                 /* () -> s */                                        \
+    X(ScreenAt, "screen_at")          /* (row, col, attribute) -> i  SCREEN(row, col[, 1]) */ \
     X(Csrlin, "csrlin")               /* () -> i */                                        \
     X(Pos, "pos")                     /* () -> i */                                        \
     X(Peek, "peek")                   /* (address) -> i  emulated DOS memory */            \

@@ -45,6 +45,9 @@ public:
     void beep();
     std::int64_t csrlin() const { return row_ + 1; }
     std::int64_t pos() const { return (col_ >= kCols ? kCols - 1 : col_) + 1; }
+    // SCREEN(row, col[, attribute]): the character code at a position, or
+    // with attribute <> 0 its colour attribute. Error 5 outside the screen.
+    std::int64_t screen_at(std::int64_t row, std::int64_t col, bool attribute) const;
     // BIOS INT 10h AH=06/07 (0-based, inclusive).
     void scroll_window(int top, int left, int bottom, int right, int lines, std::uint8_t attr, bool up);
     void set_cursor(int row, int col);  // 0-based (BIOS)

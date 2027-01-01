@@ -792,11 +792,14 @@ These are tied to PC hardware, hardware events, or the DOS process model. On a w
 | Feature | Reason / replacement |
 |---|---|
 | `SCREEN` 3, 4, and 10 | Hercules, Olivetti, and monochrome EGA modes; the other modes draw into images (section 14.10) |
-| `KEY`, `ON KEY`, `ON TIMER`, `ON PLAY`, `ON PEN`, `ON STRIG`, `ON COM` | Keyboard and hardware event trapping |
+| `KEY`, `ON KEY`, `ON TIMER`, `ON PLAY`, `ON PEN`, `ON STRIG`, `ON COM`, `ON UEVENT`, `TIMER`/`PEN`/`STRIG`/`COM`/`UEVENT` `ON\|OFF\|STOP` | Keyboard and hardware event trapping |
+| `STICK`, `STRIG`, `PEN` functions | Joystick and light pen |
 | `LPOS` | Printer position |
-| `SADD`, `BLOAD`, `BSAVE`, `INP`, `OUT`, `WAIT`, `CALL INTERRUPT` | Memory and hardware access |
+| `SADD`, `BLOAD`, `BSAVE`, `INP`, `OUT`, `WAIT`, `CALL INTERRUPT[X]`, `CALLS` | Memory and hardware access |
 | `SHELL`, `CHAIN`, `COMMON`, `RUN` | DOS process model — use `LOAD`, or PHP functions such as `\PROC_OPEN` |
-| `SETMEM`, `IOCTL`, `IOCTL$`, `OPEN COM`, `DATE$ =`, `TIME$ =` | DOS memory, devices, and the system clock |
+| `SETMEM`, `IOCTL`, `IOCTL$`, `ERDEV`, `ERDEV$`, `OPEN COM`, `DATE$ =`, `TIME$ =` | DOS memory, devices, and the system clock |
+
+Their names are reserved in the sense that matters: using one is a compile error with the reason ("INP is not supported in PASIC (hardware ports)"), from the parser for statements (`TIMER ON`, `IOCTL`, `ON UEVENT`; soft keywords, so `pen = 3` stays an assignment) and from lowering for functions (`unsupported_builtin()` in `src/ir/lower.cpp`: `INP`, `STICK`, `STRIG`, `PEN`, `ERDEV`, `ERDEV$`, `IOCTL$`, `SETMEM`, `SADD`, `CALL INTERRUPT`, …), where they would otherwise be implicit arrays. A program's own `DIM`ed array of such a name still works. `DATE$ =` and `TIME$ =` are errors in assignments.
 
 The text screen, keyboard, speaker, printer, and the most common memory tricks are available in the PHP CLI as the console capability (section 14.9). Graphics draw into PHP images as the graphics capability (section 14.10).
 
@@ -806,7 +809,7 @@ Classic QuickBASIC programs drive the text screen directly. PASIC supports them 
 
 | Group | Statements and functions |
 |---|---|
-| Screen | `CLS [0\|2]`, `LOCATE [row][, col][, cursor]`, `COLOR [fg][, bg]`, `VIEW PRINT [top TO bottom]`, `WIDTH 80, 25`, `SCREEN 0`, `CSRLIN`, `POS(0)`, `BEEP` |
+| Screen | `CLS [0\|2]`, `LOCATE [row][, col][, cursor]`, `COLOR [fg][, bg]`, `VIEW PRINT [top TO bottom]`, `WIDTH 80, 25`, `SCREEN 0`, `CSRLIN`, `POS(0)`, `SCREEN(row, col[, attr])`, `BEEP` |
 | Keyboard | `INKEY$` (characters, or `CHR$(0)` + scan code for cursor keys, Home/End, PgUp/PgDn, Ins/Del, F1–F10, Shift+Tab) |
 | Sound | `PLAY` (the music macro language: notes, `N`, `O`, `<`, `>`, `L`, `P`, `T`, dots, `MN`/`ML`/`MS`, `MF`/`MB`), `PLAY(n)`, `SOUND`, `BEEP` |
 | Printer | `LPRINT`, `LPRINT USING` — appends to the file or stream named by `pasic.lpt1`; without one, error 25 (`Device fault`), which programs typically trap |

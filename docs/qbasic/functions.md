@@ -18,7 +18,7 @@ These work as in QuickBASIC, with the differences noted in the last column.
 | Environment | `ENVIRON$`, `COMMAND$` | See below. |
 | `PRINT` only | `TAB`, `SPC` | — |
 | `DRAW` and `PLAY` | `VARPTR$` | Passes the variable's value, not its address ([Graphics](graphics.md)). |
-| Console only | `INKEY$`, `CSRLIN`, `POS`, `PLAY(n)`, `PEEK`, `VARPTR`, `VARSEG` | Only in the PHP command line ([Console programs](console.md)). |
+| Console only | `INKEY$`, `CSRLIN`, `POS`, `SCREEN(row, col[, 1])`, `PLAY(n)`, `PEEK`, `VARPTR`, `VARSEG` | Only in the PHP command line ([Console programs](console.md)). |
 
 The `$` in a string function's name is required, as in QuickBASIC. `ERR%` and `ERL%` are accepted as spellings of `ERR` and `ERL`.
 
@@ -38,6 +38,6 @@ The `$` in a string function's name is required, as in QuickBASIC. `ERR%` and `E
 | `INP`, `STICK`, `STRIG`, `PEN`, `IOCTL$`, `ERDEV`, `ERDEV$` | — |
 | `ROUND` and other functions QuickBASIC never had | PHP: `\ROUND#(x#, 2)`, `\STR_PAD$(…)`, `\SPRINTF$(…)`, … |
 
-**Watch out:** as in QuickBASIC, a name followed by parentheses that is not a function or a `SUB` is an array element. A program that uses `SETMEM(0)` or `INP(&H60)` therefore compiles, but reads an element of an implicit array, which is 0.
+Using one of these functions is a compile error that says why, for example "INP is not supported in PASIC (hardware ports)", unless the program declares an array of that name with `DIM`.
 
 PHP's thousands of functions are available with a `\` in front of the name. See [PHP functions](../extensions/php-functions.md).

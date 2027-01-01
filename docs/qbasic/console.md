@@ -12,7 +12,7 @@ QBasic's `MONEY.BAS` and `NIBBLES.BAS` run unchanged ([NIBBLES on the Zend VM](.
 
 | Group | Statements and functions |
 |---|---|
-| Screen | `CLS [0 | 2]`, `LOCATE [row][, col][, cursor]`, `COLOR [fg][, bg]`, `VIEW PRINT [top TO bottom]`, `WIDTH 80, 25`, `SCREEN 0`, `CSRLIN`, `POS(0)` |
+| Screen | `CLS [0 | 2]`, `LOCATE [row][, col][, cursor]`, `COLOR [fg][, bg]`, `VIEW PRINT [top TO bottom]`, `WIDTH 80, 25`, `SCREEN 0`, `CSRLIN`, `POS(0)`, `SCREEN(row, col[, 1])` (the character code, or with 1 its colour attribute) |
 | Keyboard | `INKEY$`: characters, and `CHR$(0)` + scan code for the cursor keys, Home, End, PgUp, PgDn, Ins, Del, F1–F10, and Shift+Tab |
 | Sound | `PLAY` with the whole music macro language (notes, `N`, `O`, `<`, `>`, `L`, `P`, `T`, dots, `MN`/`ML`/`MS`, `MF`/`MB`), `PLAY(n)`, `SOUND freq, duration`, `BEEP` |
 | Printer | `LPRINT`, `LPRINT USING` |
